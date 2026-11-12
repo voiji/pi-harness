@@ -1,7 +1,9 @@
 # Pi harness — baseline design (sub-project 1 of 3)
 
 Date: 2026-11-12. Approach A approved by owner.
-Measured facts behind every claim here: [`../2026-11-12-spike-findings.md`](../2026-11-12-spike-findings.md).
+Revision 2, after an adversarial review on Fable; every finding below was re-verified
+directly before being accepted. Review log: [`../reviews/2026-11-12-baseline-spec-review.md`](../reviews/2026-11-12-baseline-spec-review.md).
+Measured groundwork: [`../2026-11-12-spike-findings.md`](../2026-11-12-spike-findings.md).
 
 ## Why
 
@@ -11,8 +13,8 @@ cost up to 5×. Claude Fable 5: 97.8% in Claude Code vs 96.7% in Pi, at **$1.33 
 Pi reaches the Pareto frontier with four tools (read/write/edit/bash); Claude Code's mean
 initial context is **>10× Pi's**. The tax starts at the first model call.
 
-A lean harness is therefore the precondition for an affordable hub-and-spoke: the
-orchestrator can only stay cheap if the harness under it is cheap per turn.
+A lean harness is the precondition for an affordable hub-and-spoke: the orchestrator can
+only stay cheap if the harness under it is cheap per turn.
 
 ## Scope
 
@@ -22,37 +24,68 @@ record.
 
 **Out — sub-project 2 (orchestrator kit):** `lane.sh` port from pdfleap, brief/report
 protocol, `pi-actors` dispatch policy, `pi-verified-goal` wiring, model-tier policy,
-`maxSpawns` derivation, usage-limit detection. **Out — sub-project 3:** *wiring* headroom
-into pi (the decision record below is in scope; acting on it is not).
+`maxSpawns` derivation, usage-limit detection, and **who writes `LANE_ACCOUNT` into a
+lane**. **Out — sub-project 3:** *wiring* headroom into pi (the decision record below is
+in scope; acting on it is not).
 
 Sub-project 1 must stand alone: after it, `pi` is usable by hand on either account, with
 jCodeMunch and graphify, and nothing silently depends on who launched it.
 
-## Facts this design rests on (all measured, not assumed)
+## Facts this design rests on
+
+Split by how each was established, because "measured" and "read from source" are not the
+same warrant and the first revision of this spec conflated them.
+
+### Measured, by running it
 
 1. `claude-sdk` runs on the subscription from pi: 4.3 s, exit 0, `ANTHROPIC_API_KEY`
    scrubbed, `APP=pi-claude-subscription/0.2.4`.
 2. A `pi-actors` child **can** run a `claude-sdk/*` model — child session recorded
    `model_change {provider: "claude-sdk", modelId: "claude-haiku-4-5"}`. Builders on the
-   subscription are viable; the cost argument holds.
-3. Per-lane account routing works: orchestrator on `personal`, child spawned into a lane
-   pinned `work`, shim observed `CLAUDE_CONFIG_DIR=…/.claude-work` for the child.
-   Both accounts hold live logins.
-4. Two silent environment dependences exist, and both are this design's main target:
-   - `pi-actors/src/broker/server.ts:171` — tmux-pane children inherit only
-     `PI_ACTORS_HOME`, `PI_ACTORS_SOCKET_DIR`, `PATH`. `pane:true` under tmux would
-     **silently bill `~/.claude`**.
-   - Launching pi from inside a Claude Code session inherits
-     `https_proxy=127.0.0.1:9801` from Claude Code's `settings.json` `env` block, routing
-     subscription traffic through headroom with no error. Measured: pi's own calls in
-     headroom's log. `tok_saved=0` only because payloads are under
-     `HEADROOM_MIN_TOKENS=2000` — a pass-through that would start mutating silently once
-     a payload crossed 2 KB.
+   subscription are viable; HarnessTax's cost argument holds.
+3. Per-lane account routing works and discriminates: orchestrator on `personal`, child
+   spawned into a lane pinned `work`, shim observed `CLAUDE_CONFIG_DIR=…/.claude-work`.
+4. **The session store is shared across accounts by symlink, and that is load-bearing.**
+   `~/.claude-work/projects` and `~/.claude-personal/projects` are both symlinks to
+   `~/.claude/projects`; all three `realpath` identically. The owner's `.zshrc` warns on
+   every shell start if either stops being a symlink, so this is a deliberate, owned
+   invariant — it is the mechanism behind "sessions are local, shared and
+   account-agnostic", and §Risks explains why the design depends on it.
+5. **Login state is checkable offline.** `claude auth status --json` (2.1.270) returns
+   `{loggedIn, authMethod, orgName, configDirectory, projectsDirectory}` per config dir
+   without an inference call. Verified: `work` → logged in, org `Miquido`; `personal` →
+   logged in, personal org; **`~/.claude` (the default) → `loggedIn: false`.**
+6. Launching pi from inside a Claude Code session inherits
+   `https_proxy=127.0.0.1:9801` from Claude Code's `settings.json` `env` block and routes
+   subscription traffic through headroom with no error — pi's own calls appear in
+   headroom's log. `tok_saved=0` only because payloads sit under `HEADROOM_MIN_TOKENS=2000`
+   (**2000 tokens, not 2 KB**), i.e. a pass-through that would begin mutating silently once
+   a payload crossed that line.
+7. pdfleap lanes are **siblings** of the repo (`$PARENT/pdfleap-<lane>`; ~20 such
+   directories exist today), and `lane.sh` writes `.lane-env` in `export VAR=value` form
+   with a trailing `. $dir/scripts/git-guard.sh`.
+
+### Read from source, not executed
+
+8. `pi-actors/src/broker/server.ts:171` — tmux-pane children inherit only
+   `PI_ACTORS_HOME`, `PI_ACTORS_SOCKET_DIR`, `PATH`; `runtime.ts:227 childEnv()` passes
+   everything else to headless children. So `pane:true` under tmux resolves the account
+   from an **uncontrolled** environment. (The first revision claimed it "would bill
+   `~/.claude`"; that is a guess — a tmux server started from a work shell would carry
+   `CLAUDE_CONFIG_DIR`. "Uncontrolled" is the defensible claim.)
+9. `pi-claude-subscription/src/cc-sessions.ts:9` — the transcript store is resolved from
+   the **pi process's** `CLAUDE_CONFIG_DIR`, not the child's. See §Risks.
+10. `provider.ts` `drop()` on step error, `sweep()` after `idleMinutes`, `evict()` past
+    `maxSessions` — the extension respawns `claude` routinely, not once per conversation.
+11. The real `claude` binary references `HTTPS_PROXY` (63×), `HTTP_PROXY` (48×), `NO_PROXY`
+    (46×), `ALL_PROXY` (17×), `NODE_OPTIONS` (15×), `SSL_CERT_FILE` (16×) and
+    **`CLAUDE_CODE_OAUTH_TOKEN` (59×)**. An inherited OAuth token overrides the config-dir
+    login, so it can bill an account no tier ever selected.
 
 ## Architecture
 
-Four components. The guiding property: **pi's inference path must be identical regardless
-of who launched it**, because both known bugs are violations of exactly that.
+Four components. Guiding property: **pi's inference path must be identical regardless of
+who launched it** — both known bugs are violations of exactly that.
 
 ```
          ~/.pi/agent/claude-sdk.json
@@ -60,162 +93,197 @@ of who launched it**, because both known bugs are violations of exactly that.
                                       v
 pi ──► pi-claude-subscription ──► bin/claude-for-pi ──► real claude ──► api.anthropic.com
                                       │                                  (direct)
-                                      ├─ resolve account  ──► CLAUDE_CONFIG_DIR
-                                      └─ scrub env        ──► no proxy, no base-url
+                                      ├─ resolve account ──► CLAUDE_CONFIG_DIR
+                                      └─ env ALLOWLIST   ──► nothing inherited survives
 ```
 
 ### 1. `bin/claude-for-pi` — the shim
 
-Resolves the account, scrubs the environment, `exec`s the real `claude`. Because it
-`exec`s, it keeps its own PID, so it is also the hook any future measurement attaches to.
+Resolves the account, rebuilds the environment from an allowlist, `exec`s the real
+`claude`. Because it `exec`s it keeps its own PID, so it is also the attach point for any
+future measurement.
 
-**Account resolution order — one fact, one place.** First match wins:
+**Account resolution — two tiers, first match wins:**
 
 | # | Tier | Source |
 |---|---|---|
-| 1 | lane/project pin | nearest `.lane-env` containing `LANE_ACCOUNT=<name>`, walking **up** from `$PWD` (see bounds below) |
-| 2 | session override | `PI_ACCOUNT` env var |
-| 3 | active pointer | `~/.pi/agent/account` (one line) |
-| 4 | — | **fail closed** |
+| 1 | lane pin | nearest `.lane-env` declaring `LANE_ACCOUNT`, walking **up** from `$PWD` (bounds below) |
+| 2 | active pointer | `~/.pi/agent/account` (one line) |
+| — | — | **fail closed**, exit 78 |
 
-Walking up means a pin at a repo root covers every subdirectory a builder might `cd` into.
+**`PI_ACCOUNT` as an env tier is rejected.** It was in revision 1 and the review killed it
+correctly: it is an environment variable, so it does not reach tmux-pane children
+(fact 8). A pane builder and a headless builder of the same orchestrator would resolve to
+different accounts from one `PI_ACCOUNT=work` — reintroducing, one tier down, the exact
+bug this design exists to remove. Two tiers, both read from disk, no env tier at all.
 
-**Walk bounds — `$HOME` is exclusive.** The walk tests each directory from `$PWD` upward
-and stops *before* reading `$HOME/.lane-env`, and never reaches `/`. A stray `.lane-env`
-in the home directory would otherwise pin every lane on the machine from one unnoticed
-file — the same silent-global-default failure this design exists to remove. A lane
-directly in `$HOME` therefore cannot be pinned; it falls through to tier 2 or 3.
+**Walk bounds — `$HOME` exclusive.** The walk tests each directory from `$PWD` upward,
+stops *before* `$HOME/.lane-env`, never reaches `/`. A stray `.lane-env` in the home
+directory would otherwise pin every lane on the machine from one unnoticed file. A lane
+placed directly in `$HOME` therefore cannot be pinned; it falls through to tier 2.
 
-**Nearest wins, and the winner is named.** `pi-acct get` prints the *path* of the
-`.lane-env` it used, not just the account. A stale pin in a parent directory is otherwise
-invisible, and "nearest wins" is only debuggable if you can see which one was nearest.
+**The walk covers a lane, not a project.** pdfleap lanes are *siblings* of the repo
+(fact 7), so walking up from inside a lane never reaches the main checkout — and
+`.lane-env` is added to `info/exclude`, so it is not propagated by git either. "Pin this
+lane" and "prefer this account for this project" are therefore two different facts; only
+the first is in scope. Project-level preference, if wanted, is a separate mechanism in
+sub-project 2.
 
-Note the spike did **not** exercise the walk: in spike 2b the child's `$PWD` *was* the
-lane root holding `.lane-env`. The walk, its `$HOME` bound, and multi-pin precedence are
-covered hermetically by smoke checks 1–2 instead, which is why those run offline on every
-change.
+**`.lane-env` grammar — parsed, never sourced.** pdfleap's file ends with
+`. $dir/scripts/git-guard.sh` (fact 7); sourcing it would execute a git guard inside the
+shim. So:
 
-Inherited `CLAUDE_CONFIG_DIR` is **ignored**, with a one-line warning to stderr. It is
-deliberately not a tier: it is the variable the tmux bug corrupts, and honouring it would
-reintroduce the dependence this design exists to remove.
+- match `^[[:space:]]*(export[[:space:]]+)?LANE_ACCOUNT=["']?([A-Za-z0-9][A-Za-z0-9_-]*)["']?[[:space:]]*$`
+- the `export ` prefix is **required** to be optional — pdfleap writes it, the spike's file did not
+- the name charset is validated, so `LANE_ACCOUNT=../../etc` is refused, not resolved
+- a file that matches zero times falls through; a file that matches more than once is an error, not a coin flip
 
-**Name → directory** is by convention, not a table: `<name>` → `~/.claude-<name>`, with
-the reserved name `default` → `~/.claude`. A table would duplicate a fact the directory
-names already carry, and duplicated facts drift.
+**Name → directory** is by convention, not a table: `<name>` → `~/.claude-<name>`. A table
+would duplicate a fact the directory names already carry.
 
-**Environment scrub.** Unset before `exec`:
-`http_proxy`, `https_proxy`, `no_proxy`, `NODE_EXTRA_CA_CERTS` (Claude Code's injected
-proxy block), `ANTHROPIC_BASE_URL` (`headroom wrap`), `ANTHROPIC_CUSTOM_HEADERS`
-(`X-Headroom-*`, meaningless once direct).
+**`default` is not a blessed name.** Revision 1 reserved `default` → `~/.claude`. Fact 5
+shows `~/.claude` is `loggedIn: false`, so that name would pass a directory-exists check
+and fail at the first API call — the silent-fallback failure mode, with a friendly name on
+it. `default` is rejected like any other logged-out account.
 
-`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / the Bedrock-Vertex-Foundry switches are
-**not** scrubbed here — `pi-claude-subscription/src/session.ts:63` already owns that, and
-duplicating it would create a second place to maintain. The smoke test asserts the
-property instead of the implementation.
+**Environment: allowlist, not scrub list.** Revision 1 enumerated six variables to unset.
+That is a denylist, it stores one fact in two places (shim and test), and fact 11 shows it
+missed the uppercase proxy forms, `ALL_PROXY`, `NODE_OPTIONS`, `SSL_CERT_FILE` and
+`CLAUDE_CODE_OAUTH_TOKEN` — the last of which can bill an unselected account. So the shim
+**builds** the child environment instead of editing it: start empty, pass through only
+`HOME`, `PATH`, `TERM`, `TMPDIR`, `LANG`/`LC_*`, `USER`, `SHELL`, plus the
+`CLAUDE_*`/`DISABLE_*`/`MAX_MCP_*`/`MCP_*`/`ANTHROPIC_*` variables the extension itself
+sets, plus the `CLAUDE_CONFIG_DIR` it resolved. Anything else is dropped by construction,
+including variables that do not exist yet.
+
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the Bedrock/Vertex/Foundry switches are
+not named here: `session.ts:63` owns them, and an allowlist drops them anyway.
 
 ### 2. `bin/pi-acct` — the switch
 
-- `pi-acct` / `pi-acct get` — print the resolved account **and which tier decided it**.
-  Tier attribution is the whole point: a wrong account must be diagnosable in one command.
-- `pi-acct set <name>` — write `~/.pi/agent/account`. Refuses a name whose directory does
-  not exist.
-- `pi-acct status` — enumerate accounts by globbing `~/.claude*`, mark the active one.
+- `pi-acct` / `get` — print the resolved account, **which tier decided it**, and **the path
+  of the `.lane-env` used** when tier 1 won. A stale pin in a parent is otherwise invisible.
+- `pi-acct set <name>` — write `~/.pi/agent/account`. Refuses a name whose
+  `claude auth status --json` reports `loggedIn: false` (fact 5), not merely one whose
+  directory is missing.
+- `pi-acct status` — per account: logged in, org, and `projectsDirectory`. One function
+  enumerates accounts (directories only, login-gated); `set`, `status` and the shim all
+  call it, so "which accounts exist" is computed once. Revision 1 had three derivations,
+  and its `~/.claude*` glob also matched six non-directory files (`.claude.json`,
+  `.claude.json.backup`, two `.recovery` files, …).
 
-Takes effect on the **next** `claude` child, because the shim resolves per spawn. In-flight
-children keep the account they started on — so switching is safe while lanes run.
+**Switch semantics — flips on the next `claude` spawn. Stated, not hedged.** Revision 1
+claimed in-flight children keep their account and that switching mid-run is therefore
+safe. Fact 10 makes that false: `drop()`/`sweep()`/`evict()` respawn `claude` routinely, so
+a tier-2 session moves accounts at the next tool boundary after `pi-acct set`, mid
+conversation. That is the right behaviour for a usage-limit switch, so it is the specified
+behaviour — and `pi-acct set` prints which running pi processes will move.
+
+The tension is recorded rather than hidden: a tier-1 pinned lane does **not** flip (that
+is what a pin means), so switching accounts for pinned lanes means editing N `.lane-env`
+files, which is the opposite of a cheap pointer flip. Deciding whether limit-handling
+should rewrite pins belongs to sub-project 2's detect-park-ask work.
 
 ### 3. Wiring
 
 - `pi mcp add jcodemunch -- uvx jcodemunch-mcp` (the registration Claude Code uses).
-- Symlink `~/.claude/skills/graphify` → `~/.pi/agent/skills/graphify`. pi uses the same
-  `SKILL.md` + frontmatter format, verified by inspection.
-- `policy/APPEND_SYSTEM.md`, kept **under 40 lines**: jCodeMunch-first navigation, verdict
+- Symlink `~/.claude/skills/graphify` → `~/.pi/agent/skills/graphify`; pi uses the same
+  `SKILL.md` + frontmatter format.
+- `policy/APPEND_SYSTEM.md`, **under 40 lines**: jCodeMunch-first navigation, verdict
   discipline (counts with denominator, never an exit code), reports go to files not stdout.
   Not a port of `CLAUDE.md` — see Risks.
 
 ### 4. Headroom decision record
 
-Excluded, deliberately, not merely unconfigured — the shim scrubs the proxy vars.
+Excluded deliberately, not merely unconfigured — the allowlist drops the proxy variables.
 
-**Condition to revisit:** a measured pi session in which tool results over 2 KB account for
-more than 25% of input tokens. Until that is measured, headroom buys nothing here (pi's
-premise is already 10× less context) and risks a prompt-shape-sensitive billing route.
+**Condition to revisit:** a measured pi session in which tool results over
+**2000 tokens** (`HEADROOM_MIN_TOKENS`, the unit headroom actually thresholds on) account
+for more than 25% of input tokens.
 
 ## Error handling
 
-- **Shim, unresolvable account:** exit 78 (`EX_CONFIG`) naming the account, the tier that
-  chose it, and the `pi-acct set` fix. Never `exec`s. Never falls back to `~/.claude` —
-  a silent fallback is the tmux bug.
-- **Shim, ignored `CLAUDE_CONFIG_DIR`:** proceed, warn once on stderr.
-- **`pi-acct set` with a bad name:** refuse, exit non-zero, list valid names.
-- **Honest limit:** login state lives in Keychain under `Claude Code-credentials-<hash>`
-  with an unknown hashing scheme, so the shim can check only that the *directory* exists.
-  A directory that exists but is logged out fails at the first API call, not at the shim.
-  Documented rather than papered over.
+- **Shim, unresolvable or logged-out account:** exit 78 (`EX_CONFIG`) naming the account,
+  the tier that chose it, and the fix. Never `exec`s, never falls back.
+- **Shim, `.lane-env` with multiple `LANE_ACCOUNT` lines:** exit 78. Ambiguity is an error.
+- **Shim, inherited `CLAUDE_CONFIG_DIR`:** dropped by the allowlist; warn once on stderr
+  that it was ignored, naming the tier that won instead.
+- **`pi-acct set` with a bad or logged-out name:** refuse, exit non-zero, list valid names.
+- **Torn read of the pointer file:** fails closed (exit 78). Acceptable and intended; the
+  file is written atomically (temp + rename) so a torn read is already a bug elsewhere.
 
 ## Testing — `test/smoke.sh`
 
-Prints counts with denominators; exit code is not the verdict.
+Reports counts with denominators. A skip counts against the denominator; it is never a
+pass. The exit code is not the verdict.
 
 | # | Check | Kind |
 |---|---|---|
-| 1 | each resolution tier wins in order, against temp dirs | pure, offline |
-| 2 | walking up from a subdirectory finds a repo-root pin | pure, offline |
-| 3 | child env **diffed against a clean-launch baseline** — no inherited variable survives | hermetic, via a fake `claude` that dumps env |
-| 4 | unresolvable account ⇒ exit 78, no exec | hermetic |
-| 5 | one live `pi -p` per account returns expected text | live |
-| 6 | **no new headroom log rows for the window of check 5** | live, billing-route oracle |
-| 7 | `pi mcp list` reports jcodemunch ready; graphify discoverable | live |
+| 1 | each resolution tier wins in order, against temp dirs | pure |
+| 2 | walk-up finds a pin from a nested subdirectory; stops before `$HOME` | pure |
+| 3 | `.lane-env` grammar: pdfleap-shaped `export LANE_ACCOUNT=`, bare form, `../x` refused, duplicate lines error, git-guard line never executed | pure |
+| 4 | child env is a **subset of the allowlist** after launch from a deliberately polluted environment | hermetic |
+| 5 | unresolvable / logged-out account ⇒ exit 78, no exec | hermetic |
+| 6 | `claude auth status --json` per account: `loggedIn`, and **`orgName` differs between the two**, matching the resolved dir | live, cheap |
+| 7 | **`projectsDirectory` identical across all accounts** (the shared-store invariant, fact 4) | live, cheap |
+| 8 | one live `pi -p` per account returns expected text | live |
+| 9 | headroom attribution: zero rows for a **sentinel model the host session never uses**, in check 8's window | live |
+| 10 | `pi mcp list` reports jcodemunch ready; graphify discoverable | live |
 
-Check 6 is the oracle that catches regression of the inherited-proxy bug, and check 3 is
-its hermetic counterpart. Checks 1–4 run with no API calls, so they are cheap enough to
-gate every change.
+**Check 4 must be an allowlist assertion, not a diff.** Revision 1 proposed diffing the
+child's environment against a clean-launch baseline. The review killed that: a diff only
+detects pollutants you thought to inject, which is the same weakness as the denylist it
+replaced. Asserting the child env is a *subset of the allowlist* catches variables nobody
+has thought of, which is the only form that delivers the stated property.
 
-Check 6 needs an absent-evidence rule, or it passes for the wrong reason: if the headroom
-proxy is not running there are no rows to find, and "no new rows" is vacuously true. So it
-must first assert the proxy **is** up (`pgrep -f 'headroom.*proxy'` and a readable
-`~/.headroom/logs/proxy.log`) and report `SKIPPED — headroom not running` otherwise.
-A skip counts against the denominator; it is never a pass.
+**Check 9 needs a discriminator, or it tests nothing.** The inherited-proxy bug only
+manifests when pi is launched from inside Claude Code — and then the host session is
+writing rows to the same `proxy.log` in the same window, logged as `client=claude-code`
+for both, because `CLAUDE_AGENT_SDK_CLIENT_APP` never reaches headroom. The spike
+discriminated by eye on `model=` and `msgs=1–5`. So: run check 8 with a sentinel model the
+host does not use, assert zero rows for *that model*, and `SKIPPED` if the host used it
+too. It must also assert the headroom proxy is running (`pgrep -f 'headroom.*proxy'`,
+readable log) — with the proxy down, "no new rows" is vacuously true.
 
-A fake `claude` that dumps its environment makes check 3 hermetic — the same trick as the
-spike's instrumented shim, kept as a test fixture rather than thrown away.
-
-**Check 3 must not be a list of the six variables known today.** An enumerated scrub list
-is a fact stored in two places — the shim and the test — and it only ever catches what was
-already thought of. Instead: capture a baseline env by launching the shim from
-`env -i HOME=… PATH=…`, then launch it again from a deliberately polluted environment
-(proxy vars, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CONFIG_DIR`,
-`POWERNAP_HOME`) and **diff the two child environments**. Any variable that differs other
-than the ones the shim intentionally sets is a failure. That way a new injected variable —
-from a Claude Code release, a `headroom wrap` change, or a future `rclaude` edit — fails
-the check without anyone updating a list.
+Checks 1–5 need no API calls, so they gate every change.
 
 ## Risks
 
-- **Prompt-shape sensitivity of the billing route.** The extension README records a 400
-  "Third-party apps now draw from your extra usage" under pi's *default* prompt on a Max
-  plan, resolved by its Claude-tuned prompt. So any change to the system prompt —
-  `APPEND_SYSTEM.md` here, `pi-minimum-sufficient-output`'s `<mso_policy>` section in
-  sub-project 2 — must be followed by re-running smoke checks 5 and 6. This is why the
-  global context file is capped at 40 lines and is not a port of `CLAUDE.md`.
+- **The shared `projects/` store is a dependency, not a detail.** The transcript store
+  follows the **pi process's** `CLAUDE_CONFIG_DIR` (fact 9) while auth follows the
+  **shim's**. The extension's "resume", "fork" and "synthesize" routes write a transcript
+  via the former and expect the child to find it via the latter — so they only work across
+  an account boundary *because* `projects/` is symlinked to one shared directory (fact 4).
+  The spikes exercised only the "fresh" and "live" routes, so this is untested here, and
+  it is the same class of gap as the walk-up. Check 7 asserts the invariant rather than
+  assuming it; `anchors.jsonl` is likewise global and has no account dimension.
+  **If the owner ever un-symlinks `projects/`, cross-account resume breaks** — which is
+  presumably why `.zshrc` already warns about it.
+- **Prompt-shape sensitivity of the billing route.** The extension's README records a real
+  `400 Third-party apps now draw from your extra usage` under pi's default prompt on a Max
+  plan, resolved by its Claude-tuned prompt. Any system-prompt change —
+  `APPEND_SYSTEM.md` here, `pi-minimum-sufficient-output`'s `<mso_policy>` in
+  sub-project 2 — must be followed by re-running checks 8 and 9. Hence the 40-line cap.
 - **`APPEND_SYSTEM.md` auto-discovery is unverified.** Referenced as a pi convention by
-  `pi-minimum-sufficient-output`'s README but not confirmed here. If pi does not discover
-  it, the fallback is `--append-system-prompt <file>` in a thin launcher. Resolve during
-  implementation; do not assume.
-- **`pi install ./local/path` keeps a copy, not a live link** (unverified). If installing
-  the kit snapshots it, iterating means reinstalling. Check early; if true, the shim is
-  referenced by absolute path from `claude-sdk.json` anyway, so only packaged extensions
-  would be affected.
+  `pi-minimum-sufficient-output`'s README, not confirmed here. Fallback is
+  `--append-system-prompt <file>` in a thin launcher. Resolve during implementation.
+- **Walk-up is logical vs physical.** `cc-sessions.ts` uses `realpathSync`; the shim's walk
+  is specified on `$PWD`. A symlinked lane path can therefore be two different cwds to the
+  two components. The shim resolves `$PWD` with `pwd -P` before walking.
+- **`pi install ./local/path` may snapshot rather than link** (unverified). The shim is
+  referenced by absolute path from `claude-sdk.json` regardless, so only packaged
+  extensions would be affected.
 
 ## Deferred, each with a condition
 
-Per `park-with-a-condition`: a deferral names a condition, never a plan.
-
 | Deferred | Condition that reopens it |
 |---|---|
-| Headroom for pi | a measured pi session where >25% of input tokens are tool results over 2 KB |
-| Usage-limit **detection** (the "detect" half of detect-park-ask) | `pi-verified-goal`'s usage-limit signal is confirmed structured, not string-matched on provider text — claude-sdk's error shape may differ |
+| Headroom for pi | a measured pi session where >25% of input tokens are tool results over 2000 tokens |
+| Usage-limit **detection** | `pi-verified-goal`'s usage-limit signal is confirmed structured, not string-matched on provider text — claude-sdk's error shape may differ |
+| Whether limit-handling rewrites tier-1 pins | the first multi-lane run in which a pinned lane hits a limit |
 | `maxSpawns` value | first multi-lane run measured; 1 builder = 1 pi process = ≥1 `claude` process, and pdfleap's 2026-10-09 session killed 5 of 6 agents under contention |
+| Project-level (not lane-level) account preference | a second project wants a standing account different from the pointer |
+| Two pi processes sharing one cwd forking the same transcript (`provider.ts:220` guards only same-process busy sessions; `anchors.jsonl` is global) | sub-project 2 enables `fork:true` without a distinct `cwd` |
 | Promoting the kit to a `git:` pi package | the shim and `pi-acct` go two weeks without a breaking change |
 
 ## Success criteria
@@ -223,13 +291,16 @@ Per `park-with-a-condition`: a deferral names a condition, never a plan.
 **Precondition.** `~/.pi/agent/claude-sdk.json` sets `pathToClaudeCodeExecutable` to
 `bin/claude-for-pi` by absolute path. It currently does **not** — it was restored to
 `{maxSessions: 3, idleMinutes: 20}` after the spikes, so the shim is unwired and `pi-acct`
-has nothing to point at. Wiring it is the first implementation step, and until it is done
-every criterion below is untestable.
+has nothing to point at. Wiring it is implementation step 1; until then every criterion
+below is untestable.
 
-1. `pi-acct set work && pi -p "…"` runs on the work account; `set personal` on personal —
-   each confirmed by the shim's resolved directory, not by the reply.
+1. `pi-acct set work` then `pi -p "…"` bills the work account, confirmed by
+   `orgName` from `claude auth status --json` for the resolved directory — not by the
+   shim's choice alone, and not by the model's reply.
 2. A lane pinned `LANE_ACCOUNT=work` uses work even when the pointer says personal, from
-   any subdirectory of that lane.
-3. Launching pi from inside a Claude Code session produces **no** new headroom log rows.
-4. `smoke.sh` reports `7 of 7`.
-5. jCodeMunch answers a query and graphify is listed, from a plain `pi` session.
+   any nested subdirectory of that lane, with a pdfleap-shaped `.lane-env`.
+3. Launching pi from inside a Claude Code session produces **no** headroom rows for the
+   sentinel model.
+4. `projectsDirectory` is identical across accounts.
+5. `smoke.sh` reports `10 of 10`.
+6. jCodeMunch answers a query and graphify is listed, from a plain `pi` session.
