@@ -26,7 +26,7 @@ lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin
   # the bound empty instead -- a physical path is never "", so the loop's
   # own "!= /" term is what terminates it.
   local home=''
-  if [ -n "${HOME-}" ]; then home="$(cd "$HOME" 2>/dev/null && pwd -P)" || home="$HOME"; fi
+  if [ -n "${HOME-}" ]; then home="$(cd "${HOME-}" 2>/dev/null && pwd -P)" || home="${HOME-}"; fi
   while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "$home" ]; do
     if lane_pin_parse "$d/.lane-env" >/dev/null 2>&1; then
       printf '%s\n' "$d/.lane-env"; return 0

@@ -58,35 +58,32 @@ RC=$?
 assert_eq "$OUT" "" "HOME unset: acct_list produces no output"
 assert_status 0 "$RC" "HOME unset: acct_list does not error"
 
-# Finding 9/10: close the class. Three rounds of unguarded $HOME have each
-# been caught by a human reading the code, never by this suite. Grep the
-# library sources themselves so the next unguarded $HOME is caught here
-# instead of in review.
+# Finding 9/10/11: close the class, with one general exception (comments),
+# not a per-line exception shaped like a specific spelling. Three rounds
+# of unguarded $HOME have each been caught by a human reading the code,
+# never by this suite. Grep the library sources themselves so the next
+# unguarded $HOME is caught here instead of in review.
 #
-# A whole-line substring exclusion (grep -v '${HOME-}') wrongly waves
-# through a line that carries BOTH a guarded and a genuinely unguarded
-# reference (Finding 10) -- it passes because the line merely *contains*
-# the guarded token somewhere, not because every $HOME on it is actually
-# scoped by it. Fix: recognize and strip the one known-safe, same-line
-# guard IDIOM as a whole unit -- `if [ -n "${HOME-}" ]; then ...; fi` --
-# so the bare $HOME uses legitimately scoped inside it disappear along
-# with it (this is lib/resolve.sh's line 29, which is correct code and
-# is not being changed here -- only the lint). The match is anchored to
-# the WHOLE line (^...$): a line is only exempt if it IS exactly that
-# idiom, so anything trailing a stray "fi" elsewhere on the line still
-# falls through to the token-strip below and gets caught. Only then strip
-# the bare guard token itself, for any remaining ${HOME-} not part of
-# that idiom, and look for what's left.
+# Round 4 added a second exception recognizing the exact idiom
+# `if [ -n "${HOME-}" ]; then ...; fi` as a whole unit, because
+# lib/resolve.sh's bare $HOME uses on that line were legitimately scoped
+# by it but a whole-line substring exclusion (grep -v '${HOME-}') would
+# also wave through a line with an unrelated, genuinely unguarded $HOME
+# merely because it CONTAINED the guarded token somewhere (Finding 10).
+# That exception excused one hand-written spelling: a future guard with
+# different whitespace, a different test, or split across two lines
+# would be a false positive or a silent pass either way. Closed instead
+# by spelling line 29's two bare uses as ${HOME-} too (semantically
+# identical there -- see lib/resolve.sh, Finding 11) so the lint needs
+# no idiom recognition at all: strip every ${HOME-} token, ignore
+# comment-only lines, flag whatever $HOME remains.
 #
 # Looped per file (not a single multi-file grep) so the failure message
 # can name the actual offending file, not just a line number -- the
 # whole point is a human reads this months from now.
 UNGUARDED=""
 for f in "$ROOT"/lib/*.sh; do
-  HIT="$(sed -E \
-      -e 's/^[[:space:]]*if \[ -n "\$\{HOME-\}" \]; then .*; fi[[:space:]]*$//' \
-      -e 's/\$\{HOME-\}//g' "$f" \
-    | grep -nE '\$HOME' | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+  HIT="$(sed 's/\${HOME-}//g' "$f" | grep -nE '\$HOME' | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
   [ -z "$HIT" ] && continue
   while IFS= read -r line; do
     UNGUARDED="${UNGUARDED}${UNGUARDED:+$'\n'}$f:$line"
