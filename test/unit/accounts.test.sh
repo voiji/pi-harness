@@ -49,4 +49,20 @@ assert_status 0 $? "acct_logged_in succeeds for logged-in account"
 HOME=$FIXHOME acct_logged_in personal
 assert_status 1 $? "acct_logged_in fails for not-logged-in account"
 
+# Finding 8: acct_list's glob (for d in "$HOME"/.claude-*) must not throw
+# under set -u when HOME is unset. With HOME empty the pattern becomes
+# /.claude-*, which matches nothing on a normal system -- acct_list must
+# produce no output and must not error.
+OUT="$(unset HOME; acct_list 2>&1)"
+RC=$?
+assert_eq "$OUT" "" "HOME unset: acct_list produces no output"
+assert_status 0 "$RC" "HOME unset: acct_list does not error"
+
+# Finding 9: close the class. Three rounds of unguarded $HOME have each
+# been caught by a human reading the code, never by this suite. Grep the
+# library sources themselves so the next unguarded $HOME is caught here
+# instead of in review. A line that's purely a comment doesn't count.
+UNGUARDED="$(grep -nE '\$HOME' "$ROOT"/lib/*.sh | grep -v '\${HOME-}' | grep -vE '^\s*[^:]+:[0-9]+:\s*#' || true)"
+assert_eq "$UNGUARDED" "" "no unguarded \$HOME remains in lib/"
+
 assert_summary

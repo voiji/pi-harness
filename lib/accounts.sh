@@ -18,7 +18,7 @@ acct_dir() { # <name> -> path, or exit 1
 
 acct_list() { # valid names whose directory exists; directories only
   local d n
-  for d in "$HOME"/.claude-*; do
+  for d in "${HOME-}"/.claude-*; do
     [ -d "$d" ] || continue          # skips .claude.json, .claude.json.backup, *.recovery
     n="${d##*/.claude-}"
     [[ "$n" =~ $ACCT_NAME_RE ]] || continue

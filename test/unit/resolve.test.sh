@@ -107,4 +107,15 @@ printf 'work\n' > "$PI_AGENT_DIR/account"
 ( unset HOME; resolve_account "$FIXHOME/loose" >/dev/null 2>&1 )
 assert_status 78 $? "HOME unset + valid pointer file: still fails closed, never a root-anchored dir"
 
+# Finding 7: tier 2's default, ${PI_AGENT_DIR:-$HOME/.pi/agent}, only
+# dereferences $HOME when PI_AGENT_DIR is unset -- the normal production
+# case. With HOME also unset this must not throw a bash internal error; it
+# must still exit exactly 78, with no "unbound variable" text reaching
+# stderr.
+ERR="$(unset HOME PI_AGENT_DIR; resolve_account "$FIXHOME/loose" 2>&1 >/dev/null)"
+RC=$?
+assert_status 78 "$RC" "HOME and PI_AGENT_DIR both unset: resolve_account exits 78, not a bash internal error"
+assert_eq "$(printf '%s' "$ERR" | grep -c 'unbound variable')" "0" \
+  "HOME and PI_AGENT_DIR both unset: no 'unbound variable' text on stderr"
+
 assert_summary
