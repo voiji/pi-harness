@@ -14,13 +14,24 @@ export PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude"
 
 # Launch from a deliberately polluted environment — every one of these is a
 # real injection vector verified against the claude binary (spec fact 11).
+# ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN and the three CLAUDE_CODE_USE_*
+# cloud-provider switches are billing-routing overrides: letting any of
+# them through would move traffic off subscription billing even though
+# they match the allowed ANTHROPIC_*/CLAUDE_* prefixes. CLAUDE_AGENT_SDK_
+# CLIENT_APP and DISABLE_AUTO_COMPACT are the control group: legitimate
+# CLAUDE_*/DISABLE_* configuration the extension sets and the child needs,
+# which must still arrive -- so the carve-out below can't be allowed to
+# quietly grow into a blanket block of its own prefixes.
 POLLUTED="$(cd "$FIXHOME/work" && \
   https_proxy=http://127.0.0.1:9801 HTTPS_PROXY=http://127.0.0.1:9801 \
   http_proxy=http://127.0.0.1:9801 NO_PROXY=x ALL_PROXY=socks://y \
   NODE_OPTIONS=--inspect SSL_CERT_FILE=/tmp/x NODE_EXTRA_CA_CERTS=/tmp/ca.pem \
   ANTHROPIC_BASE_URL=http://127.0.0.1:9801 ANTHROPIC_CUSTOM_HEADERS='X-H: 1' \
+  ANTHROPIC_API_KEY=sk-ant-leak ANTHROPIC_AUTH_TOKEN=sk-auth-leak \
+  CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1 CLAUDE_CODE_USE_FOUNDRY=1 \
   CLAUDE_CODE_OAUTH_TOKEN=sk-leak CLAUDE_CONFIG_DIR=/wrong/dir \
   POWERNAP_HOME=/tmp/pn FIGMA_API_TOKEN=secret \
+  CLAUDE_AGENT_SDK_CLIENT_APP=pi-harness-test DISABLE_AUTO_COMPACT=1 \
   bash "$ROOT/bin/claude-for-pi")"
 
 # GATE: every assertion below is an ABSENCE assertion, and absence proves nothing
@@ -33,7 +44,8 @@ assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^PI_HARNESS_SENTINEL=ran$' || 
 for v in https_proxy HTTPS_PROXY http_proxy NO_PROXY ALL_PROXY NODE_OPTIONS \
          SSL_CERT_FILE NODE_EXTRA_CA_CERTS ANTHROPIC_BASE_URL \
          ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN POWERNAP_HOME \
-         FIGMA_API_TOKEN; do
+         FIGMA_API_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN \
+         CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
   assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c "^$v=" || true)" "0" \
     "allowlist drops inherited $v"
 done
@@ -52,6 +64,16 @@ assert_eq "$(printf '%s\n' "$POLLUTED" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
 UNEXPECTED="$(printf '%s\n' "$POLLUTED" | grep -v '^PI_HARNESS_SENTINEL=ran$' | cut -d= -f1 | grep -vxE \
   'HOME|PATH|TERM|TMPDIR|USER|SHELL|LANG|LC_.*|PWD|SHLVL|_|CLAUDE_.*|ANTHROPIC_.*|DISABLE_.*|MAX_MCP_.*|MCP_.*' || true)"
 assert_eq "$UNEXPECTED" "" "child env is a subset of the allowlist"
+
+# POSITIVE control: the carve-out above must stay a bounded, named
+# exception list, never a blanket block of its own prefixes. These two
+# legitimate CLAUDE_*/DISABLE_* variables are exactly what the extension
+# sets and the child needs -- if either of these goes missing, the
+# carve-out has grown too wide.
+assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_AGENT_SDK_CLIENT_APP=pi-harness-test$' || true)" "1" \
+  "a legitimate CLAUDE_* variable still reaches the child"
+assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^DISABLE_AUTO_COMPACT=1$' || true)" "1" \
+  "a legitimate DISABLE_* variable still reaches the child"
 
 # Also check the stderr warning fires for the mismatched inherited
 # CLAUDE_CONFIG_DIR, naming the winning tier -- without changing the
