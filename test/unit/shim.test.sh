@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+. "$ROOT/test/lib/assert.sh"
+
+FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
+export HOME="$FIXHOME"
+export PI_AGENT_DIR="$FIXHOME/.pi/agent"
+mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/work/sub"
+printf 'work\n' > "$PI_AGENT_DIR/account"
+chmod +x "$ROOT/test/fixtures/fake-claude"
+export PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude"
+
+# Launch from a deliberately polluted environment — every one of these is a
+# real injection vector verified against the claude binary (spec fact 11).
+POLLUTED="$(cd "$FIXHOME/work" && \
+  https_proxy=http://127.0.0.1:9801 HTTPS_PROXY=http://127.0.0.1:9801 \
+  http_proxy=http://127.0.0.1:9801 NO_PROXY=x ALL_PROXY=socks://y \
+  NODE_OPTIONS=--inspect SSL_CERT_FILE=/tmp/x NODE_EXTRA_CA_CERTS=/tmp/ca.pem \
+  ANTHROPIC_BASE_URL=http://127.0.0.1:9801 ANTHROPIC_CUSTOM_HEADERS='X-H: 1' \
+  CLAUDE_CODE_OAUTH_TOKEN=sk-leak CLAUDE_CONFIG_DIR=/wrong/dir \
+  POWERNAP_HOME=/tmp/pn FIGMA_API_TOKEN=secret \
+  bash "$ROOT/bin/claude-for-pi")"
+
+# GATE: every assertion below is an ABSENCE assertion, and absence proves nothing
+# unless the scan itself is citable. With the shim missing, $POLLUTED is empty and
+# all of them pass vacuously (measured: 14 of 16 green with no implementation).
+# So prove the child actually ran before trusting what is not in its environment.
+assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+  "the fake claude actually ran (gates every absence assertion below)"
+
+for v in https_proxy HTTPS_PROXY http_proxy NO_PROXY ALL_PROXY NODE_OPTIONS \
+         SSL_CERT_FILE NODE_EXTRA_CA_CERTS ANTHROPIC_BASE_URL \
+         ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN POWERNAP_HOME \
+         FIGMA_API_TOKEN; do
+  assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c "^$v=" || true)" "0" \
+    "allowlist drops inherited $v"
+done
+
+assert_eq "$(printf '%s\n' "$POLLUTED" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
+  "$FIXHOME/.claude-work" "resolved CLAUDE_CONFIG_DIR replaces the inherited one"
+
+# The allowlist must be closed: nothing outside it may appear. This is what
+# makes the check catch variables nobody has thought of yet.
+#
+# The leading sentinel line ("PI_HARNESS_SENTINEL=ran", from fake-claude's
+# own `echo`, not from `env`) has to be excluded here: it is fixture stdout,
+# not a child-process environment variable, and matches none of the
+# allowlist alternatives below -- left in, this assertion could never pass
+# regardless of implementation correctness.
+UNEXPECTED="$(printf '%s\n' "$POLLUTED" | grep -v '^PI_HARNESS_SENTINEL=ran$' | cut -d= -f1 | grep -vxE \
+  'HOME|PATH|TERM|TMPDIR|USER|SHELL|LANG|LC_.*|PWD|SHLVL|_|CLAUDE_.*|ANTHROPIC_.*|DISABLE_.*|MAX_MCP_.*|MCP_.*' || true)"
+assert_eq "$UNEXPECTED" "" "child env is a subset of the allowlist"
+
+# Also check the stderr warning fires for the mismatched inherited
+# CLAUDE_CONFIG_DIR, naming the winning tier -- without changing the
+# decision (already proven above: the winner is .claude-work, not
+# /wrong/dir). This is cheap to check since we already made the call.
+WARN="$(cd "$FIXHOME/work" && CLAUDE_CONFIG_DIR=/wrong/dir bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
+assert_eq "$(printf '%s\n' "$WARN" | grep -c 'tier: pointer' || true)" "1" \
+  "stderr warns about the ignored inherited CLAUDE_CONFIG_DIR, naming the winning tier"
+
+# --- Additional coverage: PI_HARNESS_CLAUDE_BIN must win outright, even
+# with a decoy `claude` sitting earlier on PATH. Without this, "we always
+# use PI_HARNESS_CLAUDE_BIN when set" is only ever exercised with nothing
+# else on PATH to tempt the fallback logic. ---
+DECOYBIN="$FIXHOME/decoybin"; mkdir -p "$DECOYBIN"
+cat > "$DECOYBIN/claude" <<'DECOY_EOF'
+#!/usr/bin/env bash
+echo "DECOY=hit"
+DECOY_EOF
+chmod +x "$DECOYBIN/claude"
+
+DECOY_RUN="$(cd "$FIXHOME/work" && PATH="$DECOYBIN:$PATH" \
+  PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude" bash "$ROOT/bin/claude-for-pi")"
+assert_eq "$(printf '%s\n' "$DECOY_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+  "PI_HARNESS_CLAUDE_BIN wins even with a decoy claude earlier on PATH (gate)"
+assert_eq "$(printf '%s\n' "$DECOY_RUN" | grep -c '^DECOY=hit$' || true)" "0" \
+  "the decoy claude on PATH never runs when PI_HARNESS_CLAUDE_BIN is set"
+
+# --- Additional coverage: with PI_HARNESS_CLAUDE_BIN unset, the `type -ap
+# claude` fallback must find a DIFFERENT real claude on PATH and must never
+# select the shim itself -- even when the shim is reached through a
+# symlink (a PATH entry literally named `claude`) or a relative path. Each
+# scenario gets its own sentinel gate: a wrong self-selection here would
+# exec the shim recursively or exec fake-claude under the wrong identity,
+# and without the gate that failure mode could look like empty-but-passing
+# output, the exact trap this whole test exists to avoid. ---
+FALLBACK="$FIXHOME/fallback"
+mkdir -p "$FALLBACK/shimbin" "$FALLBACK/realbin"
+ln -s "$ROOT/bin/claude-for-pi" "$FALLBACK/shimbin/claude"
+ln -s "$ROOT/test/fixtures/fake-claude" "$FALLBACK/realbin/claude"
+FBPATH="$FALLBACK/shimbin:$FALLBACK/realbin:/usr/bin:/bin"
+
+SYMLINK_RUN="$(cd "$FIXHOME/work" && unset PI_HARNESS_CLAUDE_BIN && PATH="$FBPATH" "$FALLBACK/shimbin/claude")"
+assert_eq "$(printf '%s\n' "$SYMLINK_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+  "type -ap fallback finds the real claude, not itself, invoked via a symlink (gate)"
+
+RELPATH_RUN="$(cd "$ROOT/bin" && unset PI_HARNESS_CLAUDE_BIN && PATH="$FBPATH" ./claude-for-pi)"
+assert_eq "$(printf '%s\n' "$RELPATH_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+  "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)"
+
+rm -f "$PI_AGENT_DIR/account"
+( cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" >/dev/null 2>&1 )
+assert_status 78 $? "unresolved account exits 78 without exec"
+
+assert_summary

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Stands between pi-claude-subscription and the real claude. Because it
+# exec()s, it keeps its own PID and is the attach point for measurement.
+#
+# It does NOT run `claude auth status`: measured 265-411 ms, and the
+# extension respawns claude on drop/sweep/evict, so that cost would be paid
+# on every spawn in every lane. The login gate lives in `pi-acct set`.
+set -uo pipefail
+
+# Resolve this script's own real location by hand (no `readlink -f`: not
+# portable to the bash 3.2 that ships on macOS). BASH_SOURCE[0] does NOT
+# follow symlinks, so if this file is reached through a symlink (e.g. a
+# PATH entry literally named `claude`) or a relative path, we still need
+# the directory that actually holds lib/ next to bin/, not the directory
+# of whatever name we were invoked through.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+. "$HERE/../lib/accounts.sh"
+. "$HERE/../lib/resolve.sh"
+
+if ! RESOLVED="$(resolve_account "$PWD")"; then
+  cat >&2 <<EOF
+claude-for-pi: no account resolved (exit 78)
+  cwd:     $PWD
+  tier 1:  no .lane-env declaring LANE_ACCOUNT between here and \$HOME
+  tier 2:  no readable ${PI_AGENT_DIR:-${HOME-}/.pi/agent}/account
+  fix:     pi-acct set <name>     (pi-acct status lists valid names)
+Refusing to fall back to ~/.claude.
+EOF
+  exit 78
+fi
+NAME="$(printf '%s' "$RESOLVED" | cut -f1)"
+TIER="$(printf '%s' "$RESOLVED" | cut -f2)"
+DIR="$(acct_dir "$NAME")"
+
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR" != "$DIR" ]; then
+  printf 'claude-for-pi: ignoring inherited CLAUDE_CONFIG_DIR=%s; using %s (tier: %s)\n' \
+    "$CLAUDE_CONFIG_DIR" "$DIR" "$TIER" >&2
+fi
+
+REAL="${PI_HARNESS_CLAUDE_BIN:-}"
+if [ -z "$REAL" ]; then
+  # Any claude on PATH that is not this shim. `-ef` compares resolved
+  # device+inode (following symlinks on both sides), so it correctly
+  # recognizes "that candidate IS this script" even when invoked via a
+  # symlink or a relative path, where a plain string/name comparison
+  # would not catch it.
+  while IFS= read -r cand; do
+    [ -x "$cand" ] || continue
+    [ "$cand" -ef "${BASH_SOURCE[0]}" ] && continue
+    REAL="$cand"; break
+  done < <(type -ap claude)
+fi
+[ -x "$REAL" ] || { printf 'claude-for-pi: no real claude binary found (exit 78)\n' >&2; exit 78; }
+
+# Allowlist, not denylist. Built from empty so variables nobody has thought
+# of yet are dropped by construction. Review finding #5.
+ALLOW=(HOME PATH TERM TMPDIR USER SHELL LANG)
+ENVARGS=()
+for v in "${ALLOW[@]}"; do
+  [ -n "${!v:-}" ] && ENVARGS+=("$v=${!v}")
+done
+while IFS='=' read -r k _; do
+  case "$k" in
+    # These three match the broad CLAUDE_*/ANTHROPIC_* prefixes below but
+    # are specific, named override/credential vectors (CLAUDE_CODE_OAUTH_TOKEN
+    # overrides the config-dir login and can bill an account no tier
+    # selected; ANTHROPIC_BASE_URL/ANTHROPIC_CUSTOM_HEADERS can redirect or
+    # tamper with subscription traffic the same way the proxy vars do) --
+    # they must never cross, even though their prefix is otherwise trusted.
+    CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_BASE_URL|ANTHROPIC_CUSTOM_HEADERS) ;;
+    LC_*|CLAUDE_*|ANTHROPIC_*|DISABLE_*|MAX_MCP_*|MCP_*) ENVARGS+=("$k=${!k}") ;;
+  esac
+done < <(env)
+# CLAUDE_CONFIG_DIR is always set here, from the resolved account, never
+# from whatever was inherited above -- so ENVARGS always gains at least
+# this one entry and is never empty by the time it is expanded below.
+# That matters on bash 3.2: "${ENVARGS[@]}" on a truly empty array errors
+# under `set -u` on this version ("unbound variable"), so the guarantee
+# has to hold by construction, not by an extra runtime check.
+ENVARGS+=("CLAUDE_CONFIG_DIR=$DIR")
+
+exec env -i "${ENVARGS[@]}" "$REAL" "$@"

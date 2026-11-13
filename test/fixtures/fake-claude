@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stands in for the real claude so env assertions need no network.
+# The sentinel makes a live run distinguishable from no run at all: without it,
+# every "variable X is absent" assertion passes on empty output.
+echo "PI_HARNESS_SENTINEL=ran"
+env | sort
