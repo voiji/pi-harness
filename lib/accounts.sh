@@ -9,7 +9,7 @@ acct_dir() { # <name> -> path, or exit 1
   # ~/.claude is loggedIn:false on this machine; a blessed name for it would
   # pass a directory check and fail at the first API call. See spec fact 5.
   [ "$n" = "default" ] && return 1
-  printf '%s/.claude-%s\n' "$HOME" "$n"
+  printf '%s/.claude-%s\n' "${HOME-}" "$n"
 }
 
 acct_list() { # valid names whose directory exists; directories only

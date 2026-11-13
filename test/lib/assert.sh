@@ -2,9 +2,9 @@
 # Counters are the verdict. The exit code is not.
 ASSERT_PASS=0; ASSERT_FAIL=0; ASSERT_SKIP=0
 
-assert_eq() { # expected actual label
+assert_eq() { # actual expected label
   if [ "$1" = "$2" ]; then ASSERT_PASS=$((ASSERT_PASS+1)); printf '  ok   %s\n' "$3"
-  else ASSERT_FAIL=$((ASSERT_FAIL+1)); printf '  FAIL %s\n       expected: %q\n       actual:   %q\n' "$3" "$1" "$2"; fi
+  else ASSERT_FAIL=$((ASSERT_FAIL+1)); printf '  FAIL %s\n       expected: %q\n       actual:   %q\n' "$3" "$2" "$1"; fi
 }
 assert_status() { # expected actual label
   if [ "$1" = "$2" ]; then ASSERT_PASS=$((ASSERT_PASS+1)); printf '  ok   %s\n' "$3"

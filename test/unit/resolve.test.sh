@@ -17,7 +17,7 @@ cat > "$LANE/.lane-env" <<EOF
 export LANE=lanea
 export E2E_PORT=3217
 export LANE_ACCOUNT=work
-export PS1="[lanea] \$PS1"
+export PS1="[lanea] \${PS1-}"
 . $LANE/boom.sh
 EOF
 echo 'echo DETONATED > "$FIXHOME/boom.marker"' > "$LANE/boom.sh"
@@ -60,5 +60,28 @@ assert_eq "$(resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" "perso
 rm -f "$PI_AGENT_DIR/account"
 resolve_account "$FIXHOME/loose" >/dev/null 2>&1
 assert_status 78 $? "fails closed with EX_CONFIG, never falls back to ~/.claude"
+
+# HOME unset entirely (not just unreachable) must still fail closed under
+# set -u, never crash the caller. Drop the stray home pin first so an
+# unbounded walk can't accidentally resolve through it.
+rm -f "$FIXHOME/.lane-env"
+
+# Buggy code aborts lane_pin_find at the $HOME line, before the walk ever
+# runs; on this bash/platform the abort's exit status collapses to 1,
+# indistinguishable by status alone from a clean "not found" (see fix
+# report). What IS distinguishable: whether a pin sitting right there at
+# $LANE actually gets found. The bound is cwd-derived when HOME is unset
+# (cd "" is a no-op) -- harmless here since cwd is never an ancestor of a
+# mktemp fixture.
+assert_eq "$(unset HOME; lane_pin_find "$LANE/src/deep" 2>/dev/null)" \
+  "$(cd "$LANE" && pwd -P)/.lane-env" \
+  "HOME unset: the walk still runs and finds the lane pin, rather than aborting before it"
+
+# resolve_account always reaches lane_pin_find through "pin=\$(lane_pin_find
+# ...)", so a nounset abort inside it is already contained by that command
+# substitution's own subshell boundary -- this assertion is a survival/
+# fail-closed check, not a guard-discriminating one. See fix report.
+( unset HOME; resolve_account "$FIXHOME/loose" >/dev/null 2>&1 )
+assert_status 78 $? "HOME unset still fails closed with EX_CONFIG, never crashes the caller"
 
 assert_summary
