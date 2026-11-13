@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# User-facing command to see and change which account is active. Does the
+# login check the shim deliberately skips (measured 265-411ms, paid on
+# every spawn there) -- here it is paid once, where a human sees the
+# result, not on every claude invocation.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/../lib/accounts.sh"
+. "$HERE/../lib/resolve.sh"
+AGENT="${PI_AGENT_DIR:-${HOME-}/.pi/agent}"
+
+cmd_get() {
+  local r; r="$(resolve_account "$PWD")" || {
+    printf 'no account resolved (exit 78). try: pi-acct set <name>\n' >&2; exit 78; }
+  printf '%s (tier: %s, source: %s)\n' "$(cut -f1 <<<"$r")" "$(cut -f2 <<<"$r")" "$(cut -f3 <<<"$r")"
+}
+
+cmd_set() {
+  local n="${1-}"
+  acct_dir "$n" >/dev/null || { printf 'pi-acct: invalid account name %q\n' "$n" >&2; cmd_status >&2; exit 1; }
+  [ -d "$(acct_dir "$n")" ] || { printf 'pi-acct: no such directory: %s\n' "$(acct_dir "$n")" >&2; exit 1; }
+  # Login is gated here, not by directory existence: ~/.claude can exist
+  # and still report loggedIn:false (spec fact 5) -- a directory-exists
+  # check would accept it and fail silently at the first API call.
+  acct_logged_in "$n" || { printf 'pi-acct: %s is not logged in. run: CLAUDE_CONFIG_DIR=%s claude /login\n' "$n" "$(acct_dir "$n")" >&2; exit 1; }
+  mkdir -p "$AGENT"
+  # Atomic: write to a temp file in the same directory, then rename. A
+  # refused set above never reaches this line, so the pointer is left
+  # byte-identical on refusal.
+  printf '%s\n' "$n" > "$AGENT/account.tmp$$" && mv -f "$AGENT/account.tmp$$" "$AGENT/account"
+  printf 'active account: %s\n' "$n"
+  printf 'note: takes effect on the next claude spawn; lanes pinned via .lane-env do not move.\n'
+}
+
+cmd_status() {
+  local n active; active="$([ -r "$AGENT/account" ] && head -1 "$AGENT/account" | tr -d '[:space:]' || true)"
+  printf '%-12s %-8s %-10s %-28s %s\n' NAME ACTIVE LOGGED-IN ORG PROJECTS
+  for n in $(acct_list); do
+    printf '%-12s %-8s %-10s %-28s %s\n' "$n" \
+      "$([ "$n" = "$active" ] && echo '*' || echo '')" \
+      "$(acct_json "$n" loggedIn)" "$(acct_json "$n" orgName)" "$(acct_json "$n" projectsDirectory)"
+  done
+}
+
+case "${1-get}" in
+  get|'') cmd_get ;;
+  set) shift; cmd_set "${1-}" ;;
+  status) cmd_status ;;
+  *) printf 'usage: pi-acct [get|set <name>|status]\n' >&2; exit 2 ;;
+esac
