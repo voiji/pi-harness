@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Resolution is two tiers, both read from disk. PI_ACCOUNT was removed by
+# review: an env var does not reach pi-actors' tmux-pane children, which is
+# the exact silent environment-dependence this design exists to remove.
+PIN_RE='^[[:space:]]*(export[[:space:]]+)?LANE_ACCOUNT=["'"'"']?([A-Za-z0-9][A-Za-z0-9_-]*)["'"'"']?[[:space:]]*$'
+PIN_ANY='^[[:space:]]*(export[[:space:]]+)?LANE_ACCOUNT='
+
+lane_pin_parse() { # <file> -> name | 1 absent | 2 malformed/duplicate
+  local f="${1-}" n matches
+  [ -f "$f" ] || return 1
+  matches="$(grep -cE "$PIN_ANY" "$f" 2>/dev/null || true)"
+  [ "${matches:-0}" -eq 0 ] && return 1
+  [ "$matches" -gt 1 ] && return 2          # ambiguity is an error
+  n="$(sed -nE "s/$PIN_RE/\2/p" "$f")"
+  [ -n "$n" ] || return 2                   # present but malformed, e.g. ../../etc
+  printf '%s\n' "$n"
+}
+
+lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin
+  # pwd -P: cc-sessions.ts resolves with realpathSync, so a symlinked lane
+  # would otherwise be two different cwds to the two components.
+  local d; d="$(cd "${1-$PWD}" 2>/dev/null && pwd -P)" || return 1
+  local home; home="$(cd "$HOME" 2>/dev/null && pwd -P)" || home="$HOME"
+  while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "$home" ]; do
+    if lane_pin_parse "$d/.lane-env" >/dev/null 2>&1; then
+      printf '%s\n' "$d/.lane-env"; return 0
+    fi
+    d="$(dirname "$d")"
+  done
+  return 1
+}
+
+resolve_account() { # <startdir> -> name<TAB>tier<TAB>source | 78
+  local start="${1-$PWD}" pin name
+  local agent="${PI_AGENT_DIR:-$HOME/.pi/agent}"
+  if pin="$(lane_pin_find "$start")"; then
+    name="$(lane_pin_parse "$pin")" || return 78
+    acct_dir "$name" >/dev/null || return 78
+    printf '%s\t%s\t%s\n' "$name" "lane" "$pin"; return 0
+  fi
+  if [ -r "$agent/account" ]; then
+    name="$(head -1 "$agent/account" | tr -d '[:space:]')"
+    [ -n "$name" ] || return 78
+    acct_dir "$name" >/dev/null || return 78
+    printf '%s\t%s\t%s\n' "$name" "pointer" "$agent/account"; return 0
+  fi
+  return 78
+}

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+. "$ROOT/test/lib/assert.sh"
+
+FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
+export HOME="$FIXHOME"
+export PI_AGENT_DIR="$FIXHOME/.pi/agent"
+mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/.claude-personal"
+. "$ROOT/lib/accounts.sh"; . "$ROOT/lib/resolve.sh"
+
+# pdfleap-shaped lane file: 'export' prefix, and a sourced guard on the last
+# line that must never execute. See spec fact 7.
+LANE="$FIXHOME/proj-lanea"; mkdir -p "$LANE/src/deep"
+cat > "$LANE/.lane-env" <<EOF
+export LANE=lanea
+export E2E_PORT=3217
+export LANE_ACCOUNT=work
+export PS1="[lanea] \$PS1"
+. $LANE/boom.sh
+EOF
+echo 'echo DETONATED > "$FIXHOME/boom.marker"' > "$LANE/boom.sh"
+
+assert_eq "$(lane_pin_parse "$LANE/.lane-env")" "work" "parses the pdfleap 'export LANE_ACCOUNT=' form"
+assert_eq "$([ -e "$FIXHOME/boom.marker" ] && echo yes || echo no)" "no" \
+  "the lane file is parsed, never sourced"
+
+printf 'LANE_ACCOUNT=personal\n' > "$FIXHOME/bare.env"
+assert_eq "$(lane_pin_parse "$FIXHOME/bare.env")" "personal" "parses the bare form too"
+
+printf 'LANE_ACCOUNT=../../etc\n' > "$FIXHOME/bad.env"
+lane_pin_parse "$FIXHOME/bad.env" >/dev/null 2>&1
+assert_status 2 $? "refuses path traversal in the pin"
+
+printf 'LANE_ACCOUNT=work\nexport LANE_ACCOUNT=personal\n' > "$FIXHOME/dup.env"
+lane_pin_parse "$FIXHOME/dup.env" >/dev/null 2>&1
+assert_status 2 $? "two LANE_ACCOUNT lines is an error, not a coin flip"
+
+# Compared against the physical path: macOS mktemp hands back a path under
+# /var, which is itself a symlink to /private/var, so $LANE is logical while
+# lane_pin_find (pwd -P) returns physical. Resolving only the expected side
+# keeps HOME itself unresolved-vs-physical, which is what makes the "stops
+# before $HOME" assertion below able to fail if that walk bound regresses.
+assert_eq "$(lane_pin_find "$LANE/src/deep")" "$(cd "$LANE" && pwd -P)/.lane-env" \
+  "walks up from a nested subdirectory to the lane root"
+
+# $HOME is an exclusive bound: a stray pin there must pin nothing.
+printf 'LANE_ACCOUNT=work\n' > "$FIXHOME/.lane-env"
+mkdir -p "$FIXHOME/loose"
+lane_pin_find "$FIXHOME/loose" >/dev/null 2>&1
+assert_status 1 $? "stops before \$HOME, so a stray home pin pins nothing"
+
+printf 'personal\n' > "$PI_AGENT_DIR/account"
+assert_eq "$(resolve_account "$LANE/src/deep" | cut -f1-2 | tr '\t' ' ')" "work lane" \
+  "tier 1 beats tier 2"
+assert_eq "$(resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" "personal pointer" \
+  "tier 2 wins when no pin applies"
+
+rm -f "$PI_AGENT_DIR/account"
+resolve_account "$FIXHOME/loose" >/dev/null 2>&1
+assert_status 78 $? "fails closed with EX_CONFIG, never falls back to ~/.claude"
+
+assert_summary
