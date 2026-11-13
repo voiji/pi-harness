@@ -20,7 +20,13 @@ lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin
   # pwd -P: cc-sessions.ts resolves with realpathSync, so a symlinked lane
   # would otherwise be two different cwds to the two components.
   local d; d="$(cd "${1-$PWD}" 2>/dev/null && pwd -P)" || return 1
-  local home; home="$(cd "${HOME-}" 2>/dev/null && pwd -P)" || home="${HOME-}"
+  # An empty/unset HOME must not become "wherever we happen to be standing":
+  # cd "" is a no-op, so cd-ing an unset HOME would silently make the walk
+  # bound equal cwd, stopping the walk dead right where it started. Leave
+  # the bound empty instead -- a physical path is never "", so the loop's
+  # own "!= /" term is what terminates it.
+  local home=''
+  if [ -n "${HOME-}" ]; then home="$(cd "$HOME" 2>/dev/null && pwd -P)" || home="$HOME"; fi
   while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "$home" ]; do
     if lane_pin_parse "$d/.lane-env" >/dev/null 2>&1; then
       printf '%s\n' "$d/.lane-env"; return 0

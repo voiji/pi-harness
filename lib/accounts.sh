@@ -9,6 +9,10 @@ acct_dir() { # <name> -> path, or exit 1
   # ~/.claude is loggedIn:false on this machine; a blessed name for it would
   # pass a directory check and fail at the first API call. See spec fact 5.
   [ "$n" = "default" ] && return 1
+  # No HOME means no valid account directory -- without this, an unset
+  # HOME silently yields a root-anchored path like /.claude-work, which
+  # resolve_account would then accept as real. Fail the name instead.
+  [ -n "${HOME-}" ] || return 1
   printf '%s/.claude-%s\n' "${HOME-}" "$n"
 }
 

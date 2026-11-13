@@ -70,12 +70,27 @@ rm -f "$FIXHOME/.lane-env"
 # runs; on this bash/platform the abort's exit status collapses to 1,
 # indistinguishable by status alone from a clean "not found" (see fix
 # report). What IS distinguishable: whether a pin sitting right there at
-# $LANE actually gets found. The bound is cwd-derived when HOME is unset
-# (cd "" is a no-op) -- harmless here since cwd is never an ancestor of a
-# mktemp fixture.
+# $LANE actually gets found. With HOME unset, the walk bound is now the
+# empty string (fix round 2, Finding 6), never equal to a physical path,
+# so this is unaffected by wherever this script happens to be run from.
 assert_eq "$(unset HOME; lane_pin_find "$LANE/src/deep" 2>/dev/null)" \
   "$(cd "$LANE" && pwd -P)/.lane-env" \
   "HOME unset: the walk still runs and finds the lane pin, rather than aborting before it"
+
+# Finding 6: a pin placed ABOVE the current working directory must still be
+# found when HOME is unset. Before the fix, "home" became whatever cwd
+# was (cd "" is a no-op), so if cwd itself was the start directory, the
+# walk's very first comparison (d != home) was already false and the loop
+# never ran even once -- silently missing a pin one level up. Exercise
+# this by actually cd-ing into the start directory for the call.
+# lane_pin_find directly, not resolve_account: Finding 5's acct_dir guard
+# makes resolve_account return 78 regardless of whether the walk itself
+# works, which would mask this bug.
+mkdir -p "$FIXHOME/proj-laneb/nested"
+printf 'LANE_ACCOUNT=personal\n' > "$FIXHOME/proj-laneb/.lane-env"
+FOUND="$(cd "$FIXHOME/proj-laneb/nested" && unset HOME && lane_pin_find)"
+assert_eq "$FOUND" "$(cd "$FIXHOME/proj-laneb" && pwd -P)/.lane-env" \
+  "HOME unset: a pin above cwd is found and the walk terminates, not masked by a cwd coincidence"
 
 # resolve_account always reaches lane_pin_find through "pin=\$(lane_pin_find
 # ...)", so a nounset abort inside it is already contained by that command
@@ -83,5 +98,13 @@ assert_eq "$(unset HOME; lane_pin_find "$LANE/src/deep" 2>/dev/null)" \
 # fail-closed check, not a guard-discriminating one. See fix report.
 ( unset HOME; resolve_account "$FIXHOME/loose" >/dev/null 2>&1 )
 assert_status 78 $? "HOME unset still fails closed with EX_CONFIG, never crashes the caller"
+
+# Finding 5: an unset HOME must not let acct_dir hand back a root-anchored
+# path (e.g. /.claude-work) that resolve_account would then accept as a
+# real account. With a VALID pointer file present (so tier 2 would
+# otherwise succeed), it must still fail closed.
+printf 'work\n' > "$PI_AGENT_DIR/account"
+( unset HOME; resolve_account "$FIXHOME/loose" >/dev/null 2>&1 )
+assert_status 78 $? "HOME unset + valid pointer file: still fails closed, never a root-anchored dir"
 
 assert_summary
