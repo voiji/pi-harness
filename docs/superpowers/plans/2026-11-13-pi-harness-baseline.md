@@ -627,7 +627,9 @@ esac
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `bash test/unit/pi-acct.test.sh`
-Expected: `8 of 8 passed`
+Expected: `9 of 9 passed` (nine assertions: set accepts, pointer written, set refuses
+logged-out, pointer untouched after refusal, set refuses `default`, get name, get tier,
+get lane-env path, status org)
 
 - [ ] **Step 5: Commit**
 
@@ -781,8 +783,10 @@ run_unit() { # <label> <file>
 }
 
 echo "offline checks"
-run_unit "1-2  resolution tiers and walk-up"        "$ROOT/test/unit/resolve.test.sh"
-run_unit "3    .lane-env grammar, never sourced"    "$ROOT/test/unit/resolve.test.sh"
+# One row per test FILE. Running resolve.test.sh twice (once as "tiers", once as
+# "grammar") would inflate the denominator by one while testing nothing new --
+# exactly the unearned green the spec's verdict discipline forbids.
+run_unit "1-3  resolution, walk-up, .lane-env grammar" "$ROOT/test/unit/resolve.test.sh"
 run_unit "4-5  allowlist env and fail-closed"       "$ROOT/test/unit/shim.test.sh"
 run_unit "     account enumeration"                 "$ROOT/test/unit/accounts.test.sh"
 run_unit "     pi-acct behaviour"                   "$ROOT/test/unit/pi-acct.test.sh"
@@ -835,7 +839,7 @@ assert_summary
 - [ ] **Step 2: Run it offline to verify the denominator**
 
 Run: `bash test/smoke.sh --offline`
-Expected: `6 of 6 passed`
+Expected: `5 of 5 passed`
 
 - [ ] **Step 3: Wire it up and run live**
 
@@ -849,7 +853,7 @@ Append to `README.md`:
 ```markdown
 ## Verifying
 
-- `bash test/smoke.sh --offline` — 6 checks, no API calls, gates every change.
+- `bash test/smoke.sh --offline` — 5 checks, no API calls, gates every change.
 - `bash test/smoke.sh` — adds the live account, shared-store, billing-route and MCP checks.
 
 A skip counts against the denominator. The exit code is not the verdict; the counts are.
