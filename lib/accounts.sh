@@ -26,6 +26,7 @@ acct_json() { # <name> <field> -> value ('' if unavailable)
   local dir; dir="$(acct_dir "$1")" || return 1
   CLAUDE_CONFIG_DIR="$dir" claude auth status --json 2>/dev/null | python3 -c '
 import json,sys
+# Note: .get(field, "") or "" collapses all falsy values (false, 0, "", null) to ""
 try: print(json.load(sys.stdin).get(sys.argv[1], "") or "")
 except Exception: print("")
 ' "$2"
