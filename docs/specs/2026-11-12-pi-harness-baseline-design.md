@@ -156,8 +156,19 @@ missed the uppercase proxy forms, `ALL_PROXY`, `NODE_OPTIONS`, `SSL_CERT_FILE` a
 sets, plus the `CLAUDE_CONFIG_DIR` it resolved. Anything else is dropped by construction,
 including variables that do not exist yet.
 
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the Bedrock/Vertex/Foundry switches are
-not named here: `session.ts:63` owns them, and an allowlist drops them anyway.
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the Bedrock/Vertex/Foundry switches **are**
+named here, as a carve-out applied before the prefix match. Revision 2 said they need not
+be, because "`session.ts:63` owns them, and an allowlist drops them anyway" — **that was
+false and was caught in implementation**: `ANTHROPIC_API_KEY` matches the `ANTHROPIC_*`
+allow prefix, as `CLAUDE_CODE_OAUTH_TOKEN` matches `CLAUDE_*`. Measured against the built
+shim: the key passed straight through.
+
+So the environment rule is an allowlist by prefix **minus a bounded, named set of
+credential and billing-routing overrides**. That is not a denylist in disguise: the
+allowlist still rejects everything unknown, including variables that do not exist yet. The
+carve-out exists only because a handful of billing switches share a prefix with variables
+the extension legitimately sets (`CLAUDE_AGENT_SDK_CLIENT_APP`, `DISABLE_AUTO_COMPACT`,
+`MAX_MCP_OUTPUT_TOKENS`, `MCP_TOOL_TIMEOUT`, …), which must still pass.
 
 ### 2. `bin/pi-acct` — the switch
 
