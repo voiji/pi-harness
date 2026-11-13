@@ -203,8 +203,18 @@ for more than 25% of input tokens.
 
 ## Error handling
 
-- **Shim, unresolvable or logged-out account:** exit 78 (`EX_CONFIG`) naming the account,
-  the tier that chose it, and the fix. Never `exec`s, never falls back.
+- **Shim, unresolvable account:** exit 78 (`EX_CONFIG`) naming the account, the tier that
+  chose it, and the fix. Never `exec`s, never falls back.
+- **Shim does *not* run the login check.** Measured: `claude auth status --json` costs
+  265–411 ms (5 runs, median ~307 ms). The extension respawns `claude` routinely
+  (fact 10), so that would be paid on every spawn across every lane. The shim therefore
+  validates the *directory* and rejects the name `default` explicitly — `~/.claude` is the
+  one known logged-out trap (fact 5). The login gate lives where it is paid once and seen
+  by a human: `pi-acct set`, smoke check 6, and (sub-project 2) the lane creator that
+  writes a pin.
+  **Honest limit:** a tier-1 pin naming a logged-out account is not caught by the shim; it
+  fails at the first API call. Closing that would need a cached login verdict, which is a
+  third copy of a fact that can go stale in both directions — rejected as a worse trade.
 - **Shim, `.lane-env` with multiple `LANE_ACCOUNT` lines:** exit 78. Ambiguity is an error.
 - **Shim, inherited `CLAUDE_CONFIG_DIR`:** dropped by the allowlist; warn once on stderr
   that it was ignored, naming the tier that won instead.
