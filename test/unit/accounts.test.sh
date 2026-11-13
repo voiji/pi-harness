@@ -81,14 +81,21 @@ assert_status 0 "$RC" "HOME unset: acct_list does not error"
 # Looped per file (not a single multi-file grep) so the failure message
 # can name the actual offending file, not just a line number -- the
 # whole point is a human reads this months from now.
+#
+# Also covers bin/* (Finding 2, task 3 review): lib/ had this lint from
+# round 1 but bin/claude-for-pi did not, so its correctness rested on a
+# human reading the code by hand. bin/* (no .sh suffix) is globbed
+# separately and filtered to regular files, since a bare `bin/*` would
+# also match a directory if one is ever added there.
 UNGUARDED=""
-for f in "$ROOT"/lib/*.sh; do
+for f in "$ROOT"/lib/*.sh "$ROOT"/bin/*; do
+  [ -f "$f" ] || continue
   HIT="$(sed 's/\${HOME-}//g' "$f" | grep -nE '\$HOME' | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
   [ -z "$HIT" ] && continue
   while IFS= read -r line; do
     UNGUARDED="${UNGUARDED}${UNGUARDED:+$'\n'}$f:$line"
   done <<< "$HIT"
 done
-assert_eq "$UNGUARDED" "" "no unguarded \$HOME remains in lib/ (file:line:content)"
+assert_eq "$UNGUARDED" "" "no unguarded \$HOME remains in lib/ or bin/ (file:line:content)"
 
 assert_summary

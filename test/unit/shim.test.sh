@@ -4,6 +4,41 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 
+# A self-exclusion regression in the shim can make it `exec` into itself
+# through a symlink, recursing forever without ever forking a new process
+# (exec replaces the image in place) -- a bash 3.2/macOS-portable timeout
+# with no dependency on `timeout`/`gtimeout` (coreutils is not guaranteed
+# present), so that failure mode becomes a legible FAIL instead of a hang
+# that needs an external watchdog to notice.
+#
+# MARKER only gets created if the watchdog actually fires its kill --
+# i.e. the command was still running when the deadline hit. If the
+# command finishes first, the watchdog is killed while still asleep and
+# MARKER is never created, so its presence afterward is an unambiguous
+# "this is why not" for a captured timeout.
+run_with_timeout() { # <seconds> <code-string> -> stdout+stderr of code; return 124 on timeout, else code's own exit status
+  local secs="$1" code="$2" out marker rc
+  out="$(mktemp)"; marker="$(mktemp)"; rm -f "$marker"
+  ( eval "$code" ) > "$out" 2>&1 &
+  local cmd_pid=$!
+  # The watchdog's own stdout/stderr must be redirected away explicitly:
+  # left inherited, it (and, if it fires, the orphaned `sleep` left behind
+  # by killing it) holds the *caller's* $(...) pipe open, so a fast,
+  # successful command still blocks for the full timeout waiting on that
+  # pipe to reach EOF -- measured directly: without this redirect, a
+  # command finishing in under 20ms still made the enclosing capture take
+  # the entire timeout window.
+  ( sleep "$secs" && kill -9 "$cmd_pid" 2>/dev/null && : > "$marker" ) >/dev/null 2>&1 &
+  local watchdog_pid=$!
+  wait "$cmd_pid" 2>/dev/null
+  rc=$?
+  kill "$watchdog_pid" 2>/dev/null; wait "$watchdog_pid" 2>/dev/null
+  cat "$out"; rm -f "$out"
+  if [ -e "$marker" ]; then rm -f "$marker"; return 124; fi
+  return "$rc"
+}
+TIMEOUT_SECS=8
+
 FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"
 export PI_AGENT_DIR="$FIXHOME/.pi/agent"
@@ -115,13 +150,35 @@ ln -s "$ROOT/bin/claude-for-pi" "$FALLBACK/shimbin/claude"
 ln -s "$ROOT/test/fixtures/fake-claude" "$FALLBACK/realbin/claude"
 FBPATH="$FALLBACK/shimbin:$FALLBACK/realbin:/usr/bin:/bin"
 
-SYMLINK_RUN="$(cd "$FIXHOME/work" && unset PI_HARNESS_CLAUDE_BIN && PATH="$FBPATH" "$FALLBACK/shimbin/claude")"
-assert_eq "$(printf '%s\n' "$SYMLINK_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-  "type -ap fallback finds the real claude, not itself, invoked via a symlink (gate)"
+# Both invocations below are wrapped in run_with_timeout: a self-exclusion
+# regression here execs the shim into itself and never returns, so an
+# unwrapped $(...) would hang the whole suite rather than fail it (see
+# Finding 3). A timeout is reported as its own FAIL naming what timed out;
+# the sentinel-gate check that would otherwise follow is reported as a
+# SKIP (never a silent pass) since there is no output to check.
+SYMLINK_RUN="$(run_with_timeout "$TIMEOUT_SECS" "cd '$FIXHOME/work' && unset PI_HARNESS_CLAUDE_BIN && PATH='$FBPATH' '$FALLBACK/shimbin/claude'")"
+SYMLINK_RC=$?
+assert_eq "$([ "$SYMLINK_RC" -eq 124 ] && echo TIMED_OUT || echo ok)" "ok" \
+  "type -ap fallback invoked via a symlink does not hang (self-exclusion regression would recurse forever; ${TIMEOUT_SECS}s budget)"
+if [ "$SYMLINK_RC" -eq 124 ]; then
+  assert_skip "type -ap fallback finds the real claude, not itself, invoked via a symlink (gate)" \
+    "prior invocation timed out after ${TIMEOUT_SECS}s -- no output to check"
+else
+  assert_eq "$(printf '%s\n' "$SYMLINK_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+    "type -ap fallback finds the real claude, not itself, invoked via a symlink (gate)"
+fi
 
-RELPATH_RUN="$(cd "$ROOT/bin" && unset PI_HARNESS_CLAUDE_BIN && PATH="$FBPATH" ./claude-for-pi)"
-assert_eq "$(printf '%s\n' "$RELPATH_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-  "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)"
+RELPATH_RUN="$(run_with_timeout "$TIMEOUT_SECS" "cd '$ROOT/bin' && unset PI_HARNESS_CLAUDE_BIN && PATH='$FBPATH' ./claude-for-pi")"
+RELPATH_RC=$?
+assert_eq "$([ "$RELPATH_RC" -eq 124 ] && echo TIMED_OUT || echo ok)" "ok" \
+  "type -ap fallback invoked via a relative path does not hang (self-exclusion regression would recurse forever; ${TIMEOUT_SECS}s budget)"
+if [ "$RELPATH_RC" -eq 124 ]; then
+  assert_skip "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)" \
+    "prior invocation timed out after ${TIMEOUT_SECS}s -- no output to check"
+else
+  assert_eq "$(printf '%s\n' "$RELPATH_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+    "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)"
+fi
 
 rm -f "$PI_AGENT_DIR/account"
 ( cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" >/dev/null 2>&1 )

@@ -29,7 +29,7 @@ if ! RESOLVED="$(resolve_account "$PWD")"; then
   cat >&2 <<EOF
 claude-for-pi: no account resolved (exit 78)
   cwd:     $PWD
-  tier 1:  no .lane-env declaring LANE_ACCOUNT between here and \$HOME
+  tier 1:  no .lane-env declaring LANE_ACCOUNT between here and the home directory
   tier 2:  no readable ${PI_AGENT_DIR:-${HOME-}/.pi/agent}/account
   fix:     pi-acct set <name>     (pi-acct status lists valid names)
 Refusing to fall back to ~/.claude.
