@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# The single source of "which accounts exist". The shim, pi-acct set and
+# pi-acct status all call this; three copies is what review finding #8 was.
+ACCT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
+
+acct_dir() { # <name> -> path, or exit 1
+  local n="${1-}"
+  [[ "$n" =~ $ACCT_NAME_RE ]] || return 1
+  # ~/.claude is loggedIn:false on this machine; a blessed name for it would
+  # pass a directory check and fail at the first API call. See spec fact 5.
+  [ "$n" = "default" ] && return 1
+  printf '%s/.claude-%s\n' "$HOME" "$n"
+}
+
+acct_list() { # valid names whose directory exists; directories only
+  local d n
+  for d in "$HOME"/.claude-*; do
+    [ -d "$d" ] || continue          # skips .claude.json, .claude.json.backup, *.recovery
+    n="${d##*/.claude-}"
+    [[ "$n" =~ $ACCT_NAME_RE ]] || continue
+    printf '%s\n' "$n"
+  done
+}
+
+acct_json() { # <name> <field> -> value ('' if unavailable)
+  local dir; dir="$(acct_dir "$1")" || return 1
+  CLAUDE_CONFIG_DIR="$dir" claude auth status --json 2>/dev/null | python3 -c '
+import json,sys
+try: print(json.load(sys.stdin).get(sys.argv[1], "") or "")
+except Exception: print("")
+' "$2"
+}
+
+acct_logged_in() { [ "$(acct_json "$1" loggedIn)" = "True" ]; }
