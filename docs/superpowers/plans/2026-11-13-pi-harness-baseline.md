@@ -359,6 +359,9 @@ Create `test/fixtures/fake-claude`:
 ```bash
 #!/usr/bin/env bash
 # Stands in for the real claude so env assertions need no network.
+# The sentinel makes a live run distinguishable from no run at all: without it,
+# every "variable X is absent" assertion passes on empty output.
+echo "PI_HARNESS_SENTINEL=ran"
 env | sort
 ```
 
@@ -389,6 +392,13 @@ POLLUTED="$(cd "$FIXHOME/work" && \
   CLAUDE_CODE_OAUTH_TOKEN=sk-leak CLAUDE_CONFIG_DIR=/wrong/dir \
   POWERNAP_HOME=/tmp/pn FIGMA_API_TOKEN=secret \
   bash "$ROOT/bin/claude-for-pi")"
+
+# GATE: every assertion below is an ABSENCE assertion, and absence proves nothing
+# unless the scan itself is citable. With the shim missing, $POLLUTED is empty and
+# all of them pass vacuously (measured: 14 of 16 green with no implementation).
+# So prove the child actually ran before trusting what is not in its environment.
+assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+  "the fake claude actually ran (gates every absence assertion below)"
 
 for v in https_proxy HTTPS_PROXY http_proxy NO_PROXY ALL_PROXY NODE_OPTIONS \
          SSL_CERT_FILE NODE_EXTRA_CA_CERTS ANTHROPIC_BASE_URL \
