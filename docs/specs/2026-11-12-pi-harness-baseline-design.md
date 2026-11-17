@@ -115,7 +115,12 @@ future measurement.
 correctly: it is an environment variable, so it does not reach tmux-pane children
 (fact 8). A pane builder and a headless builder of the same orchestrator would resolve to
 different accounts from one `PI_ACCOUNT=work` — reintroducing, one tier down, the exact
-bug this design exists to remove. Two tiers, both read from disk, no env tier at all.
+bug this design exists to remove. The two RESOLUTION tiers are both read from disk, no env
+tier at all — the agent directory used to reach them is a separate fact, and it honours
+pi's own `PI_CODING_AGENT_DIR` override (see `lib/accounts.sh`'s `pi_agent_dir`); this
+kit's own test fixtures use a differently-named variable, `PI_HARNESS_TEST_AGENT_DIR`, so
+an operator's or parent process's env can never collide with it or be mistaken for a
+production override.
 
 **Walk bounds — `$HOME` exclusive.** The walk tests each directory from `$PWD` upward,
 stops *before* `$HOME/.lane-env`, never reaches `/`. A stray `.lane-env` in the home

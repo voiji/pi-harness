@@ -7,8 +7,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"
-export PI_AGENT_DIR="$FIXHOME/.pi/agent"
-mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/.claude-personal"
+export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
+mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/.claude-personal"
 . "$ROOT/lib/accounts.sh"; . "$ROOT/lib/resolve.sh"
 
 # pdfleap-shaped lane file: 'export' prefix, and a sourced guard on the last
@@ -52,13 +52,13 @@ mkdir -p "$FIXHOME/loose"
 lane_pin_find "$FIXHOME/loose" >/dev/null 2>&1
 assert_status 1 $? "stops before \$HOME, so a stray home pin pins nothing"
 
-printf 'personal\n' > "$PI_AGENT_DIR/account"
+printf 'personal\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
 assert_eq "$(resolve_account "$LANE/src/deep" | cut -f1-2 | tr '\t' ' ')" "work lane" \
   "tier 1 beats tier 2"
 assert_eq "$(resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" "personal pointer" \
   "tier 2 wins when no pin applies"
 
-rm -f "$PI_AGENT_DIR/account"
+rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 resolve_account "$FIXHOME/loose" >/dev/null 2>&1
 assert_status 78 $? "fails closed with EX_CONFIG, never falls back to ~/.claude"
 
@@ -104,45 +104,57 @@ assert_status 78 $? "HOME unset still fails closed with EX_CONFIG, never crashes
 # path (e.g. /.claude-work) that resolve_account would then accept as a
 # real account. With a VALID pointer file present (so tier 2 would
 # otherwise succeed), it must still fail closed.
-printf 'work\n' > "$PI_AGENT_DIR/account"
+printf 'work\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
 ( unset HOME; resolve_account "$FIXHOME/loose" >/dev/null 2>&1 )
 assert_status 78 $? "HOME unset + valid pointer file: still fails closed, never a root-anchored dir"
 
-# Finding 7: tier 2's default, ${PI_AGENT_DIR:-$HOME/.pi/agent}, only
-# dereferences $HOME when PI_AGENT_DIR is unset -- the normal production
+# Finding 7: tier 2's default, ${PI_HARNESS_TEST_AGENT_DIR:-$HOME/.pi/agent}, only
+# dereferences $HOME when PI_HARNESS_TEST_AGENT_DIR is unset -- the normal production
 # case. With HOME also unset this must not throw a bash internal error; it
 # must still exit exactly 78, with no "unbound variable" text reaching
 # stderr.
-ERR="$(unset HOME PI_AGENT_DIR; resolve_account "$FIXHOME/loose" 2>&1 >/dev/null)"
+ERR="$(unset HOME PI_HARNESS_TEST_AGENT_DIR; resolve_account "$FIXHOME/loose" 2>&1 >/dev/null)"
 RC=$?
-assert_status 78 "$RC" "HOME and PI_AGENT_DIR both unset: resolve_account exits 78, not a bash internal error"
+assert_status 78 "$RC" "HOME and PI_HARNESS_TEST_AGENT_DIR both unset: resolve_account exits 78, not a bash internal error"
 assert_eq "$(printf '%s' "$ERR" | grep -c 'unbound variable')" "0" \
-  "HOME and PI_AGENT_DIR both unset: no 'unbound variable' text on stderr"
+  "HOME and PI_HARNESS_TEST_AGENT_DIR both unset: no 'unbound variable' text on stderr"
 
 # Fix round 1, Finding 1: PI_CODING_AGENT_DIR is pi's own real, documented
 # override (`pi --help`: "Config directory, default ~/.pi/agent"). Before
-# the fix, tier 2 only ever consulted this kit's own PI_AGENT_DIR or the
+# the fix, tier 2 only ever consulted this kit's own PI_HARNESS_TEST_AGENT_DIR or the
 # ~/.pi/agent default -- so an operator who had set PI_CODING_AGENT_DIR to
 # point pi somewhere else got a pointer file resolve_account read from a
 # directory pi itself never opens. No error anywhere; just the wrong
 # account, silently, exactly the shape of bug this kit exists to prevent.
 CODING_DIR="$FIXHOME/custom-coding-agent-dir"; mkdir -p "$CODING_DIR"
 printf 'work\n' > "$CODING_DIR/account"
-# $PI_AGENT_DIR/account is deliberately set to a DIFFERENT account ("personal",
+# $PI_HARNESS_TEST_AGENT_DIR/account is deliberately set to a DIFFERENT account ("personal",
 # left over from tier-1 setup, is wrong here too -- pin explicitly) than
 # CODING_DIR's "work", so a buggy fallback that ignores PI_CODING_AGENT_DIR
 # and reads $HOME/.pi/agent instead resolves a different name and this
 # assertion goes red, rather than passing by coincidence on a stale pointer.
-printf 'personal\n' > "$PI_AGENT_DIR/account"
-assert_eq "$(unset PI_AGENT_DIR; export PI_CODING_AGENT_DIR="$CODING_DIR"; \
+printf 'personal\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
+assert_eq "$(unset PI_HARNESS_TEST_AGENT_DIR; export PI_CODING_AGENT_DIR="$CODING_DIR"; \
   resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" \
   "work pointer" \
-  "PI_AGENT_DIR unset: tier 2 reads the pointer from PI_CODING_AGENT_DIR, pi's own override"
+  "PI_HARNESS_TEST_AGENT_DIR unset: tier 2 reads the pointer from PI_CODING_AGENT_DIR, pi's own override"
 
-# PI_AGENT_DIR, this kit's own test-only override, must still win when both
+# PI_HARNESS_TEST_AGENT_DIR, this kit's own test-only override, must still win when both
 # are set -- the existing suites above all depend on this precedence.
 assert_eq "$(PI_CODING_AGENT_DIR="$CODING_DIR" resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" \
   "personal pointer" \
-  "PI_AGENT_DIR wins over PI_CODING_AGENT_DIR when both are set"
+  "PI_HARNESS_TEST_AGENT_DIR wins over PI_CODING_AGENT_DIR when both are set"
+
+# Item 6: PI_AGENT_DIR was this kit's OLD test-only override name, and
+# nothing gated it to tests -- any operator or parent process with a
+# stray PI_AGENT_DIR in its environment would have silently won over
+# pi's own PI_CODING_AGENT_DIR (the same shape of bug the spec rejected
+# for PI_ACCOUNT at lines 114-118). After the rename, a bare PI_AGENT_DIR
+# must be completely inert: resolution proceeds via PI_CODING_AGENT_DIR
+# (pi's real override) as if it were never set at all.
+assert_eq "$(unset PI_HARNESS_TEST_AGENT_DIR; PI_AGENT_DIR=/nonexistent/bogus \
+  PI_CODING_AGENT_DIR="$CODING_DIR" resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" \
+  "work pointer" \
+  "stray PI_AGENT_DIR (the old override name) is inert; PI_CODING_AGENT_DIR still wins"
 
 assert_summary

@@ -42,9 +42,9 @@ TIMEOUT_SECS=8
 
 FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"
-export PI_AGENT_DIR="$FIXHOME/.pi/agent"
-mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/work/sub"
-printf 'work\n' > "$PI_AGENT_DIR/account"
+export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
+mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/work/sub"
+printf 'work\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
 chmod +x "$ROOT/test/fixtures/fake-claude"
 export PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude"
 
@@ -181,7 +181,7 @@ else
     "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)"
 fi
 
-rm -f "$PI_AGENT_DIR/account"
+rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 ( cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" >/dev/null 2>&1 )
 assert_status 78 $? "unresolved account exits 78 without exec"
 

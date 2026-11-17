@@ -4,13 +4,17 @@
 ACCT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
 
 pi_agent_dir() { # -> path; the single source of "where is the agent dir".
-  # PI_AGENT_DIR stays FIRST: it is this kit's own test-only override and
-  # the existing unit suites depend on it winning. PI_CODING_AGENT_DIR is
-  # pi's own real, documented override (`pi --help`) -- without checking
-  # it here, install.sh/pi-acct/the shim would read and write a directory
-  # pi itself never consults whenever an operator has that var set, which
-  # is exactly the silent environment-dependence this kit exists to kill.
-  printf '%s\n' "${PI_AGENT_DIR:-${PI_CODING_AGENT_DIR:-${HOME-}/.pi/agent}}"
+  # PI_HARNESS_TEST_AGENT_DIR stays FIRST and is named so a plain
+  # `PI_AGENT_DIR` left in an operator's or parent process's environment
+  # is never mistaken for it and never wins: the name itself is this
+  # kit's own test fixture hook (the unit suites depend on it winning
+  # there), not a production override. PI_CODING_AGENT_DIR is pi's own
+  # real, documented override (`pi --help`) and is the ONLY production
+  # override -- without checking it here, install.sh/pi-acct/the shim
+  # would read and write a directory pi itself never consults whenever
+  # an operator has that var set, which is exactly the silent
+  # environment-dependence this kit exists to kill.
+  printf '%s\n' "${PI_HARNESS_TEST_AGENT_DIR:-${PI_CODING_AGENT_DIR:-${HOME-}/.pi/agent}}"
 }
 
 acct_dir() { # <name> -> path, or exit 1

@@ -6,55 +6,55 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/env.sh"   # pins python3 so it resolves regardless of cwd
 
 FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
-export HOME="$FIXHOME"; export PI_AGENT_DIR="$FIXHOME/.pi/agent"
-mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude/skills/graphify"
-printf '{"maxSessions":3,"idleMinutes":20}\n' > "$PI_AGENT_DIR/claude-sdk.json"
+export HOME="$FIXHOME"; export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
+mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude/skills/graphify"
+printf '{"maxSessions":3,"idleMinutes":20}\n' > "$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json"
 export PI_HARNESS_SKIP_MCP=1   # `pi mcp add` is exercised live in smoke, not here
 
 bash "$ROOT/install.sh" >/dev/null
-assert_eq "$(python3 -c "import json;print(json.load(open('$PI_AGENT_DIR/claude-sdk.json'))['pathToClaudeCodeExecutable'])")" \
+assert_eq "$(python3 -c "import json;print(json.load(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json'))['pathToClaudeCodeExecutable'])")" \
   "$ROOT/bin/claude-for-pi" "install points claude-sdk.json at the shim by absolute path"
-assert_eq "$(python3 -c "import json;print(json.load(open('$PI_AGENT_DIR/claude-sdk.json'))['maxSessions'])")" \
+assert_eq "$(python3 -c "import json;print(json.load(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json'))['maxSessions'])")" \
   "3" "install preserves existing keys"
-assert_eq "$([ -L "$PI_AGENT_DIR/skills/graphify" ] && echo yes || echo no)" "yes" \
+assert_eq "$([ -L "$PI_HARNESS_TEST_AGENT_DIR/skills/graphify" ] && echo yes || echo no)" "yes" \
   "install symlinks the graphify skill"
-assert_eq "$([ -L "$PI_AGENT_DIR/APPEND_SYSTEM.md" ] && echo yes || echo no)" "yes" \
+assert_eq "$([ -L "$PI_HARNESS_TEST_AGENT_DIR/APPEND_SYSTEM.md" ] && echo yes || echo no)" "yes" \
   "install symlinks APPEND_SYSTEM.md"
-assert_eq "$(readlink "$PI_AGENT_DIR/APPEND_SYSTEM.md")" "$ROOT/policy/APPEND_SYSTEM.md" \
+assert_eq "$(readlink "$PI_HARNESS_TEST_AGENT_DIR/APPEND_SYSTEM.md")" "$ROOT/policy/APPEND_SYSTEM.md" \
   "APPEND_SYSTEM.md symlink points at the policy file"
 
 # Capture state after first run
-CHECKSUM_AFTER_FIRST=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
-SYMLINK_TARGET_FIRST=$(readlink "$PI_AGENT_DIR/skills/graphify")
-APPEND_TARGET_FIRST=$(readlink "$PI_AGENT_DIR/APPEND_SYSTEM.md")
+CHECKSUM_AFTER_FIRST=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
+SYMLINK_TARGET_FIRST=$(readlink "$PI_HARNESS_TEST_AGENT_DIR/skills/graphify")
+APPEND_TARGET_FIRST=$(readlink "$PI_HARNESS_TEST_AGENT_DIR/APPEND_SYSTEM.md")
 
 bash "$ROOT/install.sh" >/dev/null
 assert_status 0 $? "install exits 0 on second run"
 
 # Verify idempotence: JSON byte-identical
-CHECKSUM_AFTER_SECOND=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
+CHECKSUM_AFTER_SECOND=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
 assert_eq "$CHECKSUM_AFTER_SECOND" "$CHECKSUM_AFTER_FIRST" "install is idempotent (JSON unchanged)"
 
 # Verify idempotence: symlink unchanged
-SYMLINK_TARGET_SECOND=$(readlink "$PI_AGENT_DIR/skills/graphify")
+SYMLINK_TARGET_SECOND=$(readlink "$PI_HARNESS_TEST_AGENT_DIR/skills/graphify")
 assert_eq "$SYMLINK_TARGET_SECOND" "$SYMLINK_TARGET_FIRST" "install is idempotent (symlink unchanged)"
 
 # Verify APPEND_SYSTEM.md idempotence by reading the real symlink target, not just
 # the second run's exit code (an unconditional ln -s on an existing file target can
 # still exit nonzero and get masked, or exit 0 via -f and silently repoint the link)
-APPEND_TARGET_SECOND=$(readlink "$PI_AGENT_DIR/APPEND_SYSTEM.md")
+APPEND_TARGET_SECOND=$(readlink "$PI_HARNESS_TEST_AGENT_DIR/APPEND_SYSTEM.md")
 assert_eq "$APPEND_TARGET_SECOND" "$APPEND_TARGET_FIRST" \
   "install is idempotent (APPEND_SYSTEM.md symlink unchanged)"
 
 # Verify no nested symlink was created by unconditional ln -s
-NESTED_EXISTS="$([ -e "$PI_AGENT_DIR/skills/graphify/graphify" ] && echo yes || echo no)"
+NESTED_EXISTS="$([ -e "$PI_HARNESS_TEST_AGENT_DIR/skills/graphify/graphify" ] && echo yes || echo no)"
 assert_eq "$NESTED_EXISTS" "no" "install is idempotent (no nested symlink)"
 
 # Verify no temp files left behind
-TMPFILES="$(find "$PI_AGENT_DIR" -name "*.tmp*" 2>/dev/null | wc -l | tr -d ' ')"
+TMPFILES="$(find "$PI_HARNESS_TEST_AGENT_DIR" -name "*.tmp*" 2>/dev/null | wc -l | tr -d ' ')"
 assert_eq "$TMPFILES" "0" "install is idempotent (no temp files)"
 
-# --- Fix round 1, Finding 1: with PI_AGENT_DIR unset, install, pi-acct and
+# --- Fix round 1, Finding 1: with PI_HARNESS_TEST_AGENT_DIR unset, install, pi-acct and
 # the shim must all write/read the SAME directory pi itself would use --
 # PI_CODING_AGENT_DIR (pi --help's real override), not just this kit's own
 # ~/.pi/agent default. Reproduced by the reviewer: install wrote config
@@ -62,53 +62,53 @@ assert_eq "$TMPFILES" "0" "install is idempotent (no temp files)"
 # entirely, and nothing errored. ---
 CODING_DIR="$FIXHOME/custom-coding-agent-dir"
 mkdir -p "$CODING_DIR" "$FIXHOME/.claude-work"
-# Remove $PI_AGENT_DIR/claude-sdk.json first: the merge-and-rewrite is
+# Remove $PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json first: the merge-and-rewrite is
 # idempotent, so a checksum-before/after comparison can't tell "rewrote the
 # same content" apart from "never touched it" -- only absence does.
-rm -f "$PI_AGENT_DIR/claude-sdk.json"
+rm -f "$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json"
 
 (
-  unset PI_AGENT_DIR
+  unset PI_HARNESS_TEST_AGENT_DIR
   export PI_CODING_AGENT_DIR="$CODING_DIR"
   bash "$ROOT/install.sh" >/dev/null
 )
 assert_eq "$([ -f "$CODING_DIR/claude-sdk.json" ] && echo yes || echo no)" "yes" \
-  "PI_AGENT_DIR unset: install writes claude-sdk.json into PI_CODING_AGENT_DIR"
+  "PI_HARNESS_TEST_AGENT_DIR unset: install writes claude-sdk.json into PI_CODING_AGENT_DIR"
 assert_eq "$([ -L "$CODING_DIR/APPEND_SYSTEM.md" ] && echo yes || echo no)" "yes" \
-  "PI_AGENT_DIR unset: install links APPEND_SYSTEM.md into PI_CODING_AGENT_DIR"
-assert_eq "$([ -e "$PI_AGENT_DIR/claude-sdk.json" ] && echo yes || echo no)" "no" \
-  "PI_AGENT_DIR unset: install does NOT also write to \$HOME/.pi/agent"
+  "PI_HARNESS_TEST_AGENT_DIR unset: install links APPEND_SYSTEM.md into PI_CODING_AGENT_DIR"
+assert_eq "$([ -e "$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json" ] && echo yes || echo no)" "no" \
+  "PI_HARNESS_TEST_AGENT_DIR unset: install does NOT also write to \$HOME/.pi/agent"
 
 printf 'work\n' > "$CODING_DIR/account"
 GET_OUT="$(
-  unset PI_AGENT_DIR
+  unset PI_HARNESS_TEST_AGENT_DIR
   export PI_CODING_AGENT_DIR="$CODING_DIR"
   cd "$FIXHOME" && bash "$ROOT/bin/pi-acct" get
 )"
 assert_eq "$(printf '%s\n' "$GET_OUT" | grep -c '^work ')" "1" \
-  "PI_AGENT_DIR unset: pi-acct get resolves the pointer from PI_CODING_AGENT_DIR"
+  "PI_HARNESS_TEST_AGENT_DIR unset: pi-acct get resolves the pointer from PI_CODING_AGENT_DIR"
 
 chmod +x "$ROOT/test/fixtures/fake-claude"
 SHIM_OUT="$(
-  unset PI_AGENT_DIR
+  unset PI_HARNESS_TEST_AGENT_DIR
   export PI_CODING_AGENT_DIR="$CODING_DIR"
   export PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude"
   cd "$FIXHOME" && bash "$ROOT/bin/claude-for-pi"
 )"
 assert_eq "$(printf '%s\n' "$SHIM_OUT" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
   "$FIXHOME/.claude-work" \
-  "PI_AGENT_DIR unset: the shim also resolves CLAUDE_CONFIG_DIR via PI_CODING_AGENT_DIR"
+  "PI_HARNESS_TEST_AGENT_DIR unset: the shim also resolves CLAUDE_CONFIG_DIR via PI_CODING_AGENT_DIR"
 
 # The exit-78 diagnostic must name the directory it ACTUALLY consulted
 # (PI_CODING_AGENT_DIR here), or it lies to the next person debugging a
 # fail-closed exit -- the coordinator's explicit concern about this heredoc.
 rm "$CODING_DIR/account"
 DIAG_ERR="$(
-  unset PI_AGENT_DIR
+  unset PI_HARNESS_TEST_AGENT_DIR
   export PI_CODING_AGENT_DIR="$CODING_DIR"
   cd "$FIXHOME" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null
 )"
 assert_eq "$(printf '%s\n' "$DIAG_ERR" | grep -c "$CODING_DIR/account")" "1" \
-  "PI_AGENT_DIR unset: the exit-78 diagnostic names PI_CODING_AGENT_DIR's account file, not \$HOME/.pi/agent's"
+  "PI_HARNESS_TEST_AGENT_DIR unset: the exit-78 diagnostic names PI_CODING_AGENT_DIR's account file, not \$HOME/.pi/agent's"
 
 assert_summary

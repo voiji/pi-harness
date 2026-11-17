@@ -7,8 +7,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/env.sh"   # pins python3 so acct_json resolves regardless of cwd
 
 FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
-export HOME="$FIXHOME"; export PI_AGENT_DIR="$FIXHOME/.pi/agent"
-mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/physical/lane/sub"
+export HOME="$FIXHOME"; export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
+mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/physical/lane/sub"
 # The lane tree is reached only through this symlink, so the logical vs
 # physical divergence lane_pin_find's `pwd -P` must resolve is built by
 # this test, not borrowed from whatever mktemp -d happens to hand back on
@@ -46,12 +46,12 @@ export PATH="$STUB:$DECOY:$PATH"
 
 bash "$ROOT/bin/pi-acct" set work
 assert_status 0 $? "set accepts a logged-in account"
-assert_eq "$(cat "$PI_AGENT_DIR/account")" "work" "set writes the pointer"
+assert_eq "$(cat "$PI_HARNESS_TEST_AGENT_DIR/account")" "work" "set writes the pointer"
 
 mkdir -p "$FIXHOME/.claude-stale"
 bash "$ROOT/bin/pi-acct" set stale >/dev/null 2>&1
 assert_status 1 $? "set refuses an account whose directory exists but is logged out"
-assert_eq "$(cat "$PI_AGENT_DIR/account")" "work" "a refused set leaves the pointer untouched"
+assert_eq "$(cat "$PI_HARNESS_TEST_AGENT_DIR/account")" "work" "a refused set leaves the pointer untouched"
 
 # Restore a known-good pointer directly (bypassing cmd_set, so this does
 # not depend on `set` working correctly) so that a mutation corrupting
@@ -61,7 +61,7 @@ assert_eq "$(cat "$PI_AGENT_DIR/account")" "work" "a refused set leaves the poin
 # the two checks, so any corruption the first one sees is still there
 # when the second one reads it, and a single red run can't say which
 # property actually broke.
-printf 'work\n' > "$PI_AGENT_DIR/account"
+printf 'work\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
 
 bash "$ROOT/bin/pi-acct" set default >/dev/null 2>&1
 assert_status 1 $? "set refuses the name 'default'"
