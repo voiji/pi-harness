@@ -5,15 +5,31 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"   # pins python3 so acct_json resolves regardless of cwd
 
-FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
+# Canonicalized (cd + pwd -P), not the bare mktemp(1) output: on macOS,
+# mktemp -d hands back a path under /var, itself a symlink to
+# /private/var, which would otherwise be the ONLY logical/physical
+# divergence in this file -- an accident of this platform, absent on
+# Linux CI with a physical /tmp, where the assertions below would then
+# pass vacuously no matter what lane_pin_find's `pwd -P` does. Removing
+# that accident here means the symlink built just below is the only
+# divergence left, on every platform.
+FIXHOME="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"
 export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
 mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/.claude-personal"
 . "$ROOT/lib/accounts.sh"; . "$ROOT/lib/resolve.sh"
 
+# Built by this test, not borrowed from the platform (see above): every
+# lane that a pwd-P-sensitive assertion below reaches is created under
+# "physical" and accessed only through "linked", so lane_pin_find's own
+# `pwd -P` is what collapses the two -- exactly as
+# test/unit/pi-acct.test.sh already does for the same reason.
+mkdir -p "$FIXHOME/physical"
+ln -s "$FIXHOME/physical" "$FIXHOME/linked"
+
 # pdfleap-shaped lane file: 'export' prefix, and a sourced guard on the last
 # line that must never execute. See spec fact 7.
-LANE="$FIXHOME/proj-lanea"; mkdir -p "$LANE/src/deep"
+LANE="$FIXHOME/linked/proj-lanea"; mkdir -p "$LANE/src/deep"
 cat > "$LANE/.lane-env" <<EOF
 export LANE=lanea
 export E2E_PORT=3217
@@ -118,10 +134,10 @@ assert_eq "$(unset HOME; lane_pin_find "$LANE/src/deep" 2>/dev/null)" \
 # lane_pin_find directly, not resolve_account: Finding 5's acct_dir guard
 # makes resolve_account return 78 regardless of whether the walk itself
 # works, which would mask this bug.
-mkdir -p "$FIXHOME/proj-laneb/nested"
-printf 'LANE_ACCOUNT=personal\n' > "$FIXHOME/proj-laneb/.lane-env"
-FOUND="$(cd "$FIXHOME/proj-laneb/nested" && unset HOME && lane_pin_find)"
-assert_eq "$FOUND" "$(cd "$FIXHOME/proj-laneb" && pwd -P)/.lane-env" \
+mkdir -p "$FIXHOME/linked/proj-laneb/nested"
+printf 'LANE_ACCOUNT=personal\n' > "$FIXHOME/linked/proj-laneb/.lane-env"
+FOUND="$(cd "$FIXHOME/linked/proj-laneb/nested" && unset HOME && lane_pin_find)"
+assert_eq "$FOUND" "$(cd "$FIXHOME/linked/proj-laneb" && pwd -P)/.lane-env" \
   "HOME unset: a pin above cwd is found and the walk terminates, not masked by a cwd coincidence"
 
 # resolve_account always reaches lane_pin_find through "pin=\$(lane_pin_find
