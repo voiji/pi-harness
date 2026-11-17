@@ -127,4 +127,21 @@ assert_eq "$([ "$AMBGET_RC" -eq 78 ] && \
              echo ok || echo FAIL)" "ok" \
   "cause (b) via pi-acct get: exit 78, message names the real .lane-env file through the shared composer, never suggests pi-acct set"
 
+# Review finding 6: pi-acct must work when it is symlinked onto PATH
+# (e.g. ~/.local/bin/pi-acct), the way claude-for-pi already does. Both a
+# relative and an absolute symlink, through a second symlink hop.
+LINKBIN="$FIXHOME/linkbin"; mkdir -p "$LINKBIN" "$FIXHOME/hop"
+ln -s "$ROOT/bin/pi-acct" "$FIXHOME/hop/pi-acct"
+ln -s ../hop/pi-acct "$LINKBIN/pi-acct"
+printf 'work\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
+assert_eq "$(cd "$FIXHOME" && "$LINKBIN/pi-acct" get 2>&1 | cut -d' ' -f1)" "work" \
+  "pi-acct reached through a chain of symlinks still finds lib/"
+
+# The block that locates lib/ cannot live in lib/ (it is what finds lib/),
+# so it is the one copy kept in both commands. Keep the two identical.
+selfblock() { sed -n '/^SELF="\${BASH_SOURCE\[0\]}"$/,/^HERE=/p' "$1"; }
+assert_eq "$([ -n "$(selfblock "$ROOT/bin/pi-acct")" ] && \
+  [ "$(selfblock "$ROOT/bin/pi-acct")" = "$(selfblock "$ROOT/bin/claude-for-pi")" ] && echo same || echo differ)" \
+  "same" "pi-acct and claude-for-pi locate lib/ with the identical block"
+
 assert_summary

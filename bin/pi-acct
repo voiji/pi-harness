@@ -4,7 +4,19 @@
 # every spawn there) -- here it is paid once, where a human sees the
 # result, not on every claude invocation.
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Review finding 6: resolve this script's real location so pi-acct works
+# when it is symlinked onto PATH. The block below is a copy of
+# claude-for-pi's; it cannot move to lib/ because it is what finds lib/.
+# test/unit/pi-acct.test.sh asserts the two copies stay identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/accounts.sh"
 . "$HERE/../lib/resolve.sh"
 AGENT="$(pi_agent_dir)"
