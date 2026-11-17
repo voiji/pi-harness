@@ -61,20 +61,30 @@ claude_child_env() { # <config dir> -> sets the global array CLAUDE_ENVARGS
       #   *_OAUTH_*, *_AUTH_TOKEN   another login (CLAUDE_CODE_OAUTH_TOKEN,
       #     CLAUDE_CODE_OAUTH_REFRESH_TOKEN, ANTHROPIC_AUTH_TOKEN)
       #   *_FILE_DESCRIPTOR         a credential passed through an fd
-      #   *_BASE_URL, *_CUSTOM_HEADERS  redirect or tamper with traffic
-      #     (ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL, ...)
-      #   CLAUDE_CODE_USE_*, CLAUDE_CODE_SKIP_*_AUTH  switch the cloud
-      #     provider away from the subscription this kit bills against
+      #   *_TOKEN, *_TOKEN_FILE       any other bearer or session token
+      #     (CLAUDE_CODE_GATEWAY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE, ...)
+      #   *_CLIENT_KEY, *_CLIENT_KEY_*  a client certificate key
+      #   *_BASE_URL, *_PROXY_URL, *_CUSTOM_HEADERS  redirect or tamper
+      #     with traffic (ANTHROPIC_BASE_URL, CLAUDE_CODE_PROXY_URL, ...)
+      #   CLAUDE_CODE_USE_<provider>, CLAUDE_CODE_SKIP_*_AUTH  switch the
+      #     cloud provider away from the subscription this kit bills against
       # Review finding 7: an exact list of eight names let the rest of each
-      # family through. The suffixes are anchored on purpose: a loose
-      # *TOKEN* match would also drop MAX_MCP_OUTPUT_TOKENS and
-      # CLAUDE_CODE_MAX_OUTPUT_TOKENS, which are output limits the child
-      # needs (test/unit/shim.test.sh keeps both as positive controls).
-      CLAUDE_*_API_KEY|CLAUDE_*_API_KEY_*|ANTHROPIC_*API_KEY|ANTHROPIC_*API_KEY_*| \
-      CLAUDE_*_OAUTH_*|ANTHROPIC_*_OAUTH_*|CLAUDE_*AUTH_TOKEN|ANTHROPIC_*AUTH_TOKEN| \
+      # family through. The families come from the names the installed
+      # claude binary reads (audited with `strings`), not from a guess.
+      # The suffixes are anchored on purpose: a loose *TOKEN* match would
+      # also drop MAX_MCP_OUTPUT_TOKENS and CLAUDE_CODE_MAX_OUTPUT_TOKENS,
+      # and a blanket CLAUDE_CODE_USE_* would drop feature flags such as
+      # CLAUDE_CODE_USE_POWERSHELL_TOOL. test/unit/shim.test.sh keeps all
+      # three as positive controls.
+      CLAUDE_*API_KEY|CLAUDE_*API_KEY_*|ANTHROPIC_*API_KEY|ANTHROPIC_*API_KEY_*| \
+      CLAUDE_*_OAUTH_*|ANTHROPIC_*_OAUTH_*|CLAUDE_*_TOKEN|ANTHROPIC_*_TOKEN| \
+      CLAUDE_*_TOKEN_FILE|ANTHROPIC_*_TOKEN_FILE| \
       CLAUDE_*_FILE_DESCRIPTOR|ANTHROPIC_*_FILE_DESCRIPTOR| \
-      CLAUDE_*_BASE_URL|ANTHROPIC_*BASE_URL|ANTHROPIC_*CUSTOM_HEADERS| \
-      CLAUDE_CODE_USE_*|CLAUDE_CODE_SKIP_*_AUTH) ;;
+      CLAUDE_*_CLIENT_KEY|CLAUDE_*_CLIENT_KEY_*| \
+      CLAUDE_*_BASE_URL|ANTHROPIC_*BASE_URL|CLAUDE_*_PROXY_URL|ANTHROPIC_*CUSTOM_HEADERS| \
+      CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY| \
+      CLAUDE_CODE_USE_MANTLE|CLAUDE_CODE_USE_GATEWAY|CLAUDE_CODE_USE_ANTHROPIC_*| \
+      CLAUDE_CODE_SKIP_*_AUTH) ;;
       # Everything else matching CLAUDE_*/ANTHROPIC_*/DISABLE_*/MAX_MCP_*/
       # MCP_* -- e.g. CLAUDE_AGENT_SDK_CLIENT_APP, CLAUDE_CODE_ENTRYPOINT,
       # DISABLE_AUTO_COMPACT, MAX_MCP_OUTPUT_TOKENS -- is configuration the

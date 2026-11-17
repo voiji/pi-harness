@@ -39,7 +39,12 @@ POLLUTED="$(cd "$FIXHOME/work" && \
   CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR=4 ANTHROPIC_FOUNDRY_API_KEY=fk-leak \
   ANTHROPIC_BEDROCK_BASE_URL=http://127.0.0.1:9801 ANTHROPIC_VERTEX_BASE_URL=http://127.0.0.1:9801 \
   CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 \
+  CLAUDE_CODE_GATEWAY_TOKEN=gt-leak CLAUDE_CODE_SESSION_ACCESS_TOKEN=st-leak \
+  ANTHROPIC_IDENTITY_TOKEN_FILE=/tmp/id CLAUDE_CODE_CLIENT_KEY=/tmp/key \
+  CLAUDE_CODE_PROXY_URL=http://127.0.0.1:9801 CLAUDE_CODE_USE_GATEWAY=1 \
+  CLAUDE_CODE_USE_ANTHROPIC_AWS=1 CLAUDE_API_KEY=ck-leak \
   MAX_MCP_OUTPUT_TOKENS=25000 CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000 \
+  CLAUDE_CODE_USE_POWERSHELL_TOOL=1 \
   bash "$ROOT/bin/claude-for-pi")"
 
 # GATE: every assertion below is an ABSENCE assertion, and absence proves nothing
@@ -56,7 +61,10 @@ for v in https_proxy HTTPS_PROXY http_proxy NO_PROXY ALL_PROXY NODE_OPTIONS \
          CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY \
          CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR \
          CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR ANTHROPIC_FOUNDRY_API_KEY \
-         ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_VERTEX_BASE_URL CLAUDE_CODE_SKIP_BEDROCK_AUTH; do
+         ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_VERTEX_BASE_URL CLAUDE_CODE_SKIP_BEDROCK_AUTH \
+         CLAUDE_CODE_GATEWAY_TOKEN CLAUDE_CODE_SESSION_ACCESS_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE \
+         CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_PROXY_URL CLAUDE_CODE_USE_GATEWAY \
+         CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_API_KEY; do
   assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c "^$v=" || true)" "0" \
     "allowlist drops inherited $v"
 done
@@ -92,6 +100,8 @@ assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^MAX_MCP_OUTPUT_TOKENS=25000$'
   "MAX_MCP_OUTPUT_TOKENS (an output limit, not a credential) still reaches the child"
 assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000$' || true)" "1" \
   "CLAUDE_CODE_MAX_OUTPUT_TOKENS (an output limit, not a credential) still reaches the child"
+assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_CODE_USE_POWERSHELL_TOOL=1$' || true)" "1" \
+  "CLAUDE_CODE_USE_POWERSHELL_TOOL (a feature flag, not a provider switch) still reaches the child"
 
 # Review finding 4: the env walk must enumerate real variable NAMES, not
 # split the text of `env` on newlines. CARRIER (outside the allowlist)
