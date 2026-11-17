@@ -181,6 +181,35 @@ else
     "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)"
 fi
 
+# --- Coverage gap this plan's review flagged: no test ran
+# bin/claude-for-pi end-to-end from inside a pinned lane -- resolve.test.sh
+# exercises resolve_account directly, and everything above here exercises
+# tier 2 only. That gap is exactly why Critical 1 (an ambiguous .lane-env
+# falling through to a parent pin) survived seven prior tasks. ---
+mkdir -p "$FIXHOME/.claude-personal" "$FIXHOME/pinned-lane/sub/deep"
+printf 'export LANE_ACCOUNT=personal\n' > "$FIXHOME/pinned-lane/.lane-env"
+
+# Tier 1 (a valid pinned lane) must beat tier 2's pointer, which is still
+# "work" here -- a DIFFERENT account -- so a wrong precedence would
+# resolve "work" instead and this assertion would catch it.
+PINNED_RUN="$(cd "$FIXHOME/pinned-lane/sub/deep" && bash "$ROOT/bin/claude-for-pi")"
+assert_eq "$(printf '%s\n' "$PINNED_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+  "shim run from a nested subdir of a valid pinned lane resolves and execs (gate)"
+assert_eq "$(printf '%s\n' "$PINNED_RUN" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
+  "$FIXHOME/.claude-personal" \
+  "shim run from a nested subdir of a valid pinned lane resolves THAT lane's account, beating tier 2's different pointer"
+
+# Tier 1 with an AMBIGUOUS nearest .lane-env must exit 78 and never exec
+# -- Critical 1's exact shape, now exercised through the real shim entry
+# point rather than resolve_account called directly.
+mkdir -p "$FIXHOME/amb-lane/sub"
+printf 'LANE_ACCOUNT=work\nLANE_ACCOUNT=personal\n' > "$FIXHOME/amb-lane/.lane-env"
+AMB_OUT="$(cd "$FIXHOME/amb-lane/sub" && bash "$ROOT/bin/claude-for-pi" 2>&1)"
+AMB_RC=$?
+assert_status 78 "$AMB_RC" "shim run from a lane whose nearest .lane-env is ambiguous exits 78"
+assert_eq "$(printf '%s\n' "$AMB_OUT" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "0" \
+  "shim run from an ambiguous lane never fires the sentinel (no exec happened)"
+
 rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 ( cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" >/dev/null 2>&1 )
 assert_status 78 $? "unresolved account exits 78 without exec"

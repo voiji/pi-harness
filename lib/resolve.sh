@@ -16,7 +16,7 @@ lane_pin_parse() { # <file> -> name | 1 absent | 2 malformed/duplicate
   printf '%s\n' "$n"
 }
 
-lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin
+lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin; rc: 0 found, 1 absent, 2 ambiguous/malformed
   # pwd -P: cc-sessions.ts resolves with realpathSync, so a symlinked lane
   # would otherwise be two different cwds to the two components.
   local d; d="$(cd "${1-$PWD}" 2>/dev/null && pwd -P)" || return 1
@@ -27,9 +27,19 @@ lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin
   # own "!= /" term is what terminates it.
   local home=''
   if [ -n "${HOME-}" ]; then home="$(cd "${HOME-}" 2>/dev/null && pwd -P)" || home="${HOME-}"; fi
+  local rc
   while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "$home" ]; do
-    if lane_pin_parse "$d/.lane-env" >/dev/null 2>&1; then
+    lane_pin_parse "$d/.lane-env" >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
       printf '%s\n' "$d/.lane-env"; return 0
+    elif [ "$rc" -eq 2 ]; then
+      # Ambiguity/malformation is an error, not "absent" -- it must STOP
+      # the walk here and propagate, never be swallowed into "keep
+      # climbing" (rc=1's behaviour). Falling through to a parent's pin
+      # (or to tier 2) would silently resolve a DIFFERENT lane's account
+      # through a file that named no account unambiguously. Critical 1.
+      return 2
     fi
     d="$(dirname "$d")"
   done
@@ -37,12 +47,15 @@ lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin
 }
 
 resolve_account() { # <startdir> -> name<TAB>tier<TAB>source | 78
-  local start="${1-$PWD}" pin name
+  local start="${1-$PWD}" pin name rc
   local agent="$(pi_agent_dir)"
-  if pin="$(lane_pin_find "$start")"; then
+  pin="$(lane_pin_find "$start")"; rc=$?
+  if [ "$rc" -eq 0 ]; then
     name="$(lane_pin_parse "$pin")" || return 78
     acct_dir "$name" >/dev/null || return 78
     printf '%s\t%s\t%s\n' "$name" "lane" "$pin"; return 0
+  elif [ "$rc" -eq 2 ]; then
+    return 78   # ambiguous nearest pin: refuse, never fall through to tier 2 (Critical 1)
   fi
   if [ -r "$agent/account" ]; then
     name="$(head -1 "$agent/account" | tr -d '[:space:]')"

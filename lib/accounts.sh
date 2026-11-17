@@ -17,8 +17,8 @@ pi_agent_dir() { # -> path; the single source of "where is the agent dir".
   printf '%s\n' "${PI_HARNESS_TEST_AGENT_DIR:-${PI_CODING_AGENT_DIR:-${HOME-}/.pi/agent}}"
 }
 
-acct_dir() { # <name> -> path, or exit 1
-  local n="${1-}"
+acct_dir() { # <name> -> path, or exit 1 (bad name, no HOME, or no such directory)
+  local n="${1-}" dir
   [[ "$n" =~ $ACCT_NAME_RE ]] || return 1
   # ~/.claude is loggedIn:false on this machine; a blessed name for it would
   # pass a directory check and fail at the first API call. See spec fact 5.
@@ -27,7 +27,17 @@ acct_dir() { # <name> -> path, or exit 1
   # HOME silently yields a root-anchored path like /.claude-work, which
   # resolve_account would then accept as real. Fail the name instead.
   [ -n "${HOME-}" ] || return 1
-  printf '%s/.claude-%s\n' "${HOME-}" "$n"
+  dir="${HOME-}/.claude-$n"
+  # Critical 2: the directory must actually EXIST, not merely be a
+  # well-formed name. Without this, a typo'd pointer or a lane pin
+  # naming a ghost account resolved successfully (sentinel ran, exit 0)
+  # -- and on the owner's real disk, caused `claude` to CREATE the ghost
+  # directory on first use. One check, here, so every caller (both
+  # resolve_account tiers, and pi-acct set) gets it for free -- "one
+  # fact, one place" instead of a second `[ -d ]` duplicated at each
+  # call site.
+  [ -d "$dir" ] || return 1
+  printf '%s\n' "$dir"
 }
 
 acct_list() { # valid names whose directory exists; directories only

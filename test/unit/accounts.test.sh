@@ -39,6 +39,15 @@ assert_status 1 $? "acct_dir rejects path traversal"
 HOME="$FIXHOME" acct_dir 'has space'
 assert_status 1 $? "acct_dir rejects invalid charset"
 
+# Critical 2: a well-formed name is not enough -- the directory must
+# actually exist. ".claude-ghost" above is a FILE, so this also proves
+# acct_dir checks `-d`, not merely `-e`.
+HOME="$FIXHOME" acct_dir ghost
+assert_status 1 $? "acct_dir rejects a regex-valid name whose path is not a directory"
+
+HOME="$FIXHOME" acct_dir nosuchaccount
+assert_status 1 $? "acct_dir rejects a regex-valid name with no directory at all"
+
 assert_eq "$(HOME=$FIXHOME acct_list | sort | tr '\n' ' ')" "personal work " \
   "acct_list returns directories only, never .claude.json or its backups"
 

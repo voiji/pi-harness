@@ -38,6 +38,22 @@ printf 'LANE_ACCOUNT=work\nexport LANE_ACCOUNT=personal\n' > "$FIXHOME/dup.env"
 lane_pin_parse "$FIXHOME/dup.env" >/dev/null 2>&1
 assert_status 2 $? "two LANE_ACCOUNT lines is an error, not a coin flip"
 
+# CRITICAL 1: an ambiguous nearest .lane-env must not let the walk fall
+# through to a valid PARENT pin. Measured pre-fix: lane_pin_parse's rc=2
+# (duplicate/malformed) was swallowed by `if lane_pin_parse ... ; then`
+# in lib/resolve.sh, which only distinguishes "truthy" from "falsy" --
+# rc=1 (absent) and rc=2 (ambiguous) both land in the else branch, so the
+# walk kept climbing and resolved the parent's "work" pin instead:
+# sentinel-shaped success for what spec lines 138, 139 and 229 all
+# require to be a refusal.
+mkdir -p "$FIXHOME/parent-pin/amb-lane/sub"
+printf 'LANE_ACCOUNT=work\n' > "$FIXHOME/parent-pin/.lane-env"
+printf 'LANE_ACCOUNT=work\nLANE_ACCOUNT=personal\n' > "$FIXHOME/parent-pin/amb-lane/.lane-env"
+lane_pin_find "$FIXHOME/parent-pin/amb-lane/sub" >/dev/null 2>&1
+assert_status 2 $? "an ambiguous nearest .lane-env propagates rc=2, never falls through to a parent pin"
+resolve_account "$FIXHOME/parent-pin/amb-lane/sub" >/dev/null 2>&1
+assert_status 78 $? "resolve_account maps an ambiguous nearest pin to exit 78, never the parent's account"
+
 # Compared against the physical path: macOS mktemp hands back a path under
 # /var, which is itself a symlink to /private/var, so $LANE is logical while
 # lane_pin_find (pwd -P) returns physical. Resolving only the expected side
@@ -57,6 +73,21 @@ assert_eq "$(resolve_account "$LANE/src/deep" | cut -f1-2 | tr '\t' ' ')" "work 
   "tier 1 beats tier 2"
 assert_eq "$(resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" "personal pointer" \
   "tier 2 wins when no pin applies"
+
+# CRITICAL 2: the shim must validate the account DIRECTORY exists, not
+# just that the name is well-formed. Measured pre-fix: a pointer or a
+# lane pin naming a nonexistent account resolved successfully (sentinel
+# ran, exit 0) -- spec:222 ("validates the directory") and spec:233
+# ("fails closed") both require refusal. On the owner's real disk this
+# caused `claude` to CREATE the ghost account directory.
+mkdir -p "$FIXHOME/ghost-lane/sub"
+printf 'LANE_ACCOUNT=ghost\n' > "$FIXHOME/ghost-lane/.lane-env"
+resolve_account "$FIXHOME/ghost-lane/sub" >/dev/null 2>&1
+assert_status 78 $? "tier 1 lane pin naming a nonexistent account directory fails closed"
+
+printf 'typo\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
+resolve_account "$FIXHOME/loose" >/dev/null 2>&1
+assert_status 78 $? "tier 2 pointer naming a nonexistent account directory fails closed"
 
 rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 resolve_account "$FIXHOME/loose" >/dev/null 2>&1

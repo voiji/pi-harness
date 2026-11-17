@@ -16,13 +16,17 @@ cmd_get() {
 }
 
 cmd_set() {
-  local n="${1-}"
-  acct_dir "$n" >/dev/null || { printf 'pi-acct: invalid account name %q\n' "$n" >&2; cmd_status >&2; exit 1; }
-  [ -d "$(acct_dir "$n")" ] || { printf 'pi-acct: no such directory: %s\n' "$(acct_dir "$n")" >&2; exit 1; }
+  local n="${1-}" dir
+  # acct_dir is "one fact, one place" for both checks: a well-formed name
+  # AND an existing directory (lib/accounts.sh). Collapsed from two
+  # separate `[ -d ]` checks here -- the second used to re-derive
+  # acct_dir's own output and would have silently printed an empty path
+  # once acct_dir itself started refusing nonexistent directories.
+  dir="$(acct_dir "$n")" || { printf 'pi-acct: invalid account name or no such directory: %q\n' "$n" >&2; cmd_status >&2; exit 1; }
   # Login is gated here, not by directory existence: ~/.claude can exist
   # and still report loggedIn:false (spec fact 5) -- a directory-exists
   # check would accept it and fail silently at the first API call.
-  acct_logged_in "$n" || { printf 'pi-acct: %s is not logged in. run: CLAUDE_CONFIG_DIR=%s claude /login\n' "$n" "$(acct_dir "$n")" >&2; exit 1; }
+  acct_logged_in "$n" || { printf 'pi-acct: %s is not logged in. run: CLAUDE_CONFIG_DIR=%s claude /login\n' "$n" "$dir" >&2; exit 1; }
   mkdir -p "$AGENT"
   # Atomic: write to a temp file in the same directory, then rename. A
   # refused set above never reaches this line, so the pointer is left
