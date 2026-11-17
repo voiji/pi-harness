@@ -251,7 +251,10 @@ rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 # Review finding 9: the shim must refuse (exit 78) when PI_CODING_AGENT_DIR
 # is relative, and name the variable, instead of reading a pointer from a
 # directory relative to the lane.
-RELAGENT_OUT="$(unset PI_HARNESS_TEST_AGENT_DIR; PI_CODING_AGENT_DIR='rel/agent' resolve_account "$FIXHOME/loose")"
+# A valid pointer sits at the relative path under the caller's cwd, so
+# the old code (which read it relative to cwd) returned 0, not 78.
+mkdir -p "$FIXHOME/relcwd/rel/agent"; printf 'work\n' > "$FIXHOME/relcwd/rel/agent/account"
+RELAGENT_OUT="$(cd "$FIXHOME/relcwd" && unset PI_HARNESS_TEST_AGENT_DIR; PI_CODING_AGENT_DIR='rel/agent' resolve_account "$FIXHOME/loose")"
 RELAGENT_RC=$?
 assert_status 78 "$RELAGENT_RC" "a relative PI_CODING_AGENT_DIR makes resolve_account exit 78"
 assert_eq "$(resolve_failure_cause "$RELAGENT_OUT" | grep -c 'PI_CODING_AGENT_DIR' || true)" "1" \
