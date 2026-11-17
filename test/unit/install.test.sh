@@ -8,14 +8,25 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"; export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
 mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude/skills/graphify"
-printf '{"maxSessions":3,"idleMinutes":20}\n' > "$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json"
+# Item 4: values deliberately differ from EVERY default install.sh would
+# set (maxSessions defaults to 3, idleMinutes to 20) -- a mutation that
+# discards what it read and writes only the defaults back previously
+# passed 17 of 17 here, because 3/20 happened to equal the defaults
+# already. customKey has no default at all, so its survival can only be
+# explained by the file actually being read, never by a coincidence of
+# what the defaults happen to be.
+printf '{"maxSessions":7,"idleMinutes":45,"customKey":"keepme"}\n' > "$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json"
 export PI_HARNESS_SKIP_MCP=1   # `pi mcp add` is exercised live in smoke, not here
 
 bash "$ROOT/install.sh" >/dev/null
 assert_eq "$(python3 -c "import json;print(json.load(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json'))['pathToClaudeCodeExecutable'])")" \
   "$ROOT/bin/claude-for-pi" "install points claude-sdk.json at the shim by absolute path"
 assert_eq "$(python3 -c "import json;print(json.load(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json'))['maxSessions'])")" \
-  "3" "install preserves existing keys"
+  "7" "install preserves an existing key whose value differs from the default"
+assert_eq "$(python3 -c "import json;print(json.load(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json'))['idleMinutes'])")" \
+  "45" "install preserves a second existing key whose value differs from the default"
+assert_eq "$(python3 -c "import json;print(json.load(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json'))['customKey'])")" \
+  "keepme" "install preserves an unrelated custom key that has no default at all"
 assert_eq "$([ -L "$PI_HARNESS_TEST_AGENT_DIR/skills/graphify" ] && echo yes || echo no)" "yes" \
   "install symlinks the graphify skill"
 assert_eq "$([ -L "$PI_HARNESS_TEST_AGENT_DIR/APPEND_SYSTEM.md" ] && echo yes || echo no)" "yes" \
