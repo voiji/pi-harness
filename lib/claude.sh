@@ -50,28 +50,35 @@ claude_child_env() { # <config dir> -> sets the global array CLAUDE_ENVARGS
   while IFS= read -r k; do
     [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
     case "$k" in
-      # This is a bounded, NAMED exception list, not a denylist in disguise:
-      # the allowlist below still rejects every variable it doesn't
-      # recognize, by construction (build-from-empty). These eight names
-      # happen to match an allowed prefix (CLAUDE_*/ANTHROPIC_*) but are
-      # specific credential or billing-routing overrides, so they must
-      # never cross even though their prefix is otherwise trusted:
-      #   CLAUDE_CODE_OAUTH_TOKEN                  overrides the config-dir
-      #     login; can bill an account no tier selected.
-      #   ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN  move traffic from
-      #     subscription billing to API-key billing outright.
-      #   ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS  redirect or tamper
-      #     with subscription traffic the same way the proxy vars do.
-      #   CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX,
-      #     CLAUDE_CODE_USE_FOUNDRY  switch the cloud provider entirely,
-      #     away from the subscription this kit exists to bill against.
+      # Credential and billing-routing overrides match a trusted prefix
+      # (CLAUDE_*/ANTHROPIC_*) but must never cross: each one can bill or
+      # authenticate against something other than the account in
+      # CLAUDE_CONFIG_DIR. This is still an allowlist (anything outside
+      # the prefixes below is dropped by construction); these families
+      # are the bounded exception inside two trusted prefixes.
+      #   *_API_KEY, *_API_KEY_*    API-key billing (ANTHROPIC_API_KEY,
+      #     ANTHROPIC_FOUNDRY_API_KEY, CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR)
+      #   *_OAUTH_*, *_AUTH_TOKEN   another login (CLAUDE_CODE_OAUTH_TOKEN,
+      #     CLAUDE_CODE_OAUTH_REFRESH_TOKEN, ANTHROPIC_AUTH_TOKEN)
+      #   *_FILE_DESCRIPTOR         a credential passed through an fd
+      #   *_BASE_URL, *_CUSTOM_HEADERS  redirect or tamper with traffic
+      #     (ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL, ...)
+      #   CLAUDE_CODE_USE_*, CLAUDE_CODE_SKIP_*_AUTH  switch the cloud
+      #     provider away from the subscription this kit bills against
+      # Review finding 7: an exact list of eight names let the rest of each
+      # family through. The suffixes are anchored on purpose: a loose
+      # *TOKEN* match would also drop MAX_MCP_OUTPUT_TOKENS and
+      # CLAUDE_CODE_MAX_OUTPUT_TOKENS, which are output limits the child
+      # needs (test/unit/shim.test.sh keeps both as positive controls).
+      CLAUDE_*_API_KEY|CLAUDE_*_API_KEY_*|ANTHROPIC_*API_KEY|ANTHROPIC_*API_KEY_*| \
+      CLAUDE_*_OAUTH_*|ANTHROPIC_*_OAUTH_*|CLAUDE_*AUTH_TOKEN|ANTHROPIC_*AUTH_TOKEN| \
+      CLAUDE_*_FILE_DESCRIPTOR|ANTHROPIC_*_FILE_DESCRIPTOR| \
+      CLAUDE_*_BASE_URL|ANTHROPIC_*BASE_URL|ANTHROPIC_*CUSTOM_HEADERS| \
+      CLAUDE_CODE_USE_*|CLAUDE_CODE_SKIP_*_AUTH) ;;
       # Everything else matching CLAUDE_*/ANTHROPIC_*/DISABLE_*/MAX_MCP_*/
-      # MCP_* below -- e.g. CLAUDE_AGENT_SDK_CLIENT_APP, CLAUDE_CODE_ENTRYPOINT,
-      # DISABLE_AUTO_COMPACT, MAX_MCP_OUTPUT_TOKENS -- is legitimate
-      # configuration the child needs and must still pass through.
-      CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_BASE_URL|ANTHROPIC_CUSTOM_HEADERS| \
-      ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK| \
-      CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY) ;;
+      # MCP_* -- e.g. CLAUDE_AGENT_SDK_CLIENT_APP, CLAUDE_CODE_ENTRYPOINT,
+      # DISABLE_AUTO_COMPACT, MAX_MCP_OUTPUT_TOKENS -- is configuration the
+      # child needs and must still pass through.
       LC_*|CLAUDE_*|ANTHROPIC_*|DISABLE_*|MAX_MCP_*|MCP_*) CLAUDE_ENVARGS+=("$k=${!k}") ;;
     esac
   done < <(compgen -e)

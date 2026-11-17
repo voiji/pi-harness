@@ -35,6 +35,11 @@ POLLUTED="$(cd "$FIXHOME/work" && \
   CLAUDE_CODE_OAUTH_TOKEN=sk-leak CLAUDE_CONFIG_DIR=/wrong/dir \
   POWERNAP_HOME=/tmp/pn FIGMA_API_TOKEN=secret \
   CLAUDE_AGENT_SDK_CLIENT_APP=pi-harness-test DISABLE_AUTO_COMPACT=1 \
+  CLAUDE_CODE_OAUTH_REFRESH_TOKEN=rt-leak CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3 \
+  CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR=4 ANTHROPIC_FOUNDRY_API_KEY=fk-leak \
+  ANTHROPIC_BEDROCK_BASE_URL=http://127.0.0.1:9801 ANTHROPIC_VERTEX_BASE_URL=http://127.0.0.1:9801 \
+  CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 \
+  MAX_MCP_OUTPUT_TOKENS=25000 CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000 \
   bash "$ROOT/bin/claude-for-pi")"
 
 # GATE: every assertion below is an ABSENCE assertion, and absence proves nothing
@@ -48,7 +53,10 @@ for v in https_proxy HTTPS_PROXY http_proxy NO_PROXY ALL_PROXY NODE_OPTIONS \
          SSL_CERT_FILE NODE_EXTRA_CA_CERTS ANTHROPIC_BASE_URL \
          ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN POWERNAP_HOME \
          FIGMA_API_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN \
-         CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
+         CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY \
+         CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR \
+         CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR ANTHROPIC_FOUNDRY_API_KEY \
+         ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_VERTEX_BASE_URL CLAUDE_CODE_SKIP_BEDROCK_AUTH; do
   assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c "^$v=" || true)" "0" \
     "allowlist drops inherited $v"
 done
@@ -77,6 +85,13 @@ assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_AGENT_SDK_CLIENT_APP=p
   "a legitimate CLAUDE_* variable still reaches the child"
 assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^DISABLE_AUTO_COMPACT=1$' || true)" "1" \
   "a legitimate DISABLE_* variable still reaches the child"
+# Review finding 7 widened the carve-out to credential FAMILIES. These two
+# names contain TOKEN but are output limits, not credentials, so they pin
+# the families to anchored suffixes instead of a loose *TOKEN* match.
+assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^MAX_MCP_OUTPUT_TOKENS=25000$' || true)" "1" \
+  "MAX_MCP_OUTPUT_TOKENS (an output limit, not a credential) still reaches the child"
+assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000$' || true)" "1" \
+  "CLAUDE_CODE_MAX_OUTPUT_TOKENS (an output limit, not a credential) still reaches the child"
 
 # Review finding 4: the env walk must enumerate real variable NAMES, not
 # split the text of `env` on newlines. CARRIER (outside the allowlist)
