@@ -29,6 +29,12 @@ run_unit() { # <label> <file>
   rm -f "$log"
 }
 
+pi_harness_resolve_dir() { # <path> -> prints the realpath (cd + pwd -P); empty + nonzero if <path> is empty or doesn't exist
+  local p="${1-}"
+  [ -n "$p" ] || return 1
+  ( cd "$p" 2>/dev/null && pwd -P )
+}
+
 echo "offline checks"
 # One row per test FILE. Running resolve.test.sh twice (once as "tiers", once as
 # "grammar") would inflate the denominator by one while testing nothing new --
@@ -73,11 +79,33 @@ else
     "6 orgName differs between ${ACCTS[0]} and ${ACCTS[1]}"
 
   p1="$(acct_json "${ACCTS[0]}" projectsDirectory)"; p2="$(acct_json "${ACCTS[1]}" projectsDirectory)"
-  # Goes red when: either acct_json call returns empty (vacuous "" == ""
-  # must not read as identical) or the two accounts' projects directories
-  # are not literally the same path.
-  assert_eq "$([ -n "$p1" ] && [ "$p1" = "$p2" ] && echo identical || echo differ)" "identical" \
-    "7 projectsDirectory identical (shared-store invariant, spec fact 4)"
+  # The invariant (spec fact 4) is about the shared STORE, not the string
+  # `claude auth status --json` happens to report: each account's
+  # projectsDirectory is normally a symlink (~/.claude-*/projects ->
+  # ~/.claude/projects), so the reported strings legitimately differ
+  # per-account while both resolve to the one real directory that makes
+  # the extension's cross-account resume/fork/synthesize routes work.
+  # Comparing the reported strings tests claude's output formatting, not
+  # the invariant -- a false red here would get "fixed" by someone
+  # replacing the symlink with a real directory, which is the exact
+  # regression this check exists to catch. So resolve both to their real
+  # path (cd + pwd -P, same idiom lib/resolve.sh already uses for the
+  # same reason) and compare those.
+  r1="$(pi_harness_resolve_dir "$p1")"; r2="$(pi_harness_resolve_dir "$p2")"
+  if [ -z "$p1" ] || [ -z "$r1" ]; then
+    # Goes red when: acct_json returned empty, or returned a path that
+    # does not exist on disk -- named explicitly, never a skip.
+    assert_eq "missing" "resolved" "7 projectsDirectory resolves for ${ACCTS[0]} (reported: ${p1:-<empty>})"
+  elif [ -z "$p2" ] || [ -z "$r2" ]; then
+    assert_eq "missing" "resolved" "7 projectsDirectory resolves for ${ACCTS[1]} (reported: ${p2:-<empty>})"
+  else
+    # Goes red when: the two accounts' projectsDirectory values resolve
+    # (after following symlinks) to different real directories -- the day
+    # the shared-store symlink is replaced by a real directory and the
+    # two accounts silently stop sharing sessions.
+    assert_eq "$([ "$r1" = "$r2" ] && echo identical || echo differ)" "identical" \
+      "7 projectsDirectory resolves identically (shared-store invariant, spec fact 4): ${ACCTS[0]}=$p1 -> $r1 | ${ACCTS[1]}=$p2 -> $r2"
+  fi
 fi
 
 # Check 8's account loop in the original template never varied by account
