@@ -46,7 +46,10 @@ cmd_set() {
   # Login is gated here, not by directory existence: ~/.claude can exist
   # and still report loggedIn:false (spec fact 5) -- a directory-exists
   # check would accept it and fail silently at the first API call.
-  acct_logged_in "$n" || { printf 'pi-acct: %s is not logged in. run: CLAUDE_CONFIG_DIR=%s claude /login\n' "$n" "$dir" >&2; exit 1; }
+  # Name the real binary in the hint: a bare `claude` can be the shim,
+  # which ignores CLAUDE_CONFIG_DIR (review finding 1).
+  acct_logged_in "$n" || { printf 'pi-acct: %s is not logged in. run: CLAUDE_CONFIG_DIR=%s %s /login\n' \
+    "$n" "$dir" "$(claude_real_bin || printf 'claude')" >&2; exit 1; }
   # Atomic: write to a temp file in the same directory, then rename. A
   # refused set above never reaches this line, so the pointer is left
   # byte-identical on refusal. Review finding 2: this script has no `set

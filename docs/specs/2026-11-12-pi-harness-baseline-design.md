@@ -127,6 +127,18 @@ stops *before* `$HOME/.lane-env`, never reaches `/`. A stray `.lane-env` in the 
 directory would otherwise pin every lane on the machine from one unnoticed file. A lane
 placed directly in `$HOME` therefore cannot be pinned; it falls through to tier 2.
 
+The `$HOME` bound holds only when the cwd is under `$HOME`. Outside it (for example a lane
+under `/tmp`), the walk also stops at the first directory that the user does not own or
+that group or other users can write to, and never reads a `.lane-env` there. Otherwise
+another local user could plant a pin that switches the account or blocks the lane
+(ultrareview finding 5).
+
+A nearest `.lane-env` that exists but cannot be read, and a start directory that cannot be
+resolved, both refuse with exit 78. Neither one falls through to tier 2 (finding 3). The
+agent directory follows pi's own canonicalization of `PI_CODING_AGENT_DIR` (`~` and `~/...`
+expand to `$HOME`). A value that is still relative refuses with exit 78, because pi
+resolves it against its own startup directory, which the shim cannot know (finding 9).
+
 **The walk covers a lane, not a project.** pdfleap lanes are *siblings* of the repo
 (fact 7), so walking up from inside a lane never reaches the main checkout — and
 `.lane-env` is added to `info/exclude`, so it is not propagated by git either. "Pin this
@@ -174,6 +186,15 @@ allowlist still rejects everything unknown, including variables that do not exis
 carve-out exists only because a handful of billing switches share a prefix with variables
 the extension legitimately sets (`CLAUDE_AGENT_SDK_CLIENT_APP`, `DISABLE_AUTO_COMPACT`,
 `MAX_MCP_OUTPUT_TOKENS`, `MCP_TOOL_TIMEOUT`, …), which must still pass.
+
+Ultrareview finding 7 showed that a set of eight exact names let other members of the same
+families through (`CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, …). The
+carve-out is now a set of anchored suffix families, audited against the names the installed
+binary reads: `*API_KEY`, `*_OAUTH_*`, `*_TOKEN`, `*_TOKEN_FILE`, `*_FILE_DESCRIPTOR`,
+`*_CLIENT_KEY*`, `*BASE_URL`, `*_PROXY_URL`, `*CUSTOM_HEADERS`, the provider switches
+`CLAUDE_CODE_USE_<provider>`, and `CLAUDE_CODE_SKIP_*_AUTH`. The full list is in
+`lib/claude.sh`. The `pi-acct` login probe builds its environment with the same function as
+the shim, so the gate checks the login that the shim will use (finding 1).
 
 ### 2. `bin/pi-acct` — the switch
 
