@@ -35,11 +35,18 @@ cmd_set() {
   # and still report loggedIn:false (spec fact 5) -- a directory-exists
   # check would accept it and fail silently at the first API call.
   acct_logged_in "$n" || { printf 'pi-acct: %s is not logged in. run: CLAUDE_CONFIG_DIR=%s claude /login\n' "$n" "$dir" >&2; exit 1; }
-  mkdir -p "$AGENT"
   # Atomic: write to a temp file in the same directory, then rename. A
   # refused set above never reaches this line, so the pointer is left
-  # byte-identical on refusal.
-  printf '%s\n' "$n" > "$AGENT/account.tmp$$" && mv -f "$AGENT/account.tmp$$" "$AGENT/account"
+  # byte-identical on refusal. Review finding 2: this script has no `set
+  # -e`, so each step is checked. A failed step removes the temp file and
+  # exits 1 before the success line, because a false "active account"
+  # leaves every later spawn billing the previous account.
+  local tmp="$AGENT/account.tmp$$"
+  if ! { mkdir -p "$AGENT" && printf '%s\n' "$n" > "$tmp" && mv -f "$tmp" "$AGENT/account"; }; then
+    rm -f "$tmp" 2>/dev/null
+    printf 'pi-acct: could not write the pointer %s; the active account did not change\n' "$AGENT/account" >&2
+    exit 1
+  fi
   printf 'active account: %s\n' "$n"
   printf 'note: takes effect on the next claude spawn; lanes pinned via .lane-env do not move.\n'
 }

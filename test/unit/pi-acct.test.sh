@@ -72,6 +72,26 @@ assert_eq "$(cat "$PI_HARNESS_TEST_AGENT_DIR/account")" "work" "the token-assist
 # property actually broke.
 printf 'work\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
 
+# Review finding 2: a pointer write that fails must not print success or
+# exit 0. Case A: the agent dir cannot be created (parent read-only).
+ROPARENT="$FIXHOME/roparent"; mkdir -p "$ROPARENT"; chmod 555 "$ROPARENT"
+RO_OUT="$(PI_HARNESS_TEST_AGENT_DIR="$ROPARENT/agent" bash "$ROOT/bin/pi-acct" set work 2>/dev/null)"
+RO_RC=$?
+assert_eq "$([ "$RO_RC" -ne 0 ] && echo nonzero || echo zero)" "nonzero" \
+  "set exits nonzero when the agent dir cannot be created"
+assert_eq "$(printf '%s\n' "$RO_OUT" | grep -c '^active account:' || true)" "0" \
+  "set prints no success line when the agent dir cannot be created"
+# Case B: the agent dir exists but is read-only; the old pointer stays.
+ROAGENT="$FIXHOME/roagent"; mkdir -p "$ROAGENT"; printf 'personal\n' > "$ROAGENT/account"; chmod 555 "$ROAGENT"
+RO_OUT="$(PI_HARNESS_TEST_AGENT_DIR="$ROAGENT" bash "$ROOT/bin/pi-acct" set work 2>/dev/null)"
+RO_RC=$?
+assert_eq "$([ "$RO_RC" -ne 0 ] && echo nonzero || echo zero)" "nonzero" \
+  "set exits nonzero when the pointer cannot be written"
+assert_eq "$(printf '%s\n' "$RO_OUT" | grep -c '^active account:' || true)" "0" \
+  "set prints no success line when the pointer cannot be written"
+assert_eq "$(cat "$ROAGENT/account")" "personal" "a failed write leaves the old pointer in place"
+chmod 755 "$ROPARENT" "$ROAGENT"   # let the EXIT trap remove them
+
 bash "$ROOT/bin/pi-acct" set default >/dev/null 2>&1
 assert_status 1 $? "set refuses the name 'default'"
 
