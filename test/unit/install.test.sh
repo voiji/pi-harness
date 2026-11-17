@@ -18,7 +18,27 @@ assert_eq "$(python3 -c "import json;print(json.load(open('$PI_AGENT_DIR/claude-
 assert_eq "$([ -L "$PI_AGENT_DIR/skills/graphify" ] && echo yes || echo no)" "yes" \
   "install symlinks the graphify skill"
 
+# Capture state after first run
+CHECKSUM_AFTER_FIRST=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
+SYMLINK_TARGET_FIRST=$(readlink "$PI_AGENT_DIR/skills/graphify")
+
 bash "$ROOT/install.sh" >/dev/null
-assert_status 0 $? "install is idempotent"
+assert_status 0 $? "install exits 0 on second run"
+
+# Verify idempotence: JSON byte-identical
+CHECKSUM_AFTER_SECOND=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
+assert_eq "$CHECKSUM_AFTER_SECOND" "$CHECKSUM_AFTER_FIRST" "install is idempotent (JSON unchanged)"
+
+# Verify idempotence: symlink unchanged
+SYMLINK_TARGET_SECOND=$(readlink "$PI_AGENT_DIR/skills/graphify")
+assert_eq "$SYMLINK_TARGET_SECOND" "$SYMLINK_TARGET_FIRST" "install is idempotent (symlink unchanged)"
+
+# Verify no nested symlink was created by unconditional ln -s
+NESTED_EXISTS="$([ -e "$PI_AGENT_DIR/skills/graphify/graphify" ] && echo yes || echo no)"
+assert_eq "$NESTED_EXISTS" "no" "install is idempotent (no nested symlink)"
+
+# Verify no temp files left behind
+TMPFILES="$(find "$PI_AGENT_DIR" -name "*.tmp*" 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "$TMPFILES" "0" "install is idempotent (no temp files)"
 
 assert_summary
