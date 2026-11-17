@@ -122,4 +122,34 @@ DIAG_ERR="$(
 assert_eq "$(printf '%s\n' "$DIAG_ERR" | grep -c "$CODING_DIR/account")" "1" \
   "PI_HARNESS_TEST_AGENT_DIR unset: the exit-78 diagnostic names PI_CODING_AGENT_DIR's account file, not \$HOME/.pi/agent's"
 
+# Item 5: a DANGLING symlink at either destination (`-e` follows
+# symlinks, so a dangling one reads as absent) must be detected and
+# REPAIRED, never left to abort the whole script with "File exists"
+# under `set -e`. A fresh agent dir, not the one already populated
+# above: a checksum/readlink comparison can't tell "repaired from a
+# dangling link" apart from "first run as usual" starting from an
+# already-installed fixture.
+DANGLE_AGENT="$FIXHOME/dangling-agent"
+mkdir -p "$DANGLE_AGENT/skills"
+ln -s "$FIXHOME/.claude/skills/graphify-GONE" "$DANGLE_AGENT/skills/graphify"
+ln -s "$ROOT/policy/APPEND_SYSTEM-GONE.md" "$DANGLE_AGENT/APPEND_SYSTEM.md"
+assert_eq "$([ -L "$DANGLE_AGENT/skills/graphify" ] && [ ! -e "$DANGLE_AGENT/skills/graphify" ] && echo yes || echo no)" "yes" \
+  "fixture sanity: the planted graphify link is actually dangling"
+assert_eq "$([ -L "$DANGLE_AGENT/APPEND_SYSTEM.md" ] && [ ! -e "$DANGLE_AGENT/APPEND_SYSTEM.md" ] && echo yes || echo no)" "yes" \
+  "fixture sanity: the planted APPEND_SYSTEM.md link is actually dangling"
+
+DANGLE_OUT="$(
+  unset PI_CODING_AGENT_DIR
+  export PI_HARNESS_TEST_AGENT_DIR="$DANGLE_AGENT"
+  bash "$ROOT/install.sh" 2>&1
+)"
+DANGLE_RC=$?
+assert_status 0 "$DANGLE_RC" "install repairs dangling symlinks instead of aborting"
+assert_eq "$(printf '%s\n' "$DANGLE_OUT" | grep -c '^install complete')" "1" \
+  "install still reaches \"install complete\" with dangling links present"
+assert_eq "$(readlink "$DANGLE_AGENT/skills/graphify")" "$FIXHOME/.claude/skills/graphify" \
+  "the repaired graphify symlink now points at the real target"
+assert_eq "$(readlink "$DANGLE_AGENT/APPEND_SYSTEM.md")" "$ROOT/policy/APPEND_SYSTEM.md" \
+  "the repaired APPEND_SYSTEM.md symlink now points at the real target"
+
 assert_summary
