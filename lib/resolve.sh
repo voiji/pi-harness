@@ -38,7 +38,7 @@ lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin
 
 resolve_account() { # <startdir> -> name<TAB>tier<TAB>source | 78
   local start="${1-$PWD}" pin name
-  local agent="${PI_AGENT_DIR:-${HOME-}/.pi/agent}"
+  local agent="$(pi_agent_dir)"
   if pin="$(lane_pin_find "$start")"; then
     name="$(lane_pin_parse "$pin")" || return 78
     acct_dir "$name" >/dev/null || return 78

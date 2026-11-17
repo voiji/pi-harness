@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-AGENT="${PI_AGENT_DIR:-${HOME-}/.pi/agent}"
+. "$ROOT/lib/accounts.sh"
+AGENT="$(pi_agent_dir)"
 mkdir -p "$AGENT/skills"
 
 SHIM="$ROOT/bin/claude-for-pi"

@@ -3,6 +3,16 @@
 # pi-acct status all call this; three copies is what review finding #8 was.
 ACCT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
 
+pi_agent_dir() { # -> path; the single source of "where is the agent dir".
+  # PI_AGENT_DIR stays FIRST: it is this kit's own test-only override and
+  # the existing unit suites depend on it winning. PI_CODING_AGENT_DIR is
+  # pi's own real, documented override (`pi --help`) -- without checking
+  # it here, install.sh/pi-acct/the shim would read and write a directory
+  # pi itself never consults whenever an operator has that var set, which
+  # is exactly the silent environment-dependence this kit exists to kill.
+  printf '%s\n' "${PI_AGENT_DIR:-${PI_CODING_AGENT_DIR:-${HOME-}/.pi/agent}}"
+}
+
 acct_dir() { # <name> -> path, or exit 1
   local n="${1-}"
   [[ "$n" =~ $ACCT_NAME_RE ]] || return 1

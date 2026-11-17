@@ -119,4 +119,30 @@ assert_status 78 "$RC" "HOME and PI_AGENT_DIR both unset: resolve_account exits 
 assert_eq "$(printf '%s' "$ERR" | grep -c 'unbound variable')" "0" \
   "HOME and PI_AGENT_DIR both unset: no 'unbound variable' text on stderr"
 
+# Fix round 1, Finding 1: PI_CODING_AGENT_DIR is pi's own real, documented
+# override (`pi --help`: "Config directory, default ~/.pi/agent"). Before
+# the fix, tier 2 only ever consulted this kit's own PI_AGENT_DIR or the
+# ~/.pi/agent default -- so an operator who had set PI_CODING_AGENT_DIR to
+# point pi somewhere else got a pointer file resolve_account read from a
+# directory pi itself never opens. No error anywhere; just the wrong
+# account, silently, exactly the shape of bug this kit exists to prevent.
+CODING_DIR="$FIXHOME/custom-coding-agent-dir"; mkdir -p "$CODING_DIR"
+printf 'work\n' > "$CODING_DIR/account"
+# $PI_AGENT_DIR/account is deliberately set to a DIFFERENT account ("personal",
+# left over from tier-1 setup, is wrong here too -- pin explicitly) than
+# CODING_DIR's "work", so a buggy fallback that ignores PI_CODING_AGENT_DIR
+# and reads $HOME/.pi/agent instead resolves a different name and this
+# assertion goes red, rather than passing by coincidence on a stale pointer.
+printf 'personal\n' > "$PI_AGENT_DIR/account"
+assert_eq "$(unset PI_AGENT_DIR; export PI_CODING_AGENT_DIR="$CODING_DIR"; \
+  resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" \
+  "work pointer" \
+  "PI_AGENT_DIR unset: tier 2 reads the pointer from PI_CODING_AGENT_DIR, pi's own override"
+
+# PI_AGENT_DIR, this kit's own test-only override, must still win when both
+# are set -- the existing suites above all depend on this precedence.
+assert_eq "$(PI_CODING_AGENT_DIR="$CODING_DIR" resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" \
+  "personal pointer" \
+  "PI_AGENT_DIR wins over PI_CODING_AGENT_DIR when both are set"
+
 assert_summary

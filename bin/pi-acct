@@ -7,7 +7,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/accounts.sh"
 . "$HERE/../lib/resolve.sh"
-AGENT="${PI_AGENT_DIR:-${HOME-}/.pi/agent}"
+AGENT="$(pi_agent_dir)"
 
 cmd_get() {
   local r; r="$(resolve_account "$PWD")" || {

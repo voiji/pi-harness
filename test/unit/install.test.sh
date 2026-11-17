@@ -54,4 +54,47 @@ assert_eq "$NESTED_EXISTS" "no" "install is idempotent (no nested symlink)"
 TMPFILES="$(find "$PI_AGENT_DIR" -name "*.tmp*" 2>/dev/null | wc -l | tr -d ' ')"
 assert_eq "$TMPFILES" "0" "install is idempotent (no temp files)"
 
+# --- Fix round 1, Finding 1: with PI_AGENT_DIR unset, install, pi-acct and
+# the shim must all write/read the SAME directory pi itself would use --
+# PI_CODING_AGENT_DIR (pi --help's real override), not just this kit's own
+# ~/.pi/agent default. Reproduced by the reviewer: install wrote config
+# into $HOME/.pi/agent while PI_CODING_AGENT_DIR pointed pi somewhere else
+# entirely, and nothing errored. ---
+CODING_DIR="$FIXHOME/custom-coding-agent-dir"
+mkdir -p "$CODING_DIR" "$FIXHOME/.claude-work"
+CHECKSUM_BEFORE_CODING_RUN=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
+
+(
+  unset PI_AGENT_DIR
+  export PI_CODING_AGENT_DIR="$CODING_DIR"
+  bash "$ROOT/install.sh" >/dev/null
+)
+assert_eq "$([ -f "$CODING_DIR/claude-sdk.json" ] && echo yes || echo no)" "yes" \
+  "PI_AGENT_DIR unset: install writes claude-sdk.json into PI_CODING_AGENT_DIR"
+assert_eq "$([ -L "$CODING_DIR/APPEND_SYSTEM.md" ] && echo yes || echo no)" "yes" \
+  "PI_AGENT_DIR unset: install links APPEND_SYSTEM.md into PI_CODING_AGENT_DIR"
+CHECKSUM_AFTER_CODING_RUN=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
+assert_eq "$CHECKSUM_AFTER_CODING_RUN" "$CHECKSUM_BEFORE_CODING_RUN" \
+  "PI_AGENT_DIR unset: install does NOT also write to \$HOME/.pi/agent"
+
+printf 'work\n' > "$CODING_DIR/account"
+GET_OUT="$(
+  unset PI_AGENT_DIR
+  export PI_CODING_AGENT_DIR="$CODING_DIR"
+  cd "$FIXHOME" && bash "$ROOT/bin/pi-acct" get
+)"
+assert_eq "$(printf '%s\n' "$GET_OUT" | grep -c '^work ')" "1" \
+  "PI_AGENT_DIR unset: pi-acct get resolves the pointer from PI_CODING_AGENT_DIR"
+
+chmod +x "$ROOT/test/fixtures/fake-claude"
+SHIM_OUT="$(
+  unset PI_AGENT_DIR
+  export PI_CODING_AGENT_DIR="$CODING_DIR"
+  export PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude"
+  cd "$FIXHOME" && bash "$ROOT/bin/claude-for-pi"
+)"
+assert_eq "$(printf '%s\n' "$SHIM_OUT" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
+  "$FIXHOME/.claude-work" \
+  "PI_AGENT_DIR unset: the shim also resolves CLAUDE_CONFIG_DIR via PI_CODING_AGENT_DIR"
+
 assert_summary
