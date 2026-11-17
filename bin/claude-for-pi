@@ -26,12 +26,17 @@ HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/resolve.sh"
 
 if ! RESOLVED="$(resolve_account "$PWD")"; then
+  # RESOLVED still carries resolve_account's one reason line on stdout even
+  # though the command substitution above saw a nonzero exit -- that line
+  # is the only thing that crosses the `$( )` subshell boundary, so it is
+  # what names the real cause below instead of a hardcoded guess.
+  CAUSE="$(resolve_failure_cause "$RESOLVED")"
+  FIX="$(resolve_failure_fix "$RESOLVED")"
   cat >&2 <<EOF
 claude-for-pi: no account resolved (exit 78)
   cwd:     $PWD
-  tier 1:  no .lane-env declaring LANE_ACCOUNT between here and the home directory
-  tier 2:  no readable $(pi_agent_dir)/account
-  fix:     pi-acct set <name>     (pi-acct status lists valid names)
+$CAUSE
+  fix:     $FIX
 Refusing to fall back to ~/.claude.
 EOF
   exit 78

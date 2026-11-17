@@ -177,8 +177,62 @@ assert_status 78 "$AMB_RC" "shim run from a lane whose nearest .lane-env is ambi
 assert_eq "$(printf '%s\n' "$AMB_OUT" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "0" \
   "shim run from an ambiguous lane never fires the sentinel (no exec happened)"
 
+# EXIT-78 CAUSE (b): the reviewer's exact reproduction -- a readable, valid
+# pointer ("work") sitting in place, with an AMBIGUOUS nearest .lane-env.
+# Pre-fix, the heredoc printed "no .lane-env declaring LANE_ACCOUNT" (false:
+# one is right there) and "fix: pi-acct set <name>" (useless: tier 1 always
+# beats tier 2, so repointing the pointer can never un-stick this). Both
+# claims must be gone; the message must instead name the real file.
+assert_eq "$([ "$AMB_RC" -eq 78 ] && \
+             printf '%s' "$AMB_OUT" | grep -qF "$FIXHOME/amb-lane/.lane-env" && \
+             printf '%s' "$AMB_OUT" | grep -qF 'declares LANE_ACCOUNT more than once' && \
+             ! printf '%s' "$AMB_OUT" | grep -qF 'pi-acct set' && \
+             echo ok || echo FAIL)" "ok" \
+  "cause (b) ambiguous pin: exit 78, message names the real .lane-env file, and never suggests pi-acct set (the reviewer's loop)"
+
+# EXIT-78 CAUSE (c): a lane pin naming an account whose ~/.claude-<name>
+# directory does not exist. Pre-fix, the heredoc's hardcoded "tier 1: no
+# .lane-env..." was false here too (there IS one; it names a real but
+# nonexistent account), and "pi-acct set <name>" cannot fix it either,
+# since tier 1 always wins over tier 2's pointer.
+mkdir -p "$FIXHOME/ghost-dir-lane/sub"
+printf 'LANE_ACCOUNT=ghostacct\n' > "$FIXHOME/ghost-dir-lane/.lane-env"
+GHOSTLANE_ERR="$(cd "$FIXHOME/ghost-dir-lane/sub" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
+GHOSTLANE_RC=$?
+assert_eq "$([ "$GHOSTLANE_RC" -eq 78 ] && \
+             printf '%s' "$GHOSTLANE_ERR" | grep -qF 'tier 1' && \
+             printf '%s' "$GHOSTLANE_ERR" | grep -qF 'ghostacct' && \
+             printf '%s' "$GHOSTLANE_ERR" | grep -qF "$FIXHOME/.claude-ghostacct" && \
+             ! printf '%s' "$GHOSTLANE_ERR" | grep -qF 'pi-acct set' && \
+             echo ok || echo FAIL)" "ok" \
+  "cause (c) lane pin names a missing account dir: exit 78, message names the account, the missing dir, tier 1, and never suggests pi-acct set"
+
 rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
-( cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" >/dev/null 2>&1 )
-assert_status 78 $? "unresolved account exits 78 without exec"
+NOPIN_WORKDIR="$(cd "$FIXHOME/work" && pwd -P)"
+NOPIN_ERR="$(cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
+NOPIN_RC=$?
+assert_status 78 "$NOPIN_RC" "unresolved account exits 78 without exec"
+
+# EXIT-78 CAUSE (a): genuinely no pin anywhere and no readable pointer. The
+# pre-fix heredoc's two "tier 1/tier 2" lines happened to already be true
+# here -- this pins that down so a future change can't quietly make it
+# false while leaving causes (b)/(c)/(d) looking fine.
+assert_eq "$([ "$NOPIN_RC" -eq 78 ] && \
+             printf '%s' "$NOPIN_ERR" | grep -qF "between $NOPIN_WORKDIR and the home directory" && \
+             printf '%s' "$NOPIN_ERR" | grep -qF "no readable $PI_HARNESS_TEST_AGENT_DIR/account" && \
+             echo ok || echo FAIL)" "ok" \
+  "cause (a) no pin anywhere and no readable pointer: exit 78, message names the dir searched and the absent pointer path"
+
+# EXIT-78 CAUSE (d): a readable pointer naming an account whose
+# ~/.claude-<name> directory does not exist (no lane pin in the way).
+printf 'ghostptr\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
+GHOSTPTR_ERR="$(cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
+GHOSTPTR_RC=$?
+assert_eq "$([ "$GHOSTPTR_RC" -eq 78 ] && \
+             printf '%s' "$GHOSTPTR_ERR" | grep -qF 'tier 2' && \
+             printf '%s' "$GHOSTPTR_ERR" | grep -qF 'ghostptr' && \
+             printf '%s' "$GHOSTPTR_ERR" | grep -qF "$FIXHOME/.claude-ghostptr" && \
+             echo ok || echo FAIL)" "ok" \
+  "cause (d) pointer names a missing account dir: exit 78, message names the account, the missing dir, and tier 2"
 
 assert_summary

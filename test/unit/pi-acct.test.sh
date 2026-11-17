@@ -83,4 +83,19 @@ assert_eq "$(cd "$FIXHOME/linked/lane/sub" && bash "$ROOT/bin/pi-acct" get | gre
 assert_eq "$(bash "$ROOT/bin/pi-acct" status | grep -c '^work .*Acme')" "1" \
   "status reports org per account"
 
+# cmd_get must share claude-for-pi's cause/fix composer (one fact, one
+# place) rather than its own hardcoded "try: pi-acct set <name>" guess --
+# that guess is exactly what sent the reviewer in a circle on an
+# ambiguous pin (tier 1 always beats tier 2, so repointing never helps).
+mkdir -p "$FIXHOME/linked/amb/sub"
+printf 'LANE_ACCOUNT=work\nLANE_ACCOUNT=personal\n' > "$FIXHOME/linked/amb/.lane-env"
+AMBGET_ERR="$(cd "$FIXHOME/linked/amb/sub" && bash "$ROOT/bin/pi-acct" get 2>&1 >/dev/null)"
+AMBGET_RC=$?
+assert_eq "$([ "$AMBGET_RC" -eq 78 ] && \
+             printf '%s' "$AMBGET_ERR" | grep -qF "$(cd "$FIXHOME/physical/amb" && pwd -P)/.lane-env" && \
+             printf '%s' "$AMBGET_ERR" | grep -qF 'declares LANE_ACCOUNT more than once' && \
+             ! printf '%s' "$AMBGET_ERR" | grep -qF 'pi-acct set' && \
+             echo ok || echo FAIL)" "ok" \
+  "cause (b) via pi-acct get: exit 78, message names the real .lane-env file through the shared composer, never suggests pi-acct set"
+
 assert_summary

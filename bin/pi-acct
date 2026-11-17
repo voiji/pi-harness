@@ -11,7 +11,15 @@ AGENT="$(pi_agent_dir)"
 
 cmd_get() {
   local r; r="$(resolve_account "$PWD")" || {
-    printf 'no account resolved (exit 78). try: pi-acct set <name>\n' >&2; exit 78; }
+    # $r still carries resolve_account's reason line (it crosses the
+    # `$( )` boundary on stdout even though the exit code is 78), so the
+    # cause/fix composers from lib/resolve.sh -- shared with claude-for-pi,
+    # one fact one place -- can name the real cause instead of this
+    # command's own hardcoded guess.
+    local cause fix; cause="$(resolve_failure_cause "$r")"; fix="$(resolve_failure_fix "$r")"
+    printf 'no account resolved (exit 78)\n%s\n  fix:     %s\n' "$cause" "$fix" >&2
+    exit 78
+  }
   printf '%s (tier: %s, source: %s)\n' "$(cut -f1 <<<"$r")" "$(cut -f2 <<<"$r")" "$(cut -f3 <<<"$r")"
 }
 
