@@ -5,10 +5,15 @@
 PIN_RE='^[[:space:]]*(export[[:space:]]+)?LANE_ACCOUNT=["'"'"']?([A-Za-z0-9][A-Za-z0-9_-]*)["'"'"']?[[:space:]]*$'
 PIN_ANY='^[[:space:]]*(export[[:space:]]+)?LANE_ACCOUNT='
 
-lane_pin_parse() { # <file> -> name | 1 absent | 2 "ambiguous"/"malformed" on stdout, rc 2
-  local f="${1-}" n matches
+lane_pin_parse() { # <file> -> name | 1 absent | 2 "ambiguous"/"malformed"/"unreadable" on stdout, rc 2
+  local f="${1-}" n matches grc
   [ -f "$f" ] || return 1
-  matches="$(grep -cE "$PIN_ANY" "$f" 2>/dev/null || true)"
+  # grep -c exits 0 (matches), 1 (no match, prints 0) or 2 (error). Review
+  # finding 3: `|| true` used to fold an unreadable file into "0 matches",
+  # so the walk climbed past a pin it could not read. A file that exists
+  # but cannot be read is an error, the same as an ambiguous one.
+  matches="$(grep -cE "$PIN_ANY" "$f" 2>/dev/null)"; grc=$?
+  if [ "$grc" -gt 1 ]; then printf 'unreadable\n'; return 2; fi
   [ "${matches:-0}" -eq 0 ] && return 1
   if [ "$matches" -gt 1 ]; then printf 'ambiguous\n'; return 2; fi  # ambiguity is an error
   n="$(sed -nE "s/$PIN_RE/\2/p" "$f")"
@@ -16,10 +21,13 @@ lane_pin_parse() { # <file> -> name | 1 absent | 2 "ambiguous"/"malformed" on st
   printf '%s\n' "$n"
 }
 
-lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin, OR (rc 2) "path<TAB>ambiguous|malformed"; rc: 0 found, 1 absent, 2 ambiguous/malformed
+lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin, OR (rc 2) "path<TAB>ambiguous|malformed|unreadable"; rc: 0 found, 1 absent, 2 unusable pin, 3 startdir cannot be resolved
   # pwd -P: cc-sessions.ts resolves with realpathSync, so a symlinked lane
   # would otherwise be two different cwds to the two components.
-  local d; d="$(cd "${1-$PWD}" 2>/dev/null && pwd -P)" || return 1
+  # Review finding 3: a start directory that cannot be resolved (deleted,
+  # or not searchable) may sit inside a pinned lane, so it is rc 3, never
+  # rc 1 ("absent"), which would let tier 2 bill the pointer's account.
+  local d; d="$(cd "${1-$PWD}" 2>/dev/null && pwd -P)" || return 3
   # An empty/unset HOME must not become "wherever we happen to be standing":
   # cd "" is a no-op, so cd-ing an unset HOME would silently make the walk
   # bound equal cwd, stopping the walk dead right where it started. Leave
@@ -71,7 +79,10 @@ resolve_account() { # <startdir> -> name<TAB>tier<TAB>source | 78, with ONE reas
   elif [ "$rc" -eq 2 ]; then
     # $pin is "path<TAB>ambiguous|malformed" from lane_pin_find above.
     printf 'AMBIGUOUS_PIN\t%s\n' "$pin"
-    return 78   # ambiguous/malformed nearest pin: refuse, never fall through to tier 2 (Critical 1)
+    return 78   # ambiguous/malformed/unreadable nearest pin: refuse, never fall through to tier 2 (Critical 1)
+  elif [ "$rc" -eq 3 ]; then
+    printf 'UNRESOLVABLE_CWD\t%s\n' "$start"
+    return 78   # review finding 3: cannot tell whether a lane pin applies, so refuse
   fi
   if [ -r "$agent/account" ]; then
     name="$(head -1 "$agent/account" | tr -d '[:space:]')"
@@ -111,11 +122,15 @@ resolve_failure_cause() { # <line from a failed resolve_account> -> one or more 
       # harmless under the bash shebang every caller actually uses, but a
       # landmine for anyone who sources lib/resolve.sh interactively.
       local pinfile problem; pinfile="$(printf '%s' "$line" | cut -f2)"; problem="$(printf '%s' "$line" | cut -f3)"
-      if [ "$problem" = "ambiguous" ]; then
-        printf '  cause:   %s declares LANE_ACCOUNT more than once (ambiguous pin)\n' "$pinfile"
-      else
-        printf '  cause:   %s has a malformed LANE_ACCOUNT value\n' "$pinfile"
-      fi
+      case "$problem" in
+        ambiguous)  printf '  cause:   %s declares LANE_ACCOUNT more than once (ambiguous pin)\n' "$pinfile" ;;
+        unreadable) printf '  cause:   %s exists but cannot be read (unreadable pin)\n' "$pinfile" ;;
+        *)          printf '  cause:   %s has a malformed LANE_ACCOUNT value\n' "$pinfile" ;;
+      esac
+      ;;
+    UNRESOLVABLE_CWD)
+      printf '  cause:   the working directory %s cannot be resolved (deleted or not searchable), so its lane pin cannot be checked\n' \
+        "$(printf '%s' "$line" | cut -f2)"
       ;;
     LANE_ACCOUNT_MISSING_DIR|POINTER_ACCOUNT_MISSING_DIR)
       local name dir tiernum
@@ -141,8 +156,16 @@ resolve_failure_fix() { # <line from a failed resolve_account> -> exactly one li
   token="$(printf '%s' "$line" | cut -f1)"
   case "$token" in
     AMBIGUOUS_PIN)
-      local pinfile; pinfile="$(printf '%s' "$line" | cut -f2)"  # not "path" -- see cause branch above
-      printf 'edit %s to declare LANE_ACCOUNT exactly once, with a valid account name\n' "$pinfile"
+      local pinfile problem; pinfile="$(printf '%s' "$line" | cut -f2)"  # not "path" -- see cause branch above
+      problem="$(printf '%s' "$line" | cut -f3)"
+      if [ "$problem" = "unreadable" ]; then
+        printf 'make %s readable by you (or remove it), then re-run\n' "$pinfile"
+      else
+        printf 'edit %s to declare LANE_ACCOUNT exactly once, with a valid account name\n' "$pinfile"
+      fi
+      ;;
+    UNRESOLVABLE_CWD)
+      printf 're-run from a directory that exists and that you can enter\n'
       ;;
     LANE_ACCOUNT_MISSING_DIR|POINTER_ACCOUNT_MISSING_DIR)
       local name; name="$(printf '%s' "$line" | cut -f2)"

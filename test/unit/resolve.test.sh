@@ -204,4 +204,27 @@ assert_eq "$(unset PI_HARNESS_TEST_AGENT_DIR; PI_AGENT_DIR=/nonexistent/bogus \
   "work pointer" \
   "stray PI_AGENT_DIR (the old override name) is inert; PI_CODING_AGENT_DIR still wins"
 
+# Review finding 3: an unusable nearest pin, or a cwd the walk cannot
+# start from, is a refusal (exit 78), never "no pin, try tier 2". The
+# pointer below names a valid account, so the old code resolved it.
+printf 'work\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
+mkdir -p "$FIXHOME/locked-lane/sub"
+printf 'LANE_ACCOUNT=personal\n' > "$FIXHOME/locked-lane/.lane-env"; chmod 000 "$FIXHOME/locked-lane/.lane-env"
+lane_pin_parse "$FIXHOME/locked-lane/.lane-env" >/dev/null 2>&1
+assert_status 2 $? "an unreadable .lane-env is an error (rc 2), not absent"
+LOCKED="$(resolve_account "$FIXHOME/locked-lane/sub")"; LOCKED_RC=$?
+assert_status 78 "$LOCKED_RC" "an unreadable nearest .lane-env exits 78, never falls through to the pointer"
+assert_eq "$(resolve_failure_cause "$LOCKED" | grep -c 'cannot be read' || true)" "1" \
+  "the cause names the unreadable pin, not 'malformed'"
+assert_eq "$(resolve_failure_fix "$LOCKED" | grep -c 'readable' || true)" "1" \
+  "the fix tells the operator to make the pin readable"
+chmod 644 "$FIXHOME/locked-lane/.lane-env"
+
+GONE="$FIXHOME/deleted-cwd/sub"
+GONE_OUT="$(resolve_account "$GONE")"; GONE_RC=$?
+assert_status 78 "$GONE_RC" "a cwd that cannot be resolved exits 78, never falls through to the pointer"
+assert_eq "$(resolve_failure_cause "$GONE_OUT" | grep -cF "$GONE" || true)" "1" \
+  "the cause names the unresolvable working directory"
+rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
+
 assert_summary
