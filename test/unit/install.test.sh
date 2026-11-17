@@ -152,4 +152,23 @@ assert_eq "$(readlink "$DANGLE_AGENT/skills/graphify")" "$FIXHOME/.claude/skills
 assert_eq "$(readlink "$DANGLE_AGENT/APPEND_SYSTEM.md")" "$ROOT/policy/APPEND_SYSTEM.md" \
   "the repaired APPEND_SYSTEM.md symlink now points at the real target"
 
+# Review finding 8: an existing claude-sdk.json that does not parse, or is
+# not a JSON object, must stop the install and stay byte-identical. The
+# old code reset it to {} and overwrote it, erasing every hand-added key.
+BADJSON_AGENT="$FIXHOME/badjson-agent"; mkdir -p "$BADJSON_AGENT"
+printf '{"customKey":"keepme",}\n' > "$BADJSON_AGENT/claude-sdk.json"   # trailing comma
+cp "$BADJSON_AGENT/claude-sdk.json" "$FIXHOME/badjson.orig"
+BADJSON_ERR="$(PI_HARNESS_TEST_AGENT_DIR="$BADJSON_AGENT" bash "$ROOT/install.sh" 2>&1 >/dev/null)"
+BADJSON_RC=$?
+assert_eq "$([ "$BADJSON_RC" -ne 0 ] && echo nonzero || echo zero)" "nonzero" \
+  "install stops when the existing claude-sdk.json does not parse"
+assert_eq "$(cmp -s "$BADJSON_AGENT/claude-sdk.json" "$FIXHOME/badjson.orig" && echo same || echo changed)" "same" \
+  "install leaves an unparseable claude-sdk.json byte-identical"
+assert_eq "$(printf '%s' "$BADJSON_ERR" | grep -cF "$BADJSON_AGENT/claude-sdk.json" || true)" "1" \
+  "the error names the file that did not parse"
+printf '[]\n' > "$BADJSON_AGENT/claude-sdk.json"
+PI_HARNESS_TEST_AGENT_DIR="$BADJSON_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$(cat "$BADJSON_AGENT/claude-sdk.json")" "[]" \
+  "install leaves a claude-sdk.json that is valid JSON but not an object unchanged"
+
 assert_summary

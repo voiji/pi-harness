@@ -10,9 +10,16 @@ python3 - "$AGENT/claude-sdk.json" "$SHIM" <<'PY'
 import json, os, sys
 path, shim = sys.argv[1], sys.argv[2]
 cfg = {}
+# Review finding 8: an existing file that does not parse, or is not a JSON
+# object, stops the install and stays untouched. Resetting it to {} would
+# silently erase every hand-added key on the next write below.
 if os.path.exists(path):
-    try: cfg = json.load(open(path))
-    except Exception: cfg = {}
+    try:
+        with open(path) as f: cfg = json.load(f)
+    except Exception as e:
+        sys.exit(f"install: {path} is not valid JSON ({e}); fix or move it, then re-run. Nothing was changed.")
+    if not isinstance(cfg, dict):
+        sys.exit(f"install: {path} is valid JSON but not an object; fix or move it, then re-run. Nothing was changed.")
 cfg.setdefault("maxSessions", 3); cfg.setdefault("idleMinutes", 20)
 cfg["pathToClaudeCodeExecutable"] = shim          # absolute: pi resolves no relative paths here
 tmp = path + ".tmp"
