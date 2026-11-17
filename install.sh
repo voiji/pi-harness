@@ -28,4 +28,9 @@ if [ -z "${PI_HARNESS_SKIP_MCP:-}" ]; then
   pi mcp list 2>/dev/null | grep -q jcodemunch || pi mcp add jcodemunch -- uvx jcodemunch-mcp
   echo "jcodemunch registered"
 fi
+
+if [ ! -e "$AGENT/APPEND_SYSTEM.md" ]; then
+  ln -s "$ROOT/policy/APPEND_SYSTEM.md" "$AGENT/APPEND_SYSTEM.md"; echo "linked APPEND_SYSTEM.md"
+fi
+
 echo "install complete. next: pi-acct set <name>"
