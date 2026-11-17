@@ -37,6 +37,15 @@ lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin, OR 
   if [ -n "${HOME-}" ]; then home="$(cd "${HOME-}" 2>/dev/null && pwd -P)" || home="${HOME-}"; fi
   local rc problem
   while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "$home" ]; do
+    # Review finding 5: the HOME bound holds only when cwd is under HOME.
+    # Outside it, the walk would read .lane-env from directories other
+    # users can write (such as /tmp), where a planted pin could switch the
+    # account or block the lane. So the walk also stops at the first
+    # directory that we do not own or that others can write to, and never
+    # reads a pin there. `-O` is bash 3.2-safe; `find -perm` is the
+    # portable mode test (stat flags differ between BSD and GNU).
+    [ -O "$d" ] || return 1
+    [ -z "$(find "$d" -maxdepth 0 -perm -0002 2>/dev/null)" ] || return 1
     problem="$(lane_pin_parse "$d/.lane-env" 2>/dev/null)"
     rc=$?
     if [ "$rc" -eq 0 ]; then

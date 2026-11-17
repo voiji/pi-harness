@@ -227,4 +227,25 @@ assert_eq "$(resolve_failure_cause "$GONE_OUT" | grep -cF "$GONE" || true)" "1" 
   "the cause names the unresolvable working directory"
 rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 
+# Review finding 5: outside HOME the walk used to climb to just below /,
+# reading .lane-env from directories other users can write (such as /tmp).
+# It now stops at the first directory that is not ours or that others can
+# write to. SHARED (mode 777) stands in for /tmp; a foreign OWNER cannot be
+# built without root, so only the "others can write" half is fixtured.
+OUTSIDE="$(mktemp -d)"; trap 'rm -rf "$FIXHOME" "$OUTSIDE"' EXIT
+SHARED="$OUTSIDE/shared"; mkdir -p "$SHARED/mylane/sub"; chmod 777 "$SHARED"
+printf 'personal\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
+printf 'LANE_ACCOUNT=work\n' > "$SHARED/.lane-env"          # planted by "another user"
+assert_eq "$(resolve_account "$SHARED/mylane/sub" | cut -f1-2 | tr '\t' ' ')" "personal pointer" \
+  "a pin planted in a directory others can write never switches the account"
+printf 'LANE_ACCOUNT=work\nLANE_ACCOUNT=personal\n' > "$SHARED/.lane-env"
+assert_eq "$(resolve_account "$SHARED/mylane/sub" | cut -f1-2 | tr '\t' ' ')" "personal pointer" \
+  "an ambiguous pin planted in a directory others can write never blocks the lane"
+# Positive control: our own lane inside the shared directory still pins.
+printf 'LANE_ACCOUNT=work\n' > "$SHARED/mylane/.lane-env"
+assert_eq "$(resolve_account "$SHARED/mylane/sub" | cut -f1-2 | tr '\t' ' ')" "work lane" \
+  "a pin in our own directory below a shared one still applies"
+chmod 755 "$SHARED"
+rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
+
 assert_summary
