@@ -62,7 +62,10 @@ assert_eq "$TMPFILES" "0" "install is idempotent (no temp files)"
 # entirely, and nothing errored. ---
 CODING_DIR="$FIXHOME/custom-coding-agent-dir"
 mkdir -p "$CODING_DIR" "$FIXHOME/.claude-work"
-CHECKSUM_BEFORE_CODING_RUN=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
+# Remove $PI_AGENT_DIR/claude-sdk.json first: the merge-and-rewrite is
+# idempotent, so a checksum-before/after comparison can't tell "rewrote the
+# same content" apart from "never touched it" -- only absence does.
+rm -f "$PI_AGENT_DIR/claude-sdk.json"
 
 (
   unset PI_AGENT_DIR
@@ -73,8 +76,7 @@ assert_eq "$([ -f "$CODING_DIR/claude-sdk.json" ] && echo yes || echo no)" "yes"
   "PI_AGENT_DIR unset: install writes claude-sdk.json into PI_CODING_AGENT_DIR"
 assert_eq "$([ -L "$CODING_DIR/APPEND_SYSTEM.md" ] && echo yes || echo no)" "yes" \
   "PI_AGENT_DIR unset: install links APPEND_SYSTEM.md into PI_CODING_AGENT_DIR"
-CHECKSUM_AFTER_CODING_RUN=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
-assert_eq "$CHECKSUM_AFTER_CODING_RUN" "$CHECKSUM_BEFORE_CODING_RUN" \
+assert_eq "$([ -e "$PI_AGENT_DIR/claude-sdk.json" ] && echo yes || echo no)" "no" \
   "PI_AGENT_DIR unset: install does NOT also write to \$HOME/.pi/agent"
 
 printf 'work\n' > "$CODING_DIR/account"
@@ -96,5 +98,17 @@ SHIM_OUT="$(
 assert_eq "$(printf '%s\n' "$SHIM_OUT" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
   "$FIXHOME/.claude-work" \
   "PI_AGENT_DIR unset: the shim also resolves CLAUDE_CONFIG_DIR via PI_CODING_AGENT_DIR"
+
+# The exit-78 diagnostic must name the directory it ACTUALLY consulted
+# (PI_CODING_AGENT_DIR here), or it lies to the next person debugging a
+# fail-closed exit -- the coordinator's explicit concern about this heredoc.
+rm "$CODING_DIR/account"
+DIAG_ERR="$(
+  unset PI_AGENT_DIR
+  export PI_CODING_AGENT_DIR="$CODING_DIR"
+  cd "$FIXHOME" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null
+)"
+assert_eq "$(printf '%s\n' "$DIAG_ERR" | grep -c "$CODING_DIR/account")" "1" \
+  "PI_AGENT_DIR unset: the exit-78 diagnostic names PI_CODING_AGENT_DIR's account file, not \$HOME/.pi/agent's"
 
 assert_summary
