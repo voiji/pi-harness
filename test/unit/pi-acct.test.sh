@@ -7,7 +7,14 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"; export PI_AGENT_DIR="$FIXHOME/.pi/agent"
-mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/lane/sub"
+mkdir -p "$PI_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/physical/lane/sub"
+# The lane tree is reached only through this symlink, so the logical vs
+# physical divergence lane_pin_find's `pwd -P` must resolve is built by
+# this test, not borrowed from whatever mktemp -d happens to hand back on
+# this platform (macOS: /var -> /private/var; elsewhere: no divergence at
+# all, which would make the assertion below pass by accident, not by
+# testing anything). See test/unit/resolve.test.sh for the same concern.
+ln -s "$FIXHOME/physical" "$FIXHOME/linked"
 
 # Stub the login probe so this test stays offline and deterministic. Same
 # technique as test/unit/accounts.test.sh: a fake `claude` placed first on
@@ -45,20 +52,31 @@ bash "$ROOT/bin/pi-acct" set stale >/dev/null 2>&1
 assert_status 1 $? "set refuses an account whose directory exists but is logged out"
 assert_eq "$(cat "$PI_AGENT_DIR/account")" "work" "a refused set leaves the pointer untouched"
 
+# Restore a known-good pointer directly (bypassing cmd_set, so this does
+# not depend on `set` working correctly) so that a mutation corrupting
+# the pointer during the refusal path above is caught by the assertion
+# right above, alone -- not smeared across "get reports the resolved
+# name" below. Without this, nothing re-establishes the pointer between
+# the two checks, so any corruption the first one sees is still there
+# when the second one reads it, and a single red run can't say which
+# property actually broke.
+printf 'work\n' > "$PI_AGENT_DIR/account"
+
 bash "$ROOT/bin/pi-acct" set default >/dev/null 2>&1
 assert_status 1 $? "set refuses the name 'default'"
 
-assert_eq "$(cd "$FIXHOME/lane" && bash "$ROOT/bin/pi-acct" get | cut -d' ' -f1)" "work" \
+assert_eq "$(cd "$FIXHOME/linked/lane" && bash "$ROOT/bin/pi-acct" get | cut -d' ' -f1)" "work" \
   "get reports the resolved name"
-assert_eq "$(cd "$FIXHOME/lane" && bash "$ROOT/bin/pi-acct" get | grep -c 'tier: pointer')" "1" \
+assert_eq "$(cd "$FIXHOME/linked/lane" && bash "$ROOT/bin/pi-acct" get | grep -c 'tier: pointer')" "1" \
   "get names the tier that decided"
 
-printf 'export LANE_ACCOUNT=work\n' > "$FIXHOME/lane/.lane-env"
-# lane_pin_find resolves with pwd -P (physical); mktemp -d can hand back a
-# logical path (e.g. /var -> /private/var on macOS), so the expected side
-# is resolved the same way instead of compared against $FIXHOME verbatim
-# (see test/unit/resolve.test.sh for the same technique).
-assert_eq "$(cd "$FIXHOME/lane/sub" && bash "$ROOT/bin/pi-acct" get | grep -c "$(cd "$FIXHOME/lane" && pwd -P)/.lane-env")" "1" \
+printf 'export LANE_ACCOUNT=work\n' > "$FIXHOME/linked/lane/.lane-env"
+# lane_pin_find resolves with pwd -P (physical); the expected side is
+# resolved through the physical tree directly (never through the
+# "linked" symlink, and with its own pwd -P in case $FIXHOME itself sits
+# under a further symlink) so the comparison is exact regardless of
+# platform (see test/unit/resolve.test.sh for the same technique).
+assert_eq "$(cd "$FIXHOME/linked/lane/sub" && bash "$ROOT/bin/pi-acct" get | grep -c "$(cd "$FIXHOME/physical/lane" && pwd -P)/.lane-env")" "1" \
   "get prints the .lane-env path it used, so a stale parent pin is visible"
 
 assert_eq "$(bash "$ROOT/bin/pi-acct" status | grep -c '^work .*Acme')" "1" \
