@@ -246,6 +246,13 @@ printf 'LANE_ACCOUNT=work\n' > "$SHARED/mylane/.lane-env"
 assert_eq "$(resolve_account "$SHARED/mylane/sub" | cut -f1-2 | tr '\t' ' ')" "work lane" \
   "a pin in our own directory below a shared one still applies"
 chmod 755 "$SHARED"
+# Group-writable counts as "others can write" too: a group member could
+# plant the pin. (umask 022 makes lanes 755, so own lanes are unaffected.)
+GSHARED="$OUTSIDE/gshared"; mkdir -p "$GSHARED/mylane/sub"; chmod 775 "$GSHARED"
+printf 'LANE_ACCOUNT=work\n' > "$GSHARED/.lane-env"
+assert_eq "$(resolve_account "$GSHARED/mylane/sub" | cut -f1-2 | tr '\t' ' ')" "personal pointer" \
+  "a pin planted in a group-writable directory never switches the account"
+chmod 755 "$GSHARED"
 rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 
 # Review finding 9: the shim must refuse (exit 78) when PI_CODING_AGENT_DIR
