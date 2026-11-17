@@ -16,8 +16,14 @@ mkdir -p "$FIXHOME/.claude-work" "$FIXHOME/.claude-personal" "$FIXHOME/.claude"
 
 # Stub claude binary for offline testing
 STUB="$FIXHOME/stub"; mkdir -p "$STUB"
+# Review finding 1b: an inherited credential override makes the real
+# claude report loggedIn:true for ANY config dir. The stub mirrors that,
+# so a probe that leaks the token into the child goes red below.
 cat > "$STUB/claude" <<'STUB_EOF'
 #!/usr/bin/env bash
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN-}${ANTHROPIC_API_KEY-}" ]; then
+  echo '{"loggedIn":true,"orgName":"TOKEN","projectsDirectory":""}'; exit 0
+fi
 case "$CLAUDE_CONFIG_DIR" in
   *-work) echo '{"loggedIn":true,"orgName":"Acme","projectsDirectory":"/shared/projects"}';;
   *)      echo '{"loggedIn":false,"orgName":"","projectsDirectory":""}';;
@@ -58,6 +64,37 @@ assert_status 0 $? "acct_logged_in succeeds for logged-in account"
 
 HOME=$FIXHOME acct_logged_in personal
 assert_status 1 $? "acct_logged_in fails for not-logged-in account"
+
+# Review finding 1b: the probe must check the login the shim will use.
+# The shim strips CLAUDE_CODE_OAUTH_TOKEN/ANTHROPIC_API_KEY, so a token in
+# the caller's environment must not make a logged-out account pass.
+HOME=$FIXHOME CLAUDE_CODE_OAUTH_TOKEN=sk-leak acct_logged_in personal
+assert_status 1 $? "acct_logged_in ignores an inherited CLAUDE_CODE_OAUTH_TOKEN (shim strips it)"
+HOME=$FIXHOME ANTHROPIC_API_KEY=sk-leak acct_logged_in personal
+assert_status 1 $? "acct_logged_in ignores an inherited ANTHROPIC_API_KEY (shim strips it)"
+
+# Review finding 1a: the shim on PATH under the name `claude` (the shim's
+# own comments allow this) must never answer the probe. The shim ignores
+# CLAUDE_CONFIG_DIR and resolves its own account, so it would report the
+# pointer's account for every row, or exit 78 with no pointer at all.
+SHIMBIN="$FIXHOME/shimbin"; mkdir -p "$SHIMBIN" "$FIXHOME/.pi/agent"
+ln -s "$ROOT/bin/claude-for-pi" "$SHIMBIN/claude"
+SHIMSKIP="$(HOME=$FIXHOME PATH="$SHIMBIN:$PATH" PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent" \
+  acct_json work orgName)"
+assert_eq "$SHIMSKIP" "Acme" \
+  "acct_json skips the shim on PATH as 'claude' (no pointer: shim would exit 78)"
+# GATE: with a pointer present, a self-skip regression makes the shim exec
+# itself forever (measured: the suite hangs). The no-pointer case above
+# fails fast for the same regression, so run this one only when it passed.
+if [ "$SHIMSKIP" = "Acme" ]; then
+  printf 'work\n' > "$FIXHOME/.pi/agent/account"
+  HOME=$FIXHOME PATH="$SHIMBIN:$PATH" PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent" acct_logged_in personal
+  assert_status 1 $? "acct_logged_in skips the shim on PATH as 'claude' (pointer=work: shim would answer for work)"
+  rm -f "$FIXHOME/.pi/agent/account"
+else
+  assert_skip "acct_logged_in skips the shim on PATH as 'claude' (pointer=work)" \
+    "the no-pointer shim-skip check above failed; this case would loop forever"
+fi
 
 # Finding 8: acct_list's glob (for d in "$HOME"/.claude-*) must not throw
 # under set -u when HOME is unset. With HOME empty the pattern becomes

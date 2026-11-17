@@ -50,61 +50,6 @@ if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR" != "$DIR" ]; then
     "$CLAUDE_CONFIG_DIR" "$DIR" "$TIER" >&2
 fi
 
-REAL="${PI_HARNESS_CLAUDE_BIN:-}"
-if [ -z "$REAL" ]; then
-  # Any claude on PATH that is not this shim. `-ef` compares resolved
-  # device+inode (following symlinks on both sides), so it correctly
-  # recognizes "that candidate IS this script" even when invoked via a
-  # symlink or a relative path, where a plain string/name comparison
-  # would not catch it.
-  while IFS= read -r cand; do
-    [ -x "$cand" ] || continue
-    [ "$cand" -ef "${BASH_SOURCE[0]}" ] && continue
-    REAL="$cand"; break
-  done < <(type -ap claude)
-fi
-[ -x "$REAL" ] || { printf 'claude-for-pi: no real claude binary found (exit 78)\n' >&2; exit 78; }
-
-# Allowlist, not denylist. Built from empty so variables nobody has thought
-# of yet are dropped by construction. Review finding #5.
-ALLOW=(HOME PATH TERM TMPDIR USER SHELL LANG)
-ENVARGS=()
-for v in "${ALLOW[@]}"; do
-  [ -n "${!v:-}" ] && ENVARGS+=("$v=${!v}")
-done
-while IFS='=' read -r k _; do
-  case "$k" in
-    # This is a bounded, NAMED exception list, not a denylist in disguise:
-    # the allowlist below still rejects every variable it doesn't
-    # recognize, by construction (build-from-empty). These eight names
-    # happen to match an allowed prefix (CLAUDE_*/ANTHROPIC_*) but are
-    # specific credential or billing-routing overrides, so they must
-    # never cross even though their prefix is otherwise trusted:
-    #   CLAUDE_CODE_OAUTH_TOKEN                  overrides the config-dir
-    #     login; can bill an account no tier selected.
-    #   ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN  move traffic from
-    #     subscription billing to API-key billing outright.
-    #   ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS  redirect or tamper
-    #     with subscription traffic the same way the proxy vars do.
-    #   CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX,
-    #     CLAUDE_CODE_USE_FOUNDRY  switch the cloud provider entirely,
-    #     away from the subscription this kit exists to bill against.
-    # Everything else matching CLAUDE_*/ANTHROPIC_*/DISABLE_*/MAX_MCP_*/
-    # MCP_* below -- e.g. CLAUDE_AGENT_SDK_CLIENT_APP, CLAUDE_CODE_ENTRYPOINT,
-    # DISABLE_AUTO_COMPACT, MAX_MCP_OUTPUT_TOKENS -- is legitimate
-    # configuration the child needs and must still pass through.
-    CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_BASE_URL|ANTHROPIC_CUSTOM_HEADERS| \
-    ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK| \
-    CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY) ;;
-    LC_*|CLAUDE_*|ANTHROPIC_*|DISABLE_*|MAX_MCP_*|MCP_*) ENVARGS+=("$k=${!k}") ;;
-  esac
-done < <(env)
-# CLAUDE_CONFIG_DIR is always set here, from the resolved account, never
-# from whatever was inherited above -- so ENVARGS always gains at least
-# this one entry and is never empty by the time it is expanded below.
-# That matters on bash 3.2: "${ENVARGS[@]}" on a truly empty array errors
-# under `set -u` on this version ("unbound variable"), so the guarantee
-# has to hold by construction, not by an extra runtime check.
-ENVARGS+=("CLAUDE_CONFIG_DIR=$DIR")
-
-exec env -i "${ENVARGS[@]}" "$REAL" "$@"
+REAL="$(claude_real_bin)" || { printf 'claude-for-pi: no real claude binary found (exit 78)\n' >&2; exit 78; }
+claude_child_env "$DIR"
+exec env -i "${CLAUDE_ENVARGS[@]}" "$REAL" "$@"

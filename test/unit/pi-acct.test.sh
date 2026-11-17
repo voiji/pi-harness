@@ -23,6 +23,9 @@ ln -s "$FIXHOME/physical" "$FIXHOME/linked"
 STUB="$FIXHOME/stub"; mkdir -p "$STUB"
 cat > "$STUB/claude" <<'EOF'
 #!/usr/bin/env bash
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN-}" ]; then
+  echo '{"loggedIn":true,"orgName":"TOKEN","projectsDirectory":""}'; exit 0
+fi
 case "$CLAUDE_CONFIG_DIR" in
   *-work) echo '{"loggedIn":true,"orgName":"Acme","projectsDirectory":"/shared/projects"}';;
   *)      echo '{"loggedIn":false,"orgName":"","projectsDirectory":""}';;
@@ -52,6 +55,12 @@ mkdir -p "$FIXHOME/.claude-stale"
 bash "$ROOT/bin/pi-acct" set stale >/dev/null 2>&1
 assert_status 1 $? "set refuses an account whose directory exists but is logged out"
 assert_eq "$(cat "$PI_HARNESS_TEST_AGENT_DIR/account")" "work" "a refused set leaves the pointer untouched"
+
+# Review finding 1b, end to end: an exported token must not get a
+# logged-out account past the gate, because the shim strips that token.
+CLAUDE_CODE_OAUTH_TOKEN=sk-leak bash "$ROOT/bin/pi-acct" set stale >/dev/null 2>&1
+assert_status 1 $? "set refuses a logged-out account even with CLAUDE_CODE_OAUTH_TOKEN exported"
+assert_eq "$(cat "$PI_HARNESS_TEST_AGENT_DIR/account")" "work" "the token-assisted set leaves the pointer untouched"
 
 # Restore a known-good pointer directly (bypassing cmd_set, so this does
 # not depend on `set` working correctly) so that a mutation corrupting

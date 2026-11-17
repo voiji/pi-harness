@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The single source of "which accounts exist". The shim, pi-acct set and
 # pi-acct status all call this; three copies is what review finding #8 was.
+. "$(dirname "${BASH_SOURCE[0]}")/claude.sh"   # claude_real_bin, claude_child_env
 ACCT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
 
 pi_agent_dir() { # -> path; the single source of "where is the agent dir".
@@ -61,8 +62,14 @@ acct_list() { # valid names whose directory exists; directories only
 }
 
 acct_json() { # <name> <field> -> value ('' if unavailable)
-  local dir; dir="$(acct_dir "$1")" || return 1
-  CLAUDE_CONFIG_DIR="$dir" claude auth status --json 2>/dev/null | python3 -c '
+  # Asks the same binary, under the same environment, that the shim execs
+  # (lib/claude.sh). Review finding 1: a bare `claude` here could be the
+  # shim itself, which ignores CLAUDE_CONFIG_DIR, and an inherited token
+  # (stripped by the shim) could report a login the shim never uses.
+  local dir real; dir="$(acct_dir "$1")" || return 1
+  real="$(claude_real_bin)" || { printf '\n'; return 0; }
+  claude_child_env "$dir"
+  env -i "${CLAUDE_ENVARGS[@]}" "$real" auth status --json 2>/dev/null | python3 -c '
 import json,sys
 # Note: .get(field, "") or "" collapses all falsy values (false, 0, "", null) to ""
 try: print(json.load(sys.stdin).get(sys.argv[1], "") or "")
