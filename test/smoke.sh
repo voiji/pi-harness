@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Checks 1-5 are offline and gate every change. 6-10 need the real accounts.
+# A skip counts against the denominator; it is never a pass.
+#
+# Every row below carries a one-line "goes red when" comment immediately
+# above its run_unit/assert_* call. If that sentence can't be filled in,
+# the row isn't a check -- see task-6-report.md for the mutation proofs.
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/test/lib/assert.sh"
+. "$ROOT/test/lib/env.sh"   # pin python3 before anything redirects HOME
+. "$ROOT/lib/accounts.sh"
+OFFLINE=0; [ "${1-}" = "--offline" ] && OFFLINE=1
+SENTINEL="${PI_HARNESS_SENTINEL_MODEL:-claude-haiku-4-5}"
+# Overridable so a mutation test can point this at a fixture log without
+# touching the real headroom install. See task-6-report.md mutation #2.
+HRLOG="${PI_HARNESS_HEADROOM_LOG:-${HOME-}/.headroom/logs/proxy.log}"
+
+run_unit() { # <label> <file>
+  local log; log="$(mktemp)"
+  if bash "$2" >"$log" 2>&1; then
+    ASSERT_PASS=$((ASSERT_PASS+1))
+    printf '  ok   %s (%s)\n' "$1" "$(tail -1 "$log")"
+  else
+    ASSERT_FAIL=$((ASSERT_FAIL+1))
+    printf '  FAIL %s\n' "$1"
+    sed 's/^/       /' "$log"
+  fi
+  rm -f "$log"
+}
+
+echo "offline checks"
+# One row per test FILE. Running resolve.test.sh twice (once as "tiers", once as
+# "grammar") would inflate the denominator by one while testing nothing new --
+# exactly the unearned green the spec's verdict discipline forbids.
+#
+# Goes red when: any assertion inside the named suite file fails, OR the
+# suite's own interpreter/sourcing blows up (nonzero exit either way). The
+# printed "(N of M passed)" is the suite's own count, so a suite that loses
+# assertions internally while still exiting 0 is visible in this row too,
+# not just a bare "ok".
+run_unit "1-3  resolution, walk-up, .lane-env grammar" "$ROOT/test/unit/resolve.test.sh"
+run_unit "4-5  allowlist env and fail-closed"       "$ROOT/test/unit/shim.test.sh"
+run_unit "     account enumeration"                 "$ROOT/test/unit/accounts.test.sh"
+run_unit "     pi-acct behaviour"                   "$ROOT/test/unit/pi-acct.test.sh"
+run_unit "     install idempotence"                 "$ROOT/test/unit/install.test.sh"
+
+if [ "$OFFLINE" = "1" ]; then assert_summary; exit $?; fi
+
+echo "live checks"
+
+# acct_list returns every directory matching the naming convention,
+# including a stale/never-logged-in one on this machine
+# (.claude-nonexistentprobe). That is not an account the kit would ever
+# select (acct_logged_in is the kit's own gate, used by pi-acct set) so
+# checks 6/7 are filtered to logged-in accounts the same way -- otherwise
+# they would go red for a leaked directory that has nothing to do with
+# the kit's own correctness. See task-6-report.md "surprising".
+ACCTS=()
+while IFS= read -r a; do
+  acct_logged_in "$a" && ACCTS+=("$a")
+done < <(acct_list)
+
+if [ "${#ACCTS[@]}" -lt 2 ]; then
+  assert_skip "6 org differs between accounts" "need 2 logged-in accounts, found ${#ACCTS[@]}"
+  assert_skip "7 shared projects store" "need 2 logged-in accounts"
+else
+  o1="$(acct_json "${ACCTS[0]}" orgName)"; o2="$(acct_json "${ACCTS[1]}" orgName)"
+  # Goes red when: orgName is empty for either account (acct_json/claude
+  # broke) or the two logged-in accounts report the same org -- not just
+  # when the strings happen to differ by accident of being empty.
+  assert_eq "$([ -n "$o1" ] && [ -n "$o2" ] && [ "$o1" != "$o2" ] && echo differ || echo same)" "differ" \
+    "6 orgName differs between ${ACCTS[0]} and ${ACCTS[1]}"
+
+  p1="$(acct_json "${ACCTS[0]}" projectsDirectory)"; p2="$(acct_json "${ACCTS[1]}" projectsDirectory)"
+  # Goes red when: either acct_json call returns empty (vacuous "" == ""
+  # must not read as identical) or the two accounts' projects directories
+  # are not literally the same path.
+  assert_eq "$([ -n "$p1" ] && [ "$p1" = "$p2" ] && echo identical || echo differ)" "identical" \
+    "7 projectsDirectory identical (shared-store invariant, spec fact 4)"
+fi
+
+# Check 8's account loop in the original template never varied by account
+# ($a was unused inside the command) so it could not go red for a wrong
+# account -- a vacuous repeat, not three checks. It is also moot here:
+# claude-sdk.json's pathToClaudeCodeExecutable is not pointed at
+# bin/claude-for-pi on this machine (install.sh has not been run, per the
+# constraint against running it against the real ~/.pi), so pi never
+# dispatches through our shim regardless of which account is "selected".
+# One honestly-labeled call against whatever pi resolves today exercises
+# the live path without claiming to test per-account routing it cannot
+# reach. HR_BEFORE is captured right before this call so check 9 can look
+# only at rows this call could plausibly have produced.
+HR_OK=0; HR_BEFORE=0
+if pgrep -f 'headroom.*proxy' >/dev/null 2>&1 && [ -r "$HRLOG" ]; then
+  HR_OK=1; HR_BEFORE="$(wc -l < "$HRLOG")"
+fi
+
+LIVE_CALL_OK=0
+# Goes red when: pi/claude does not produce the exact literal text
+# SMOKEOK -- wrong binary, broken auth, no resolvable account, or an
+# output format change. A command that silently produces no output
+# yields out="" here, which still fails this comparison, never passes.
+out="$(cd "$ROOT" && PI_ACCOUNT_UNUSED=1 pi -p --no-session --model "claude-sdk/$SENTINEL" \
+      "Reply with exactly SMOKEOK and nothing else." 2>&1 | tail -1)"
+assert_eq "$out" "SMOKEOK" "8 live call returns the expected text"
+[ "$out" = "SMOKEOK" ] && LIVE_CALL_OK=1
+
+# Goes red when: proxy is down (no rows to find -- SKIP, never a vacuous
+# pass), OR the host session's own traffic already used the sentinel
+# heavily (SKIP -- rows can't be attributed to pi vs. the host), OR
+# check 8 never actually ran a call (SKIP -- nothing to attribute), OR a
+# headroom row DOES carry the sentinel model in the delta (RED -- would
+# mean pi's traffic leaked into headroom's client=claude-code accounting,
+# the exact billing-routing leak the shim's allowlist exists to close).
+if [ "$LIVE_CALL_OK" = "0" ]; then
+  assert_skip "9 headroom attribution" "check 8's live call did not succeed; nothing to attribute"
+elif [ "$HR_OK" = "1" ]; then
+  HR_AFTER="$(wc -l < "$HRLOG")"
+  if [ "$HR_AFTER" -lt "$HR_BEFORE" ]; then
+    assert_skip "9 headroom attribution" "log shrank/rotated between before and after; delta unreadable"
+  else
+    delta="$(tail -n "+$((HR_BEFORE+1))" "$HRLOG")"
+    hits="$(printf '%s\n' "$delta" | grep -c "model=$SENTINEL" || true)"
+    if printf '%s\n' "$delta" | grep -q "model=$SENTINEL.*msgs=[0-9]\{3,\}"; then
+      assert_skip "9 headroom attribution" "host session also used $SENTINEL; cannot attribute"
+    else
+      assert_eq "$hits" "0" "9 no headroom rows for sentinel model $SENTINEL"
+    fi
+  fi
+else
+  assert_skip "9 headroom attribution" "headroom proxy not running; 'no rows' would be vacuous"
+fi
+
+# Goes red when: jcodemunch is not registered exactly once in `pi mcp
+# list` -- not run via install.sh here (forbidden against the real ~/.pi),
+# so this is expected to be red on an uninstalled machine; see report.
+assert_eq "$(pi mcp list 2>/dev/null | grep -c jcodemunch || true)" "1" "10 jcodemunch registered"
+
+assert_summary

@@ -13,3 +13,10 @@ Built in three sub-projects:
 3. **Headroom** — excluded with a condition; see the baseline spec.
 
 Measured groundwork: [`docs/2026-11-12-spike-findings.md`](docs/2026-11-12-spike-findings.md).
+
+## Verifying
+
+- `bash test/smoke.sh --offline` — 5 checks, no API calls, gates every change.
+- `bash test/smoke.sh` — adds the live account, shared-store, billing-route and MCP checks.
+
+A skip counts against the denominator. The exit code is not the verdict; the counts are.
