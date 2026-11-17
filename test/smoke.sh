@@ -59,9 +59,10 @@ echo "live checks"
 # including a stale/never-logged-in one on this machine
 # (.claude-nonexistentprobe). That is not an account the kit would ever
 # select (acct_logged_in is the kit's own gate, used by pi-acct set) so
-# checks 6/7 are filtered to logged-in accounts the same way -- otherwise
-# they would go red for a leaked directory that has nothing to do with
-# the kit's own correctness. See task-6-report.md "surprising".
+# check 6 is filtered to logged-in accounts the same way -- otherwise it
+# would go red for a leaked directory that has nothing to do with the
+# kit's own correctness. See task-6-report.md "surprising". Check 6
+# compares orgName, which needs real logins to be meaningful.
 ACCTS=()
 while IFS= read -r a; do
   acct_logged_in "$a" && ACCTS+=("$a")
@@ -69,7 +70,6 @@ done < <(acct_list)
 
 if [ "${#ACCTS[@]}" -lt 2 ]; then
   assert_skip "6 org differs between accounts" "need 2 logged-in accounts, found ${#ACCTS[@]}"
-  assert_skip "7 shared projects store" "need 2 logged-in accounts"
 else
   o1="$(acct_json "${ACCTS[0]}" orgName)"; o2="$(acct_json "${ACCTS[1]}" orgName)"
   # Goes red when: orgName is empty for either account (acct_json/claude
@@ -77,8 +77,30 @@ else
   # when the strings happen to differ by accident of being empty.
   assert_eq "$([ -n "$o1" ] && [ -n "$o2" ] && [ "$o1" != "$o2" ] && echo differ || echo same)" "differ" \
     "6 orgName differs between ${ACCTS[0]} and ${ACCTS[1]}"
+fi
 
-  p1="$(acct_json "${ACCTS[0]}" projectsDirectory)"; p2="$(acct_json "${ACCTS[1]}" projectsDirectory)"
+# Item 7: check 7's invariant (spec fact 4) is about the shared STORE,
+# and `projectsDirectory` is reported for logged-OUT accounts too --
+# measured directly on this machine: a logged-out "work" still reports
+# it, identically to logged-in "personal". Gating check 7 behind the
+# same two-logged-in-accounts filter as check 6 was over-gating: it
+# would SKIP for a reason that has nothing to do with the property this
+# check actually tests. Gate instead on two accounts EXISTING with a
+# projectsDirectory that actually RESOLVES on disk -- independent of
+# login. This also naturally excludes a leaked/phantom directory like
+# .claude-nonexistentprobe: measured, its reported projectsDirectory
+# string does not resolve to anything real, so it is never counted here
+# even though acct_list lists the directory.
+PROJ_ACCTS=()
+while IFS= read -r a; do
+  p="$(acct_json "$a" projectsDirectory)"
+  [ -n "$(pi_harness_resolve_dir "$p")" ] && PROJ_ACCTS+=("$a")
+done < <(acct_list)
+
+if [ "${#PROJ_ACCTS[@]}" -lt 2 ]; then
+  assert_skip "7 shared projects store" "need 2 accounts with a resolvable projectsDirectory, found ${#PROJ_ACCTS[@]}"
+else
+  p1="$(acct_json "${PROJ_ACCTS[0]}" projectsDirectory)"; p2="$(acct_json "${PROJ_ACCTS[1]}" projectsDirectory)"
   # The invariant (spec fact 4) is about the shared STORE, not the string
   # `claude auth status --json` happens to report: each account's
   # projectsDirectory is normally a symlink (~/.claude-*/projects ->
@@ -90,22 +112,15 @@ else
   # replacing the symlink with a real directory, which is the exact
   # regression this check exists to catch. So resolve both to their real
   # path (cd + pwd -P, same idiom lib/resolve.sh already uses for the
-  # same reason) and compare those.
+  # same reason) and compare those. Both are non-empty and resolvable by
+  # construction (PROJ_ACCTS was filtered on exactly that above).
   r1="$(pi_harness_resolve_dir "$p1")"; r2="$(pi_harness_resolve_dir "$p2")"
-  if [ -z "$p1" ] || [ -z "$r1" ]; then
-    # Goes red when: acct_json returned empty, or returned a path that
-    # does not exist on disk -- named explicitly, never a skip.
-    assert_eq "missing" "resolved" "7 projectsDirectory resolves for ${ACCTS[0]} (reported: ${p1:-<empty>})"
-  elif [ -z "$p2" ] || [ -z "$r2" ]; then
-    assert_eq "missing" "resolved" "7 projectsDirectory resolves for ${ACCTS[1]} (reported: ${p2:-<empty>})"
-  else
-    # Goes red when: the two accounts' projectsDirectory values resolve
-    # (after following symlinks) to different real directories -- the day
-    # the shared-store symlink is replaced by a real directory and the
-    # two accounts silently stop sharing sessions.
-    assert_eq "$([ "$r1" = "$r2" ] && echo identical || echo differ)" "identical" \
-      "7 projectsDirectory resolves identically (shared-store invariant, spec fact 4): ${ACCTS[0]}=$p1 -> $r1 | ${ACCTS[1]}=$p2 -> $r2"
-  fi
+  # Goes red when: the two accounts' projectsDirectory values resolve
+  # (after following symlinks) to different real directories -- the day
+  # the shared-store symlink is replaced by a real directory and the
+  # two accounts silently stop sharing sessions.
+  assert_eq "$([ "$r1" = "$r2" ] && echo identical || echo differ)" "identical" \
+    "7 projectsDirectory resolves identically (shared-store invariant, spec fact 4): ${PROJ_ACCTS[0]}=$p1 -> $r1 | ${PROJ_ACCTS[1]}=$p2 -> $r2"
 fi
 
 # Check 8's account loop in the original template never varied by account
