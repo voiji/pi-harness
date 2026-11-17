@@ -57,4 +57,19 @@ fi
 
 link_symlink "$ROOT/policy/APPEND_SYSTEM.md" "$AGENT/APPEND_SYSTEM.md" "APPEND_SYSTEM.md"
 
-echo "install complete. next: pi-acct set <name>"
+# Put pi-acct on PATH. Without this, install.sh's own closing line tells the
+# operator to run a command that does not exist -- flagged in review and shipped
+# anyway, which is how it reached a real terminal. BIN_DIR is overridable so the
+# suite can point it at a fixture.
+BIN_DIR="${PI_HARNESS_BIN_DIR:-${HOME-}/.local/bin}"
+if [ -d "$BIN_DIR" ]; then
+  link_symlink "$ROOT/bin/pi-acct" "$BIN_DIR/pi-acct" "pi-acct on PATH ($BIN_DIR)"
+else
+  echo "note: $BIN_DIR does not exist; run pi-acct as $ROOT/bin/pi-acct"
+fi
+
+if [ -L "$BIN_DIR/pi-acct" ]; then
+  echo "install complete. next: pi-acct set <name>"
+else
+  echo "install complete. next: $ROOT/bin/pi-acct set <name>"
+fi

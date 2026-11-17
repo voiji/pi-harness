@@ -196,4 +196,18 @@ assert_eq "$([ -e "$TILDE_CWD/rel" ] && echo yes || echo no)" "no" \
 assert_eq "$(printf '%s' "$REL_ERR" | grep -c 'PI_CODING_AGENT_DIR' || true)" "1" \
   "the refusal names PI_CODING_AGENT_DIR"
 
+# pi-acct must land on PATH. install.sh's closing line names `pi-acct`, so if the
+# symlink is missing the installer prescribes a command that does not exist --
+# which is exactly what reached a real terminal before this assertion existed.
+BIN_FIX="$FIXHOME/localbin"; mkdir -p "$BIN_FIX"
+PI_HARNESS_BIN_DIR="$BIN_FIX" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$([ -L "$BIN_FIX/pi-acct" ] && echo yes || echo no)" "yes" \
+  "install puts pi-acct on PATH"
+assert_eq "$(readlink "$BIN_FIX/pi-acct")" "$ROOT/bin/pi-acct" \
+  "the pi-acct link points at this checkout"
+# and the symlinked copy must actually run -- a link to a script that cannot
+# find its own lib/ is worse than no link, because it fails quietly
+assert_eq "$(PI_HARNESS_BIN_DIR="$BIN_FIX" "$BIN_FIX/pi-acct" status 2>&1 | head -1 | grep -c 'NAME')" "1" \
+  "pi-acct runs through the symlink and finds lib/"
+
 assert_summary
