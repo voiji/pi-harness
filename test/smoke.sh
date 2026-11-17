@@ -113,6 +113,14 @@ assert_eq "$out" "SMOKEOK" "8 live call returns the expected text"
 # headroom row DOES carry the sentinel model in the delta (RED -- would
 # mean pi's traffic leaked into headroom's client=claude-code accounting,
 # the exact billing-routing leak the shim's allowlist exists to close).
+#
+# The match is anchored on the trailing space ("model=$SENTINEL ") rather
+# than a bare substring: headroom logs the bare alias pi requests
+# (model=claude-haiku-4-5) AND, separately, a dated snapshot string for
+# unrelated host/background calls (model=claude-haiku-4-5-20251001) --
+# an unanchored grep treats the bare alias as a prefix of the dated one
+# and conflates host rows into pi's count, which is the exact
+# mis-attribution this check exists to prevent.
 if [ "$LIVE_CALL_OK" = "0" ]; then
   assert_skip "9 headroom attribution" "check 8's live call did not succeed; nothing to attribute"
 elif [ "$HR_OK" = "1" ]; then
@@ -121,8 +129,8 @@ elif [ "$HR_OK" = "1" ]; then
     assert_skip "9 headroom attribution" "log shrank/rotated between before and after; delta unreadable"
   else
     delta="$(tail -n "+$((HR_BEFORE+1))" "$HRLOG")"
-    hits="$(printf '%s\n' "$delta" | grep -c "model=$SENTINEL" || true)"
-    if printf '%s\n' "$delta" | grep -q "model=$SENTINEL.*msgs=[0-9]\{3,\}"; then
+    hits="$(printf '%s\n' "$delta" | grep -c "model=$SENTINEL " || true)"
+    if printf '%s\n' "$delta" | grep -q "model=$SENTINEL msgs=[0-9]\{3,\}"; then
       assert_skip "9 headroom attribution" "host session also used $SENTINEL; cannot attribute"
     else
       assert_eq "$hits" "0" "9 no headroom rows for sentinel model $SENTINEL"
