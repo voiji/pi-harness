@@ -96,6 +96,22 @@ else
     "the no-pointer shim-skip check above failed; this case would loop forever"
 fi
 
+# Review finding 9: pi expands a leading `~` in PI_CODING_AGENT_DIR (only
+# "~" and "~/...", see pi's normalizePath) and resolves a relative value
+# against its own startup cwd, which the kit cannot know. pi_agent_dir
+# mirrors the expansion and refuses a relative value (rc 1). The test hook
+# PI_HARNESS_TEST_AGENT_DIR is not canonicalized.
+assert_eq "$(unset PI_HARNESS_TEST_AGENT_DIR; HOME=$FIXHOME PI_CODING_AGENT_DIR='~/.pi/work' pi_agent_dir)" \
+  "$FIXHOME/.pi/work" "pi_agent_dir expands a leading ~/ in PI_CODING_AGENT_DIR the way pi does"
+assert_eq "$(unset PI_HARNESS_TEST_AGENT_DIR; HOME=$FIXHOME PI_CODING_AGENT_DIR='~' pi_agent_dir)" \
+  "$FIXHOME" "pi_agent_dir expands a bare ~ in PI_CODING_AGENT_DIR the way pi does"
+(unset PI_HARNESS_TEST_AGENT_DIR; HOME=$FIXHOME PI_CODING_AGENT_DIR='rel/agent' pi_agent_dir >/dev/null 2>&1)
+assert_status 1 $? "pi_agent_dir refuses a relative PI_CODING_AGENT_DIR (pi resolves it against a cwd the kit cannot know)"
+(unset PI_HARNESS_TEST_AGENT_DIR; HOME=$FIXHOME PI_CODING_AGENT_DIR='~other/agent' pi_agent_dir >/dev/null 2>&1)
+assert_status 1 $? "pi_agent_dir refuses ~user/... (pi does not expand it, so it is relative)"
+(unset PI_HARNESS_TEST_AGENT_DIR HOME; PI_CODING_AGENT_DIR='~/.pi/work' pi_agent_dir >/dev/null 2>&1)
+assert_status 1 $? "pi_agent_dir refuses ~/... when HOME is unset"
+
 # Finding 8: acct_list's glob (for d in "$HOME"/.claude-*) must not throw
 # under set -u when HOME is unset. With HOME empty the pattern becomes
 # /.claude-*, which matches nothing on a normal system -- acct_list must

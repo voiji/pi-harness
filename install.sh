@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$ROOT/lib/accounts.sh"
-AGENT="$(pi_agent_dir)"
+AGENT="$(pi_agent_dir)" || { printf 'install: %s\n' "$(pi_agent_dir_error)" >&2; exit 1; }   # review finding 9
 mkdir -p "$AGENT/skills"
 
 SHIM="$ROOT/bin/claude-for-pi"

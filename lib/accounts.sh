@@ -15,7 +15,38 @@ pi_agent_dir() { # -> path; the single source of "where is the agent dir".
   # would read and write a directory pi itself never consults whenever
   # an operator has that var set, which is exactly the silent
   # environment-dependence this kit exists to kill.
-  printf '%s\n' "${PI_HARNESS_TEST_AGENT_DIR:-${PI_CODING_AGENT_DIR:-${HOME-}/.pi/agent}}"
+  #
+  # Review finding 9: pi canonicalizes PI_CODING_AGENT_DIR (getAgentDir ->
+  # normalizePath in pi 1.5.2): "~" becomes HOME and "~/x" becomes HOME/x.
+  # Any other value stays as written, so a relative one resolves against
+  # pi's own startup cwd, which the shim (run from a lane) cannot know.
+  # The kit mirrors the tilde expansion and refuses everything that is
+  # still not absolute (rc 1, nothing printed; pi_agent_dir_error says why).
+  # Without this, install and pi-acct wrote to a literal ./~ directory.
+  if [ -n "${PI_HARNESS_TEST_AGENT_DIR:-}" ]; then
+    printf '%s\n' "$PI_HARNESS_TEST_AGENT_DIR"; return 0
+  fi
+  local d="${PI_CODING_AGENT_DIR:-}"
+  if [ -z "$d" ]; then
+    [ -n "${HOME-}" ] || return 1
+    printf '%s\n' "${HOME-}/.pi/agent"; return 0
+  fi
+  case "$d" in
+    "~"|"~/"*) [ -n "${HOME-}" ] || return 1; d="${HOME-}${d#\~}" ;;
+  esac
+  case "$d" in
+    /*) printf '%s\n' "$d" ;;
+    *)  return 1 ;;
+  esac
+}
+
+pi_agent_dir_error() { # -> one line naming why pi_agent_dir failed (the one place this text lives)
+  if [ -n "${PI_CODING_AGENT_DIR:-}" ]; then
+    printf 'PI_CODING_AGENT_DIR=%s is not an absolute path or ~/ path (pi would resolve it against its own startup directory); set it to an absolute path\n' \
+      "$PI_CODING_AGENT_DIR"
+  else
+    printf 'HOME is unset, so the agent directory ~/.pi/agent cannot be located; set HOME or PI_CODING_AGENT_DIR\n'
+  fi
 }
 
 acct_path() { # <name> -> computed path for that name, WITHOUT checking it exists

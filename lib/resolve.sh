@@ -73,7 +73,9 @@ resolve_account() { # <startdir> -> name<TAB>tier<TAB>source | 78, with ONE reas
                      # substitution, since that runs in a subshell and a global var set in
                      # here would never reach the caller. See resolve_failure_cause/_fix.
   local start="${1-$PWD}" pin name rc acctpath
-  local agent="$(pi_agent_dir)"
+  # `local x="$(...)"` would hide the exit status, so declare first.
+  local agent
+  agent="$(pi_agent_dir)" || { printf 'AGENT_DIR_INVALID\n'; return 78; }   # review finding 9
   pin="$(lane_pin_find "$start")"; rc=$?
   if [ "$rc" -eq 0 ]; then
     name="$(lane_pin_parse "$pin")" || {
@@ -137,6 +139,9 @@ resolve_failure_cause() { # <line from a failed resolve_account> -> one or more 
         *)          printf '  cause:   %s has a malformed LANE_ACCOUNT value\n' "$pinfile" ;;
       esac
       ;;
+    AGENT_DIR_INVALID)
+      printf '  cause:   %s\n' "$(pi_agent_dir_error)"
+      ;;
     UNRESOLVABLE_CWD)
       printf '  cause:   the working directory %s cannot be resolved (deleted or not searchable), so its lane pin cannot be checked\n' \
         "$(printf '%s' "$line" | cut -f2)"
@@ -172,6 +177,9 @@ resolve_failure_fix() { # <line from a failed resolve_account> -> exactly one li
       else
         printf 'edit %s to declare LANE_ACCOUNT exactly once, with a valid account name\n' "$pinfile"
       fi
+      ;;
+    AGENT_DIR_INVALID)
+      printf 'set PI_CODING_AGENT_DIR to an absolute path (or ~/...) that matches what pi uses\n'
       ;;
     UNRESOLVABLE_CWD)
       printf 're-run from a directory that exists and that you can enter\n'

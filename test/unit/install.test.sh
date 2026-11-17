@@ -171,4 +171,29 @@ PI_HARNESS_TEST_AGENT_DIR="$BADJSON_AGENT" bash "$ROOT/install.sh" >/dev/null 2>
 assert_eq "$(cat "$BADJSON_AGENT/claude-sdk.json")" "[]" \
   "install leaves a claude-sdk.json that is valid JSON but not an object unchanged"
 
+# Review finding 9, end to end: a tilde value lands where pi reads it, and
+# a relative value stops the install before it writes anything.
+TILDE_CWD="$FIXHOME/tilde-cwd"; mkdir -p "$TILDE_CWD"
+(
+  unset PI_HARNESS_TEST_AGENT_DIR
+  export PI_CODING_AGENT_DIR='~/.pi/tilde-agent'
+  cd "$TILDE_CWD" && bash "$ROOT/install.sh" >/dev/null 2>&1
+)
+assert_eq "$([ -f "$FIXHOME/.pi/tilde-agent/claude-sdk.json" ] && echo yes || echo no)" "yes" \
+  "PI_CODING_AGENT_DIR='~/...': install writes claude-sdk.json under \$HOME, where pi reads it"
+assert_eq "$([ -e "$TILDE_CWD/~" ] && echo yes || echo no)" "no" \
+  "PI_CODING_AGENT_DIR='~/...': install never creates a literal ~ directory in its cwd"
+REL_ERR="$(
+  unset PI_HARNESS_TEST_AGENT_DIR
+  export PI_CODING_AGENT_DIR='rel/agent'
+  cd "$TILDE_CWD" && bash "$ROOT/install.sh" 2>&1 >/dev/null
+)"
+REL_RC=$?
+assert_eq "$([ "$REL_RC" -ne 0 ] && echo nonzero || echo zero)" "nonzero" \
+  "a relative PI_CODING_AGENT_DIR stops the install"
+assert_eq "$([ -e "$TILDE_CWD/rel" ] && echo yes || echo no)" "no" \
+  "a relative PI_CODING_AGENT_DIR creates nothing in the install's cwd"
+assert_eq "$(printf '%s' "$REL_ERR" | grep -c 'PI_CODING_AGENT_DIR' || true)" "1" \
+  "the refusal names PI_CODING_AGENT_DIR"
+
 assert_summary

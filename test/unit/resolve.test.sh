@@ -248,4 +248,16 @@ assert_eq "$(resolve_account "$SHARED/mylane/sub" | cut -f1-2 | tr '\t' ' ')" "w
 chmod 755 "$SHARED"
 rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 
+# Review finding 9: the shim must refuse (exit 78) when PI_CODING_AGENT_DIR
+# is relative, and name the variable, instead of reading a pointer from a
+# directory relative to the lane.
+RELAGENT_OUT="$(unset PI_HARNESS_TEST_AGENT_DIR; PI_CODING_AGENT_DIR='rel/agent' resolve_account "$FIXHOME/loose")"
+RELAGENT_RC=$?
+assert_status 78 "$RELAGENT_RC" "a relative PI_CODING_AGENT_DIR makes resolve_account exit 78"
+assert_eq "$(resolve_failure_cause "$RELAGENT_OUT" | grep -c 'PI_CODING_AGENT_DIR' || true)" "1" \
+  "the cause names PI_CODING_AGENT_DIR"
+mkdir -p "$FIXHOME/.pi/tilde-res"; printf 'work\n' > "$FIXHOME/.pi/tilde-res/account"
+assert_eq "$(unset PI_HARNESS_TEST_AGENT_DIR; PI_CODING_AGENT_DIR='~/.pi/tilde-res' resolve_account "$FIXHOME/loose" | cut -f1-2 | tr '\t' ' ')" \
+  "work pointer" "a ~/ PI_CODING_AGENT_DIR finds the pointer where pi keeps it"
+
 assert_summary

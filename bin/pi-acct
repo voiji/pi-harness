@@ -19,7 +19,7 @@ done
 HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/accounts.sh"
 . "$HERE/../lib/resolve.sh"
-AGENT="$(pi_agent_dir)"
+AGENT="$(pi_agent_dir)" || { printf 'pi-acct: %s (exit 78)\n' "$(pi_agent_dir_error)" >&2; exit 78; }   # review finding 9
 
 cmd_get() {
   local r; r="$(resolve_account "$PWD")" || {
