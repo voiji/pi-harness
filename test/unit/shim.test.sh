@@ -78,6 +78,29 @@ assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_AGENT_SDK_CLIENT_APP=p
 assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^DISABLE_AUTO_COMPACT=1$' || true)" "1" \
   "a legitimate DISABLE_* variable still reaches the child"
 
+# Review finding 4: the env walk must enumerate real variable NAMES, not
+# split the text of `env` on newlines. CARRIER (outside the allowlist)
+# holds a value whose second line looks like an allowed name that is not
+# set; MCP_A-B is an exported name that is not a valid identifier. Before
+# the fix, either one made `${!k}` abort the shim under set -u (measured
+# on bash 3.2: exit 127, "!k: unbound variable"), so pi's spawn failed.
+CARRIER_VAL="$(printf 'line1\nCLAUDE_PI_HARNESS_NOTSET=x')"
+ODD_RUN="$(cd "$FIXHOME/work" && env "CARRIER=$CARRIER_VAL" 'MCP_A-B=1' \
+  "CLAUDE_PI_HARNESS_MULTI=$(printf 'top\nbottom')" bash "$ROOT/bin/claude-for-pi" 2>&1)"
+ODD_RC=$?
+assert_status 0 "$ODD_RC" "a multi-line value or an invalid exported name does not kill the shim"
+assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
+  "the fake claude ran despite a multi-line value and an invalid name (gate)"
+assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^CLAUDE_PI_HARNESS_NOTSET=' || true)" "0" \
+  "a line inside another variable's value never becomes a variable of its own"
+assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^CLAUDE_PI_HARNESS_MULTI=top$' || true)" "1" \
+  "a real multi-line CLAUDE_* value still reaches the child"
+# bash 3.2 reads ${!k} for MCP_A-B without error (measured), but later
+# bash versions reject it as an invalid name. Dropping it keeps one
+# behavior on every bash, and this assertion pins that choice.
+assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^MCP_A-B=' || true)" "0" \
+  "an exported name that is not a valid identifier is dropped"
+
 # Also check the stderr warning fires for the mismatched inherited
 # CLAUDE_CONFIG_DIR, naming the winning tier -- without changing the
 # decision (already proven above: the winner is .claude-work, not

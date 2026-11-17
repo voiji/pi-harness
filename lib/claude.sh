@@ -40,7 +40,15 @@ claude_child_env() { # <config dir> -> sets the global array CLAUDE_ENVARGS
   for v in "${allow[@]}"; do
     [ -n "${!v:-}" ] && CLAUDE_ENVARGS+=("$v=${!v}")
   done
-  while IFS='=' read -r k _; do
+  # Review finding 4: walk the NAMES of exported variables (`compgen -e`),
+  # never the text of `env`. A multi-line value split on newlines used to
+  # yield a "name" that is not set, and `${!k}` then aborted the shim under
+  # set -u. `compgen -e` still lists names that are not valid identifiers
+  # (e.g. MCP_A-B, measured on bash 3.2). bash 3.2 reads them through
+  # ${!k}, but later bash versions reject them as invalid names, so the
+  # regex drops them to keep one behavior on every bash.
+  while IFS= read -r k; do
+    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
     case "$k" in
       # This is a bounded, NAMED exception list, not a denylist in disguise:
       # the allowlist below still rejects every variable it doesn't
@@ -66,7 +74,7 @@ claude_child_env() { # <config dir> -> sets the global array CLAUDE_ENVARGS
       CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY) ;;
       LC_*|CLAUDE_*|ANTHROPIC_*|DISABLE_*|MAX_MCP_*|MCP_*) CLAUDE_ENVARGS+=("$k=${!k}") ;;
     esac
-  done < <(env)
+  done < <(compgen -e)
   # CLAUDE_CONFIG_DIR is always set here, from the resolved account, never
   # from whatever was inherited above -- so CLAUDE_ENVARGS always gains at
   # least this one entry and is never empty when a caller expands it.
