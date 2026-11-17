@@ -3,6 +3,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
+. "$ROOT/test/lib/env.sh"   # pins python3 so acct_json resolves regardless of cwd
 
 # A self-exclusion regression in the shim can make it `exec` into itself
 # through a symlink, recursing forever without ever forking a new process

@@ -4,6 +4,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
+. "$ROOT/test/lib/env.sh"   # pins python3 so acct_json resolves regardless of cwd
 
 FIXHOME="$(mktemp -d)"
 trap 'rm -rf "$FIXHOME"' EXIT
