@@ -6,7 +6,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"
 
-FIX="$(mktemp -d)"; trap 'rm -rf "$FIX"' EXIT
+FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 export PI_HARNESS_LANES_DIR="$FIX/lanes"; mkdir -p "$PI_HARNESS_LANES_DIR"
 . "$ROOT/lib/status.sh"
 
@@ -49,7 +49,7 @@ assert_eq "$(wc -l < "$PI_HARNESS_LANES_DIR/auth.status" | tr -d ' ')" "1" \
 
 # --- I/O failures return 3 (distinct from 2: invalid input) ---
 NOWRITE="$FIX/nowrite"; mkdir -p "$NOWRITE"; chmod 555 "$NOWRITE"
-trap 'chmod 755 "$NOWRITE" 2>/dev/null; rm -rf "$FIX"' EXIT
+trap 'pi_harness_rm_wrapdir; chmod 755 "$NOWRITE" 2>/dev/null; rm -rf "$FIX"' EXIT
 export PI_HARNESS_LANES_DIR="$NOWRITE"
 err="$(status_write test GREEN "1 of 1" r.md m a 2>&1 >/dev/null)"
 assert_status 3 $? "unwritable directory returns 3 (I/O failure, not invalid input)"
@@ -82,7 +82,7 @@ assert_eq "$(printf '%s' "$err" | grep -c 'I/O failure')" "0" \
 IMMUT="$PI_HARNESS_LANES_DIR/test.status"
 : > "$IMMUT"
 chflags uchg "$IMMUT"
-trap 'chmod 755 "$NOWRITE" 2>/dev/null; chflags nouchg "$IMMUT" 2>/dev/null; rm -rf "$FIX"' EXIT
+trap 'pi_harness_rm_wrapdir; chmod 755 "$NOWRITE" 2>/dev/null; chflags nouchg "$IMMUT" 2>/dev/null; rm -rf "$FIX"' EXIT
 status_write test GREEN "1 of 1" r.md m a >/dev/null 2>&1
 assert_status 3 $? "a failed mv (immutable destination) returns 3"
 chflags nouchg "$IMMUT" 2>/dev/null

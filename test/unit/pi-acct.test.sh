@@ -6,7 +6,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"   # pins python3 so acct_json resolves regardless of cwd
 
-FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
+FIXHOME="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"; export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
 mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/physical/lane/sub"
 # The lane tree is reached only through this symlink, so the logical vs

@@ -7,7 +7,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/timeout.sh"  # run_with_timeout; item 8 moved it here (was inlined in this file)
 TIMEOUT_SECS=8
 
-FIXHOME="$(mktemp -d)"; trap 'rm -rf "$FIXHOME"' EXIT
+FIXHOME="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"
 export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
 mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/work/sub"

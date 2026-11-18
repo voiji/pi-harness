@@ -13,7 +13,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 # pass vacuously no matter what lane_pin_find's `pwd -P` does. Removing
 # that accident here means the symlink built just below is the only
 # divergence left, on every platform.
-FIXHOME="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$FIXHOME"' EXIT
+FIXHOME="$(cd "$(mktemp -d)" && pwd -P)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"
 export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
 mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/.claude-personal"
@@ -232,7 +232,7 @@ rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 # It now stops at the first directory that is not ours or that others can
 # write to. SHARED (mode 777) stands in for /tmp; a foreign OWNER cannot be
 # built without root, so only the "others can write" half is fixtured.
-OUTSIDE="$(mktemp -d)"; trap 'rm -rf "$FIXHOME" "$OUTSIDE"' EXIT
+OUTSIDE="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME" "$OUTSIDE"' EXIT
 SHARED="$OUTSIDE/shared"; mkdir -p "$SHARED/mylane/sub"; chmod 777 "$SHARED"
 printf 'personal\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
 printf 'LANE_ACCOUNT=work\n' > "$SHARED/.lane-env"          # planted by "another user"

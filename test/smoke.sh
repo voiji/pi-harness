@@ -9,6 +9,13 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"   # pin python3 before anything redirects HOME
+# This file creates the wrapdir the 11 child suites then inherit and reuse,
+# so it is the OWNER and the only process that may remove it. The offline
+# path exits without ever reaching the live half's trap, so register the
+# cleanup here rather than only there -- otherwise `--offline` leaks exactly
+# one wrapdir per sweep, which is what measurement showed after the per-suite
+# leak was fixed. The live half's trap calls the same function.
+trap 'pi_harness_rm_wrapdir' EXIT
 . "$ROOT/lib/accounts.sh"
 OFFLINE=0; [ "${1-}" = "--offline" ] && OFFLINE=1
 SENTINEL="${PI_HARNESS_SENTINEL_MODEL:-claude-haiku-4-5}"
@@ -56,6 +63,35 @@ run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.tes
 run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh"
 run_unit "     board collation"                      "$ROOT/test/unit/board.test.sh"
 run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh"
+
+# Item 11: a suite must not leak its python3 wrapdir. test/lib/env.sh made
+# one with mktemp -d and nothing ever removed it -- measured at one per suite
+# run, 11 per full offline sweep, with 1307 already accumulated on this
+# machine. Counted as wrapdirs (a tmp dir holding a `python3` symlink) rather
+# than as "entries under TMPDIR", which drifts under us for unrelated reasons
+# and would make this row unfalsifiable.
+#
+# Goes red when: running one suite as a subprocess leaves behind more
+# python3-wrapdirs than it started with -- i.e. env.sh stopped cleaning up,
+# or a suite's EXIT trap stopped calling pi_harness_rm_wrapdir. The
+# before-count is asserted reachable first, so a find that silently returns
+# nothing (wrong TMPDIR) cannot make "no growth" true by measuring nothing.
+# The child is run with the inherited wrapdir UNSET, which is the whole
+# point: a child that adopts this file's wrapdir creates nothing and so can
+# leak nothing, and measuring that configuration is an assertion that cannot
+# fail. Measured: with the variable inherited, deleting the cleanup outright
+# left this row green. Unset, the child must make its own and clean it up.
+smoke_wrapdirs() { find "${TMPDIR:-/tmp}" -maxdepth 2 -name python3 -type l 2>/dev/null | wc -l | tr -d ' '; }
+WRAP_BEFORE="$(smoke_wrapdirs)"
+(
+  unset PI_HARNESS_PY_WRAPDIR PI_HARNESS_PY_WRAPDIR_OWNER
+  bash "$ROOT/test/unit/status.test.sh"
+) >/dev/null 2>&1
+WRAP_AFTER="$(smoke_wrapdirs)"
+assert_eq "$([ -n "$WRAP_BEFORE" ] && [ "$WRAP_BEFORE" -ge 1 ] && echo countable || echo uncountable)" \
+  "countable" "     tmp hygiene: the wrapdir count is measurable at all"
+assert_eq "$WRAP_AFTER" "$WRAP_BEFORE" \
+  "     tmp hygiene: a suite run leaks no python3 wrapdir"
 
 if [ "$OFFLINE" = "1" ]; then assert_summary; exit $?; fi
 
@@ -204,7 +240,7 @@ assert_eq "$(pi mcp list 2>/dev/null | grep -c jcodemunch || true)" "1" "10 jcod
 if [ "${#ACCTS[@]}" -lt 2 ]; then
   assert_skip "11 two-lane dispatch" "need 2 logged-in accounts, found ${#ACCTS[@]}"
 else
-  LTMP="$(mktemp -d)"; trap 'rm -rf "$LTMP"' EXIT
+  LTMP="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$LTMP"' EXIT
   ok=1
   for i in 0 1; do
     a="${ACCTS[$i]}"

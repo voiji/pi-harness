@@ -7,7 +7,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/lib/accounts.sh"
 . "$ROOT/lib/resolve.sh"   # to assert the two halves agree on the grammar
 
-FIX="$(mktemp -d)"; trap 'rm -rf "$FIX"' EXIT
+FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 export HOME="$FIX/home"; mkdir -p "$HOME/.claude-work"
 # a throwaway git repo to make lanes in
 REPO="$FIX/proj"; mkdir -p "$REPO"

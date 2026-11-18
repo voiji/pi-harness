@@ -7,7 +7,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/env.sh"   # pins python3 so acct_json resolves regardless of cwd
 
 FIXHOME="$(mktemp -d)"
-trap 'rm -rf "$FIXHOME"' EXIT
+trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME"' EXIT
 mkdir -p "$FIXHOME/.claude-work" "$FIXHOME/.claude-personal" "$FIXHOME/.claude"
 : > "$FIXHOME/.claude.json"            # a file the old glob wrongly matched
 : > "$FIXHOME/.claude.json.backup"
