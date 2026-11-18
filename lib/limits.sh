@@ -7,9 +7,10 @@
 # INPUT CONTRACT: the Anthropic API's own error object only -- never the
 # assistant's generated text, and never text relayed from tool results,
 # sub-processes, or other services, even when quoted inside the model's turn.
-# This contract is the only guard against the 9-of-10 other-provider false
-# positives it's phrase-based against. Full statement and why: docs/HUB.md,
-# "lib/limits.sh's input contract".
+# The matcher is phrase-based with no provider scoping, so this contract is
+# the only guard -- a reviewer found it hits 9 of 10 other providers' genuine
+# rate-limit wording. Full statement and why: docs/HUB.md, "lib/limits.sh's
+# input contract".
 #
 # Intentionally DOES NOT match:
 # - Bare `429`, `quota`, `rate limit` tokens: covered by specific phrasings below + 2-turn backstop.
