@@ -57,19 +57,26 @@ fi
 
 link_symlink "$ROOT/policy/APPEND_SYSTEM.md" "$AGENT/APPEND_SYSTEM.md" "APPEND_SYSTEM.md"
 
-# Put pi-acct on PATH. Without this, install.sh's own closing line tells the
-# operator to run a command that does not exist -- flagged in review and shipped
-# anyway, which is how it reached a real terminal. BIN_DIR is overridable so the
-# suite can point it at a fixture.
+# Put the commands on PATH. Without this, install.sh's own closing line tells
+# the operator to run a command that does not exist -- flagged in review and
+# shipped anyway, which is how it reached a real terminal. It then shipped
+# AGAIN, three times over, in the sub-project that added lane/board/dispatch:
+# only pi-acct was linked here, so `bash bin/lane new auth work` -- step 1 of
+# docs/HUB.md's Dispatching procedure -- exited 127 and the documented
+# workflow did not run at all. Every command the docs name is linked here.
+# BIN_DIR is overridable so the suite can point it at a fixture.
+PI_HARNESS_COMMANDS='pi-acct lane board dispatch'
 BIN_DIR="${PI_HARNESS_BIN_DIR:-${HOME-}/.local/bin}"
 if [ -d "$BIN_DIR" ]; then
-  link_symlink "$ROOT/bin/pi-acct" "$BIN_DIR/pi-acct" "pi-acct on PATH ($BIN_DIR)"
+  for cmd in $PI_HARNESS_COMMANDS; do
+    link_symlink "$ROOT/bin/$cmd" "$BIN_DIR/$cmd" "$cmd on PATH ($BIN_DIR)"
+  done
 else
-  echo "note: $BIN_DIR does not exist; run pi-acct as $ROOT/bin/pi-acct"
+  echo "note: $BIN_DIR does not exist; run the commands as $ROOT/bin/<name>"
 fi
 
 if [ -L "$BIN_DIR/pi-acct" ]; then
-  echo "install complete. next: pi-acct set <name>"
+  echo "install complete. next: pi-acct set <name>, then lane new <name> <account>"
 else
   echo "install complete. next: $ROOT/bin/pi-acct set <name>"
 fi

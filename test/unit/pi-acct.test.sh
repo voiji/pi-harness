@@ -144,4 +144,18 @@ assert_eq "$([ -n "$(selfblock "$ROOT/bin/pi-acct")" ] && \
   [ "$(selfblock "$ROOT/bin/pi-acct")" = "$(selfblock "$ROOT/bin/claude-for-pi")" ] && echo same || echo differ)" \
   "same" "pi-acct and claude-for-pi locate lib/ with the identical block"
 
+# install.sh now links FOUR commands onto PATH, so the block lives in five
+# files, not two. One fact, five places: pin every copy, or the next command
+# to be symlinked gets a hand-written variant that is subtly wrong -- which
+# is how bin/lane, bin/board and bin/dispatch shipped with no resolution at
+# all while pi-acct had it. Non-emptiness is asserted first: selfblock on a
+# file with no block returns "", and "" = "" would otherwise read as agreement.
+REF="$(selfblock "$ROOT/bin/pi-acct")"
+for b in claude-for-pi lane board dispatch; do
+  assert_eq "$([ -n "$(selfblock "$ROOT/bin/$b")" ] && echo present || echo absent)" "present" \
+    "bin/$b carries a lib-locating SELF block at all"
+  assert_eq "$([ "$(selfblock "$ROOT/bin/$b")" = "$REF" ] && echo same || echo differ)" "same" \
+    "bin/$b locates lib/ with the same block as pi-acct"
+done
+
 assert_summary

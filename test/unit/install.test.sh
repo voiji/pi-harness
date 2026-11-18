@@ -201,13 +201,68 @@ assert_eq "$(printf '%s' "$REL_ERR" | grep -c 'PI_CODING_AGENT_DIR' || true)" "1
 # which is exactly what reached a real terminal before this assertion existed.
 BIN_FIX="$FIXHOME/localbin"; mkdir -p "$BIN_FIX"
 PI_HARNESS_BIN_DIR="$BIN_FIX" bash "$ROOT/install.sh" >/dev/null 2>&1
-assert_eq "$([ -L "$BIN_FIX/pi-acct" ] && echo yes || echo no)" "yes" \
-  "install puts pi-acct on PATH"
-assert_eq "$(readlink "$BIN_FIX/pi-acct")" "$ROOT/bin/pi-acct" \
-  "the pi-acct link points at this checkout"
-# and the symlinked copy must actually run -- a link to a script that cannot
+# (the link-exists and link-target halves for pi-acct are asserted in the
+# four-command loop below, together with lane/board/dispatch -- asserting
+# them twice would inflate the denominator while testing nothing new.)
+# The symlinked copy must actually run -- a link to a script that cannot
 # find its own lib/ is worse than no link, because it fails quietly
 assert_eq "$(PI_HARNESS_BIN_DIR="$BIN_FIX" "$BIN_FIX/pi-acct" status 2>&1 | head -1 | grep -c 'NAME')" "1" \
   "pi-acct runs through the symlink and finds lib/"
+
+# --- Critical 2: EVERY command the docs name must be installed ---
+# Only pi-acct was linked, so `bin/lane new auth work` -- step 1 of HUB.md's
+# Dispatching procedure -- exited 127 and the documented workflow could not
+# run. Assert each of the four, individually, both as a link into THIS
+# checkout and as something that actually executes through that link.
+for cmd in pi-acct lane board dispatch; do
+  assert_eq "$([ -L "$BIN_FIX/$cmd" ] && echo yes || echo no)" "yes" \
+    "install puts $cmd on PATH"
+  assert_eq "$(readlink "$BIN_FIX/$cmd")" "$ROOT/bin/$cmd" \
+    "the $cmd link points at this checkout"
+done
+
+# Running through the link is a SEPARATE property from the link existing:
+# all three new commands computed HERE from ${BASH_SOURCE[0]} without
+# resolving the link, so $HERE/../lib did not exist. Measured before the
+# fix: lane and dispatch printed "No such file or directory" for every lib
+# they source, and board lost status_dir yet still printed a confident
+# "0 lanes: 0 green, ..." -- an empty board that reads as a real one. So
+# each assertion below checks the command's real output AND that no
+# lib-sourcing error appears; the no-error half is what a link to a script
+# that cannot find its own lib/ fails.
+# bin/lane resolves its repo root before parsing arguments, so it needs a
+# real repo to reach its own usage line at all.
+LANE_REPO="$FIXHOME/lanerepo"; mkdir -p "$LANE_REPO"; git -C "$LANE_REPO" init -q
+LANE_OUT="$(cd "$LANE_REPO" && "$BIN_FIX/lane" 2>&1)"
+assert_eq "$(printf '%s\n' "$LANE_OUT" | grep -c 'usage: lane')" "1" \
+  "lane runs through the symlink and prints its own usage"
+assert_eq "$(printf '%s\n' "$LANE_OUT" | grep -cE 'lib/(accounts|resolve)\.sh')" "0" \
+  "lane finds lib/ through the symlink (no lib-sourcing error)"
+
+BOARD_LANES="$FIXHOME/board-lanes"; mkdir -p "$BOARD_LANES"
+BOARD_OUT="$(PI_HARNESS_LANES_DIR="$BOARD_LANES" "$BIN_FIX/board" 2>&1)"
+assert_eq "$(printf '%s\n' "$BOARD_OUT" | grep -c '^0 lanes: 0 green')" "1" \
+  "board runs through the symlink and prints its summary line"
+assert_eq "$(printf '%s\n' "$BOARD_OUT" | grep -cE 'lib/status\.sh|status_dir: command not found')" "0" \
+  "board finds lib/ through the symlink (its summary is real, not an empty-board lookalike)"
+
+DISPATCH_OUT="$(cd "$FIXHOME" && "$BIN_FIX/dispatch" 2>&1)"
+assert_eq "$(printf '%s\n' "$DISPATCH_OUT" | grep -c 'usage: dispatch')" "1" \
+  "dispatch runs through the symlink and prints its own usage"
+assert_eq "$(printf '%s\n' "$DISPATCH_OUT" | grep -cE 'lib/(brief|dispatch)\.sh')" "0" \
+  "dispatch finds lib/ through the symlink (no lib-sourcing error)"
+
+# A stale link is repaired, not left pointing at nothing -- the same
+# idempotence property already asserted for pi-acct, now for all four.
+for cmd in pi-acct lane board dispatch; do
+  rm -f "$BIN_FIX/$cmd"; ln -s "/nonexistent/stale/$cmd" "$BIN_FIX/$cmd"
+done
+PI_HARNESS_BIN_DIR="$BIN_FIX" bash "$ROOT/install.sh" >/dev/null 2>&1
+STALE_REPAIRED=0
+for cmd in pi-acct lane board dispatch; do
+  [ "$(readlink "$BIN_FIX/$cmd")" = "$ROOT/bin/$cmd" ] && STALE_REPAIRED=$((STALE_REPAIRED+1))
+done
+assert_eq "$STALE_REPAIRED" "4" \
+  "install repairs a stale link for all four commands (link_symlink stays idempotent)"
 
 assert_summary
