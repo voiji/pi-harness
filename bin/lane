@@ -5,6 +5,11 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/accounts.sh"
+# cmd_list reads a lane's .lane-env with lane_pin_parse, not its own sed, so
+# there is exactly one parser for the LANE_ACCOUNT grammar in this kit
+# (review finding 3: a second, narrower parser here previously required the
+# "export" prefix and missed quoted values that lane_pin_parse accepts).
+. "$HERE/../lib/resolve.sh"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "lane: not in a git repo" >&2; exit 1; }
 PARENT="$(dirname "$ROOT")"; REPO="$(basename "$ROOT")"
@@ -14,8 +19,10 @@ cmd_new() { # <name> <account> [base]
   local name="${1-}" acct="${2-}" base="${3-HEAD}" dir
   [ -n "$name" ] && [ -n "$acct" ] || { echo "usage: lane new <name> <account> [base]" >&2; exit 1; }
   # Refuse the account BEFORE making a worktree, so a typo leaves nothing behind.
+  # acct_dir already fails unless the directory exists, so there is no second,
+  # separate existence check here -- that would be dead code (unreachable
+  # "no such account directory" message; review finding 4).
   acct_dir "$acct" >/dev/null 2>&1 || { printf 'lane: invalid account name %q\n' "$acct" >&2; exit 1; }
-  [ -d "$(acct_dir "$acct")" ] || { printf 'lane: no such account directory: %s\n' "$(acct_dir "$acct")" >&2; exit 1; }
   dir="$(lane_dir "$name")"
   [ -e "$dir" ] && { echo "lane: already exists: $dir" >&2; exit 1; }
   # Base on HEAD, not main: pdfleap put five lanes five merged PRs behind by
@@ -34,6 +41,15 @@ ENV
     ( cd "$dir" && "$ROOT/.pi/lane-setup.sh" ) || {
       printf 'lane: .pi/lane-setup.sh failed; lane left at %s for inspection\n' "$dir" >&2
       exit 1; }
+  elif [ -e "$ROOT/.pi/lane-setup.sh" ]; then
+    # A present-but-non-executable hook must never be silently skipped: a
+    # user who forgot chmod +x would otherwise get a lane that prints
+    # "ready" with no mention that setup never ran (review finding 2).
+    # This is a warn-and-continue, not a failure -- a missing +x is a user
+    # error, not a broken lane, matching git's own hook convention of
+    # skipping non-executable hooks.
+    printf 'lane: %s exists but is not executable; skipping setup (chmod +x to enable it)\n' \
+      "$ROOT/.pi/lane-setup.sh" >&2
   fi
   printf 'lane %s ready\n  dir     %s\n  branch  lane/%s\n  account %s\n' "$name" "$dir" "$name" "$acct"
 }
@@ -45,7 +61,7 @@ cmd_list() {
     name="${d##*/"$REPO"-}"
     printf '%-14s %-50s %-16s %s\n' "$name" "$d" \
       "$(git -C "$d" branch --show-current 2>/dev/null)" \
-      "$(sed -nE 's/^export LANE_ACCOUNT=(.*)$/\1/p' "$d/.lane-env" 2>/dev/null | head -1)"
+      "$(lane_pin_parse "$d/.lane-env" 2>/dev/null)"
   done
 }
 
@@ -64,7 +80,9 @@ cmd_rm() { # <name>
 cmd_pin() { # <name> <account>
   local name="${1-}" acct="${2-}" dir; dir="$(lane_dir "$name")"
   [ -f "$dir/.lane-env" ] || { echo "lane: no such lane: $name" >&2; exit 1; }
-  acct_dir "$acct" >/dev/null 2>&1 && [ -d "$(acct_dir "$acct")" ] \
+  # Same dead-code trim as cmd_new: acct_dir already requires the directory
+  # to exist, so a second [ -d ... ] here can never fire (review finding 4).
+  acct_dir "$acct" >/dev/null 2>&1 \
     || { printf 'lane: invalid or missing account %q\n' "$acct" >&2; exit 1; }
   local tmp="$dir/.lane-env.tmp$$"
   sed -E "s|^export LANE_ACCOUNT=.*$|export LANE_ACCOUNT=$acct|" "$dir/.lane-env" > "$tmp" \

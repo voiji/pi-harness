@@ -58,12 +58,43 @@ assert_eq "$([ -f "$FIX/proj-gamma/hook-ran.txt" ] && echo yes || echo no)" "yes
 assert_eq "$(cd "$FIX/proj-gamma" && pwd -P)" "$(cat "$FIX/proj-gamma/hook-ran.txt")" \
   "the hook runs with cwd = the new lane"
 
+# lane list has real coverage, not zero (review finding 3 -- gutting
+# cmd_list to print garbage previously left the suite unchanged): it must
+# name an existing lane together with its account.
+LIST_OUT="$(cd "$REPO" && bash "$ROOT/bin/lane" list)"
+assert_eq "$(printf '%s\n' "$LIST_OUT" | grep -c -E '^gamma[[:space:]].*[[:space:]]work$')" "1" \
+  "lane list names an existing lane with its account"
+
+# cmd_list must share lane_pin_parse's grammar, not a second, narrower
+# parser of its own (review finding 3): rewrite .lane-env in the BARE
+# form (no "export"), which lib/resolve.sh's lane_pin_parse already
+# accepts. A stricter parser requiring "export LANE_ACCOUNT=" would miss
+# this and print an empty account -- the exact drift the kit's own
+# one-fact-one-place policy forbids.
+printf 'export LANE=gamma\nLANE_ACCOUNT=work\n' > "$FIX/proj-gamma/.lane-env"
+LIST_OUT2="$(cd "$REPO" && bash "$ROOT/bin/lane" list)"
+assert_eq "$(printf '%s\n' "$LIST_OUT2" | grep -c -E '^gamma[[:space:]].*[[:space:]]work$')" "1" \
+  "lane list reads a bare-form (no export) LANE_ACCOUNT line"
+
 # a failing hook must not report success
 printf '#!/usr/bin/env bash\nexit 3\n' > "$REPO/.pi/lane-setup.sh"
 ( cd "$REPO" && bash "$ROOT/bin/lane" new delta work >/dev/null 2>&1 )
 assert_status 1 $? "a failing hook makes lane new exit non-zero"
 assert_eq "$([ -d "$FIX/proj-delta" ] && echo yes || echo no)" "yes" \
   "the half-made lane is left on disk for inspection, not silently removed"
+rm -f "$REPO/.pi/lane-setup.sh"
+
+# a present-but-non-executable hook must warn loudly and continue, never
+# fail and never be silent (review finding 2): a missing chmod +x is a
+# user error, not a broken lane, but a user who forgot it must not get a
+# lane that prints "ready" with no mention that setup never ran.
+printf '#!/usr/bin/env bash\ntrue\n' > "$REPO/.pi/lane-setup.sh"
+chmod -x "$REPO/.pi/lane-setup.sh"
+ZETA_ERR="$(cd "$REPO" && bash "$ROOT/bin/lane" new zeta work 2>&1 >/dev/null)"
+ZETA_RC=$?
+assert_status 0 "$ZETA_RC" "a non-executable hook still lets lane new succeed"
+assert_eq "$(printf '%s\n' "$ZETA_ERR" | grep -c 'exists but is not executable')" "1" \
+  "a present-but-non-executable hook prints a loud stderr warning, not silence"
 rm -f "$REPO/.pi/lane-setup.sh"
 
 # an invalid or logged-out account is refused BEFORE a worktree is made
@@ -77,6 +108,17 @@ echo dirty > "$LANE/scratch.txt"
 ( cd "$REPO" && bash "$ROOT/bin/lane" rm alpha >/dev/null 2>&1 )
 assert_status 1 $? "rm refuses a dirty lane"
 assert_eq "$([ -d "$LANE" ] && echo yes || echo no)" "yes" "a refused rm leaves the lane alone"
+
+# "a refused rm leaves the lane alone" above is protected by git itself:
+# `git worktree remove` refuses a dirty worktree without --force (rc 128),
+# so removing our own dirt check would NOT flip that assertion -- the real
+# single-change discriminator for it is adding --force. cmd_rm's dirt
+# check is defence in depth on top of git's refusal, not the only thing
+# standing between a dirty lane and deletion. Pin the guarantee to OUR
+# code (review finding 1), so a latent --force creeping in is caught here
+# rather than only discovered once git's own default is relied on silently.
+assert_eq "$(grep -c -- '--force' "$ROOT/bin/lane")" "0" \
+  "bin/lane never invokes git worktree remove with --force"
 
 # pin rewrites the account without touching the rest of .lane-env
 ( cd "$REPO" && bash "$ROOT/bin/lane" pin beta personal >/dev/null 2>&1 ) || true
