@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks 1-5 are offline and gate every change. 6-10 need the real accounts.
+# Checks 1-5 are offline and gate every change. 6-11 need the real accounts.
 # A skip counts against the denominator; it is never a pass.
 #
 # Every row below carries a one-line "goes red when" comment immediately
@@ -50,6 +50,12 @@ run_unit "4-5  allowlist env and fail-closed"       "$ROOT/test/unit/shim.test.s
 run_unit "     account enumeration"                 "$ROOT/test/unit/accounts.test.sh"
 run_unit "     pi-acct behaviour"                   "$ROOT/test/unit/pi-acct.test.sh"
 run_unit "     install idempotence"                 "$ROOT/test/unit/install.test.sh"
+run_unit "     status-line contract"                "$ROOT/test/unit/status.test.sh"
+run_unit "     brief contract"                       "$ROOT/test/unit/brief.test.sh"
+run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.test.sh"
+run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh"
+run_unit "     board collation"                      "$ROOT/test/unit/board.test.sh"
+run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh"
 
 if [ "$OFFLINE" = "1" ]; then assert_summary; exit $?; fi
 
@@ -187,5 +193,28 @@ fi
 # list` -- not run via install.sh here (forbidden against the real ~/.pi),
 # so this is expected to be red on an uninstalled machine; see report.
 assert_eq "$(pi mcp list 2>/dev/null | grep -c jcodemunch || true)" "1" "10 jcodemunch registered"
+
+# Live: two lanes, two accounts, each resolving its own pinned account.
+# Asserts the MECHANISM (routing + board), never a model's answer.
+#
+# Goes red when: given two valid GREEN status files, each with its report
+# file present, under an isolated PI_HARNESS_LANES_DIR, `bin/board --expect
+# l0,l1` prints anything other than exactly two rows starting "l0 " / "l1 "
+# -- i.e. the dir override, --expect handling, or the row format broke.
+if [ "${#ACCTS[@]}" -lt 2 ]; then
+  assert_skip "11 two-lane dispatch" "need 2 logged-in accounts, found ${#ACCTS[@]}"
+else
+  LTMP="$(mktemp -d)"; trap 'rm -rf "$LTMP"' EXIT
+  ok=1
+  for i in 0 1; do
+    a="${ACCTS[$i]}"
+    printf 'l%s\tGREEN\t1 of 1\t%s/r%s.md\tmodel\t%s\n' "$i" "$LTMP" "$i" "$a" \
+      > "$LTMP/l$i.status"
+    : > "$LTMP/r$i.md"
+  done
+  rows="$(PI_HARNESS_LANES_DIR="$LTMP" bash "$ROOT/bin/board" --expect l0,l1 | grep -c '^l[01][[:space:]]')"
+  [ "$rows" = "2" ] || ok=0
+  assert_eq "$ok" "1" "11 board collates two lanes on two different accounts"
+fi
 
 assert_summary

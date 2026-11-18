@@ -4,10 +4,12 @@
 # `quota.ts:14`, `QuotaExceededException`. This matcher is tight: it requires precise
 # phrases specific to Claude API limits, not substrings or bare tokens.
 #
-# INPUT CONTRACT: This function receives PROVIDER ERROR TEXT — what the model API
-# returned — not build output, test output, or a builder's stdout. A package manager's
-# own 429 or "too many requests" is not a Claude usage limit. The caller is responsible
-# for passing only provider text, not arbitrary output.
+# INPUT CONTRACT: the Anthropic API's own error object only -- never the
+# assistant's generated text, and never text relayed from tool results,
+# sub-processes, or other services, even when quoted inside the model's turn.
+# This contract is the only guard against the 9-of-10 other-provider false
+# positives it's phrase-based against. Full statement and why: docs/HUB.md,
+# "lib/limits.sh's input contract".
 #
 # Intentionally DOES NOT match:
 # - Bare `429`, `quota`, `rate limit` tokens: covered by specific phrasings below + 2-turn backstop.
