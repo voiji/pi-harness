@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+. "$ROOT/test/lib/assert.sh"
+. "$ROOT/test/lib/env.sh"
+FIX="$(mktemp -d)"; trap 'rm -rf "$FIX"' EXIT
+export PI_HARNESS_LANES_DIR="$FIX/lanes"; mkdir -p "$PI_HARNESS_LANES_DIR" "$FIX/docs/lanes"
+. "$ROOT/lib/status.sh"
+cd "$FIX"   # report paths in a status line are relative to the hub's cwd
+
+: > "$FIX/docs/lanes/auth.md"
+status_write auth GREEN "43 of 43" docs/lanes/auth.md sonnet-5-5 work
+: > "$FIX/docs/lanes/parse.md"
+status_write parse RED "7 of 13" docs/lanes/parse.md haiku-5-5 personal
+status_write ghost GREEN "9 of 9" docs/lanes/absent.md haiku-5-5 work   # report missing
+printf 'torn\tGREEN\n' > "$PI_HARNESS_LANES_DIR/torn.status"
+
+OUT="$(bash "$ROOT/bin/board" --expect auth,parse,ghost,torn,neverran 2>&1)"
+
+assert_eq "$(grep -c '^auth[[:space:]].*GREEN' <<<"$OUT")" "1" "a valid green lane shows its row"
+assert_eq "$(grep -c '^parse[[:space:]].*RED' <<<"$OUT")"  "1" "a red lane shows its row"
+assert_eq "$(grep -c '^MISSING neverran' <<<"$OUT")" "1" \
+  "a lane with no status file is MISSING, not green"
+assert_eq "$(grep -c '^MALFORMED torn' <<<"$OUT")" "1" \
+  "a torn status file is MALFORMED, distinct from missing"
+assert_eq "$(grep -c '^MISMATCH ghost' <<<"$OUT")" "1" \
+  "a green status naming a report that does not exist is MISMATCH, not trusted"
+assert_eq "$(grep -c 'GREEN' <<<"$OUT")" "1" \
+  "the mismatched lane does NOT also appear as green"
+assert_eq "$(grep -cE '^5 lanes: 1 green, 1 red, 0 parked, 0 lost, 1 missing, 1 malformed' <<<"$OUT")" "1" \
+  "the summary line counts every category"
+
+# the board is a report, not a gate
+bash "$ROOT/bin/board" --expect neverran >/dev/null 2>&1
+assert_status 0 $? "the board exits 0 even with missing lanes"
+
+# a parked lane is reported as parked, with its account visible
+status_write slow PARKED-LIMIT "0 of 0" docs/lanes/auth.md sonnet-5-5 work
+OUT2="$(bash "$ROOT/bin/board" 2>&1)"
+assert_eq "$(grep -c '^slow[[:space:]].*PARKED-LIMIT.*work' <<<"$OUT2")" "1" \
+  "a parked lane names the exhausted account"
+
+assert_summary

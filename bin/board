@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# The hub's whole view of the run. One row per lane, collated from per-lane
+# status files -- the hub never asks builders to append to a shared board,
+# because six concurrent appends produce torn rows that read as corruption.
+#
+# Absence is reported, never interpreted: a lane with no status file is
+# MISSING, not green and not failed. A torn/rejected status file is
+# MALFORMED, distinct from missing. A valid status whose named report file
+# does not exist is MISMATCH, not a trusted green -- a builder that dies
+# after writing GREEN but before writing its report must not read as green.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/../lib/status.sh"
+
+EXPECT=""
+[ "${1-}" = "--expect" ] && { EXPECT="${2-}"; shift 2 2>/dev/null || true; }
+
+DIR="$(status_dir)"
+g=0; r=0; p=0; l=0; m=0; x=0; mm=0; seen=""
+# mm (mismatch) counts toward the total but is its own category -- it
+# must NOT be folded into x (malformed), or a mismatched lane inflates
+# the malformed count the summary line reports.
+
+emit_file() { # <status file>
+  local f="$1" line lane rc
+  lane="$(basename "$f" .status)"
+  line="$(status_parse "$f" 2>/dev/null)"; rc=$?
+  case "$rc" in
+    0)
+      local verdict report
+      verdict="$(cut -f2 <<<"$line")"; report="$(cut -f4 <<<"$line")"
+      if [ ! -f "$report" ]; then
+        printf 'MISMATCH %s %s\n' "$lane" "$report"; mm=$((mm+1)); return
+      fi
+      printf '%s\n' "$line" | awk -F'\t' '{printf "%-14s %-13s %-12s %-44s %-12s %s\n",$1,$2,$3,$4,$5,$6}'
+      case "$verdict" in
+        GREEN) g=$((g+1));; RED) r=$((r+1));; PARKED-LIMIT) p=$((p+1));; LOST) l=$((l+1));;
+      esac
+      ;;
+    1)
+      # the file matched the glob but vanished before parse (race) --
+      # absence is reported, never interpreted, so this is MISSING, not
+      # MALFORMED and not a silently dropped row.
+      printf 'MISSING %s\n' "$lane"; m=$((m+1))
+      ;;
+    *)
+      printf 'MALFORMED %s %s\n' "$lane" "$f"; x=$((x+1))
+      ;;
+  esac
+}
+
+# newest-first by mtime: ls -t, not the glob's alphabetical default.
+FILES="$(ls -t "$DIR"/*.status 2>/dev/null)"
+while IFS= read -r f; do
+  [ -n "$f" ] && [ -f "$f" ] || continue
+  seen="$seen $(basename "$f" .status)"
+  emit_file "$f"
+done <<<"$FILES"
+
+if [ -n "$EXPECT" ]; then
+  local_ifs="$IFS"; IFS=,
+  for lane in $EXPECT; do
+    case " $seen " in *" $lane "*) ;; *) printf 'MISSING %s\n' "$lane"; m=$((m+1));; esac
+  done
+  IFS="$local_ifs"
+fi
+
+printf '%s lanes: %s green, %s red, %s parked, %s lost, %s missing, %s malformed\n' \
+  "$((g+r+p+l+m+x+mm))" "$g" "$r" "$p" "$l" "$m" "$x"
