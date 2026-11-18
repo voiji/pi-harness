@@ -56,8 +56,18 @@ emit_file() { # <status file>
         printf 'MISMATCH %s %s\n' "$lane" "$report"; mm=$((mm+1)); return
       fi
       printf '%s\n' "$line" | awk -F'\t' '{printf "%-14s %-13s %-12s %-44s %-12s %s\n",$1,$2,$3,$4,$5,$6}'
+      # One counter per verdict in lib/status.sh's STATUS_VERDICTS. That list
+      # is the single authority on the vocabulary and these arms are the same
+      # fact a second time, so the markers below let board.test.sh assert the
+      # two agree -- a verdict added to STATUS_VERDICTS with no arm here would
+      # otherwise print its row and be counted in nothing.
       case "$verdict" in
-        GREEN) g=$((g+1));; RED) r=$((r+1));; PARKED-LIMIT) p=$((p+1));; LOST) l=$((l+1));;
+        # BOARD_VERDICT_ARMS_BEGIN
+        GREEN) g=$((g+1));;
+        RED) r=$((r+1));;
+        PARKED-LIMIT) p=$((p+1));;
+        LOST) l=$((l+1));;
+        # BOARD_VERDICT_ARMS_END
       esac
       ;;
     1)
@@ -125,5 +135,11 @@ if [ -n "$EXPECT" ]; then
   IFS="$local_ifs"
 fi
 
-printf '%s lanes: %s green, %s red, %s parked, %s lost, %s missing, %s malformed\n' \
-  "$((g+r+p+l+m+x+mm))" "$g" "$r" "$p" "$l" "$m" "$x"
+# mismatch is a NAMED category in the summary, not just a silent contributor
+# to the total. It was in the total and in no category, so totals and
+# categories disagreed by one on every healthy lane -- and a MISMATCH row is
+# the one shape the spec names as the trust hazard, so it is the last thing
+# that should be unnamed. The total is now exactly the sum of the seven
+# categories printed beside it, which board.test.sh asserts arithmetically.
+printf '%s lanes: %s green, %s red, %s parked, %s lost, %s missing, %s malformed, %s mismatch\n' \
+  "$((g+r+p+l+m+x+mm))" "$g" "$r" "$p" "$l" "$m" "$x" "$mm"
