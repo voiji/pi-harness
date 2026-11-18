@@ -8,16 +8,17 @@ FIX="$(mktemp -d)"; trap 'rm -rf "$FIX"' EXIT
 . "$ROOT/lib/brief.sh"
 
 good="$FIX/auth.brief.md"
-cat > "$good" <<'EOF'
+cat > "$good" <<EOF
 # Lane: auth
 
 - Objective: Replace the session cookie parser with the typed reader.
 - Tier: feature
 - Files in scope: src/auth/cookie.ts, src/auth/session.ts
 - Verify: bun lint:types && bunx vitest run tests/auth/cookie.test.ts
-- Report: docs/lanes/2026-11-18-auth-report.md
+- Report: $FIX/docs/lanes/2026-11-18-auth-report.md
+- Status: $FIX/lanes/auth.status
 - Account: work
-- Done means: the Verify command's counts with denominators, plus auditor approval.
+- Done means: the Verify command's counts with denominators.
 - Do not run: bun run gates (the hub runs it)
 EOF
 
@@ -30,7 +31,7 @@ brief_validate "$good"; assert_status 0 $? "a complete brief validates"
 assert_eq "$(brief_tier "$good")" "feature" "brief_tier reads the tier"
 
 # every required field is actually required -- drop each in turn
-for f in Objective Tier 'Files in scope' Verify Report Account 'Done means' 'Do not run'; do
+for f in Objective Tier 'Files in scope' Verify Report Status Account 'Done means' 'Do not run'; do
   grep -v "^- $f:" "$good" > "$FIX/missing.md"
   brief_validate "$FIX/missing.md" >/dev/null 2>&1
   assert_status 2 $? "validate refuses a brief missing: $f"
@@ -46,8 +47,39 @@ sed 's|^- Tier: feature|- Tier: medium|' "$good" > "$FIX/badtier.md"
 brief_tier "$FIX/badtier.md" >/dev/null 2>&1
 assert_status 2 $? "an unknown tier is refused, not defaulted"
 
-# the shipped template must itself satisfy the validator
+# --- the Status field carries the absolute path the builder writes to ---
+assert_eq "$(brief_field "$good" Status)" "$FIX/lanes/auth.status" \
+  "brief_field reads the Status path the builder must write to"
+
+# --- a field still holding an angle-bracket placeholder is NOT filled in ---
+# INVERTED from "the shipped BRIEF-TEMPLATE.md validates against its own
+# rules", which was true and was the defect: placeholders are non-empty, so
+# the UNEDITED template validated clean (rc=0) and dispatched, and a hub that
+# forgot to fill Verify sent a builder whose verify command was angle-bracket
+# prose. A template that validates is a template that can be dispatched
+# unedited, so the correct expectation is that it does NOT validate.
 brief_validate "$ROOT/policy/BRIEF-TEMPLATE.md" >/dev/null 2>&1
-assert_status 0 $? "the shipped BRIEF-TEMPLATE.md validates against its own rules"
+assert_status 2 $? "the shipped BRIEF-TEMPLATE.md is REFUSED while its placeholders stand"
+TPL_ERR="$(brief_validate "$ROOT/policy/BRIEF-TEMPLATE.md" 2>&1 >/dev/null)"
+assert_eq "$(printf '%s\n' "$TPL_ERR" | grep -c 'placeholder')" "1" \
+  "the refusal says it is a placeholder, not that the field is missing"
+
+# ...and a filled-in brief still passes, so the rule rejects placeholders
+# rather than rejecting briefs in general (that would make the assertion
+# above satisfiable by a validator that refuses everything).
+brief_validate "$good"; assert_status 0 $? "a filled-in brief still validates"
+
+# each required field, individually, is refused while it holds a placeholder
+for f in Objective Verify Report Status; do
+  sed -E "s|^- $f:.*|- $f: <still a placeholder>|" "$good" > "$FIX/ph.md"
+  brief_validate "$FIX/ph.md" >/dev/null 2>&1
+  assert_status 2 $? "validate refuses a placeholder in: $f"
+done
+
+# a value that merely contains a '<' (a shell redirect in a Verify command)
+# is not a placeholder -- only a matched <...> pair is
+sed -E 's|^- Verify:.*|- Verify: bun test < fixtures/in.txt|' "$good" > "$FIX/redir.md"
+brief_validate "$FIX/redir.md" >/dev/null 2>&1
+assert_status 0 $? "a bare '<' redirect in Verify is not treated as a placeholder"
 
 assert_summary

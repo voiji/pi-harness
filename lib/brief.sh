@@ -5,8 +5,25 @@
 # diff reviewable) and "Do not run" (lanes never run the global gate).
 BRIEF_TIERS='mechanical feature tracer'
 
+# `Status` holds the ABSOLUTE path of the status file the builder must write.
+# It is required because it is the only way a builder learns it: pi-actors'
+# `spawn` has no `env` argument (measured), so no path can be handed to a
+# builder as an environment variable -- every path crossing the hub<->builder
+# boundary has to arrive as text the hub computed.
 brief_required_fields() {
-  printf '%s\n' Objective Tier 'Files in scope' Verify Report Account 'Done means' 'Do not run'
+  printf '%s\n' Objective Tier 'Files in scope' Verify Report Status Account 'Done means' 'Do not run'
+}
+
+# A field whose value is still an angle-bracket placeholder is NOT a filled-in
+# field. Before this check the UNEDITED template validated clean (rc=0) and
+# dispatched, because `<one sentence. What this lane must make true.>` is
+# non-empty -- so a hub that forgot to fill `Verify` sent a builder whose
+# verify command was angle-bracket prose.
+brief_is_placeholder() { # <value> -> 0 if it still looks like a placeholder
+  case "${1-}" in
+    *'<'*'>'*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 brief_field() { # <file> <name> -> value | 1 absent-or-empty
@@ -20,9 +37,13 @@ brief_field() { # <file> <name> -> value | 1 absent-or-empty
 brief_validate() { # <file> -> 0 | 2, naming the first missing field on stderr
   local f="${1-}" name
   [ -f "$f" ] || { printf 'brief_validate: no such file: %s\n' "$f" >&2; return 2; }
+  local v
   while IFS= read -r name; do
-    brief_field "$f" "$name" >/dev/null || {
+    v="$(brief_field "$f" "$name")" || {
       printf 'brief_validate: missing or empty field: %s\n' "$name" >&2; return 2; }
+    brief_is_placeholder "$v" && {
+      printf 'brief_validate: field %s still holds a placeholder: %s\n' "$name" "$v" >&2
+      return 2; }
   done < <(brief_required_fields)
   return 0
 }

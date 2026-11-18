@@ -108,4 +108,40 @@ assert_status 2 $? "empty model field is refused at write (Finding 7)"
 status_write test GREEN "1 of 1" r.md m ""
 assert_status 2 $? "empty account field is refused at write (Finding 7)"
 
+# --- Critical 1b: a builder names its target ABSOLUTELY (7th argument) ---
+# status_dir()'s ${PWD}/lanes default is right for the hub and wrong for a
+# builder: the builder's cwd is the sibling lane worktree, so the default put
+# its status file where the board never looks. The 7th argument is how the
+# brief's `Status:` path gets used. Deliberately point it at a directory that
+# is NOT status_dir, and that does not exist yet, so the assertions below
+# cannot be satisfied by the old cwd-derived behaviour.
+export PI_HARNESS_LANES_DIR="$FIX/lanes"
+ABSTARGET="$FIX/elsewhere/board-lanes/auth7.status"
+status_write auth7 GREEN "43 of 43" "$FIX/r7.md" sonnet-5-5 work "$ABSTARGET"
+assert_status 0 $? "status_write accepts an absolute 7th-argument target"
+assert_eq "$([ -f "$ABSTARGET" ] && echo yes || echo no)" "yes" \
+  "the status file lands at the absolute path given, creating its directory"
+assert_eq "$([ -e "$PI_HARNESS_LANES_DIR/auth7.status" ] && echo yes || echo no)" "no" \
+  "an explicit target is NOT also written under the cwd-derived status_dir"
+assert_eq "$(status_parse "$ABSTARGET" | tr '\t' '|')" \
+  "auth7|GREEN|43 of 43|$FIX/r7.md|sonnet-5-5|work" \
+  "a status written to an explicit absolute path parses back to all six fields"
+
+# A relative 7th argument is REFUSED, not resolved against the caller's cwd.
+# Resolving it is exactly how the builder's status file went missing, and a
+# builder that passes a relative path must be told, not silently obeyed.
+RELERR="$( cd "$FIX" && status_write rel8 GREEN "1 of 1" "$FIX/r7.md" m work "lanes/rel8.status" 2>&1 >/dev/null )"
+assert_status 2 $? "a RELATIVE 7th-argument target is refused as invalid input"
+assert_eq "$(printf '%s\n' "$RELERR" | grep -c 'must be absolute')" "1" \
+  "the refusal says the status path must be absolute"
+assert_eq "$([ -e "$FIX/lanes/rel8.status" ] && echo yes || echo no)" "no" \
+  "a refused relative target leaves no file behind anywhere"
+
+# The 6-argument form still works and still uses status_dir -- the hub and the
+# fixtures depend on it, so the new argument must be additive, not a swap.
+status_write auth6 GREEN "1 of 1" "$FIX/r7.md" m work
+assert_status 0 $? "the 6-argument form still succeeds"
+assert_eq "$([ -f "$PI_HARNESS_LANES_DIR/auth6.status" ] && echo yes || echo no)" "yes" \
+  "the 6-argument form still writes under status_dir (default preserved)"
+
 assert_summary
