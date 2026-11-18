@@ -51,6 +51,11 @@ Run from the repo root. `bin/lane`, `bin/board` and `bin/dispatch` are on
    - Status: $(pwd)/lanes/<name>.status
    ```
 
+   Write those **expanded**: the brief holds the literal `/…` path, never the
+   text `$(pwd)`. `brief_validate` refuses a `Report:` or `Status:` that does
+   not begin with `/`, so an unexpanded formula is rejected rather than
+   dispatched — correct, but you will have to go back and fix it.
+
    `Status:` is where the builder writes its status line, and `$(pwd)/lanes`
    is exactly the directory `bin/board` reads. `Report:` is what the board
    cross-checks: a status line naming a report that is not on disk is
