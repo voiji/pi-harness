@@ -20,6 +20,18 @@ LANE="$FIX/proj-alpha"
 assert_eq "$([ -d "$LANE" ] && echo yes || echo no)" "yes" "the lane is a SIBLING of the repo"
 assert_eq "$([ -f "$LANE/.lane-env" ] && echo yes || echo no)" "yes" ".lane-env is written"
 
+# .lane-env must not read as dirt: info/exclude carries the rule, and a
+# fresh lane's `git status` is clean despite .lane-env sitting right there
+# in the worktree. Load-bearing for `rm`'s dirty-check below -- if the
+# info/exclude write ever breaks, every lane becomes permanently dirty and
+# no lane can ever be removed; that failure is silent at creation time and
+# only shows up later as "rm refuses, and I cannot see why."
+assert_eq "$(git -C "$LANE" status --porcelain)" "" \
+  "a fresh lane's git status is clean despite .lane-env being present"
+EXCL="$(git -C "$LANE" rev-parse --git-path info/exclude)"
+assert_eq "$(grep -qxF '.lane-env' "$EXCL" 2>/dev/null && echo yes || echo no)" "yes" \
+  "info/exclude for the lane carries the .lane-env rule"
+
 # the grammar must be the one the baseline parser accepts -- not a lookalike
 assert_eq "$(lane_pin_parse "$LANE/.lane-env")" "work" \
   "the baseline's lane_pin_parse reads the pin bin/lane wrote"
