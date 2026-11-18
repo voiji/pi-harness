@@ -20,6 +20,13 @@ assert_status 0 $? "usage limit"
 limit_match 'rate_limit_error: Max tokens per minute exceeded'
 assert_status 0 $? "rate_limit_error"
 
+# 3b. rate_limit_error - even when text mentions repository or storage (real limits, not build noise)
+limit_match 'rate_limit_error: cannot push to repository due to limit'
+assert_status 0 $? "rate_limit_error (with repository context)"
+
+limit_match 'rate_limit_error: retry after 60s (storage sync)'
+assert_status 0 $? "rate_limit_error (with storage context)"
+
 # 4. rate limit (exceeded|reached|hit) - verb required to avoid "rate_limiter.go"
 limit_match 'rate limit exceeded for this model'
 assert_status 0 $? "rate limit exceeded"
@@ -34,24 +41,32 @@ assert_status 0 $? "quota exceeded"
 limit_match 'quota exhausted'
 assert_status 0 $? "quota exhausted"
 
-# 6. too many requests - standard HTTP 429 phrase
-limit_match '429 Too Many Requests'
-assert_status 0 $? "too many requests"
-
-# 7. overloaded_error - Anthropic error code
+# 6. overloaded_error - Anthropic error code
 limit_match 'overloaded_error: server is currently overloaded'
 assert_status 0 $? "overloaded_error"
 
-# 8. credit balance is too low - Anthropic precise wording
+# 7. credit balance is too low - Anthropic precise wording
 limit_match 'Your credit balance is too low to continue. Please upgrade your account.'
 assert_status 0 $? "credit balance is too low"
 
-# 9. upgrade your plan - plan upgrade required
+# 8. upgrade your plan - plan upgrade required
 limit_match 'upgrade your plan to continue using this model'
 assert_status 0 $? "upgrade your plan"
 
-# === False positives that MUST NOT match ===
-# Bare tokens and contexts that caused false positives in upstream's pattern.
+# === False negatives that must NOT match ===
+# Package manager errors with generic "too many requests" - NOT provider errors, so must NOT match.
+
+limit_match 'npm ERR! 429 Too Many Requests'
+assert_status 1 $? "rejects: npm 429 (not provider error)"
+
+limit_match 'yarn ERR! too many requests'
+assert_status 1 $? "rejects: yarn too many requests (not provider error)"
+
+limit_match 'pnpm ERR! too many requests'
+assert_status 1 $? "rejects: pnpm too many requests (not provider error)"
+
+# === Other false negatives: build noise that must NOT match ===
+# These do not use provider-specific phrases, so they correctly do not match.
 
 limit_match '429 lines changed, 12 insertions(+)'
 assert_status 1 $? "rejects: git diff stat"
@@ -67,12 +82,6 @@ assert_status 1 $? "rejects: SDK exception class name"
 
 limit_match 'Rate-limiting middleware test suite: 40/40 passed'
 assert_status 1 $? "rejects: passing test with rate limit"
-
-limit_match 'npm ERR! code E429'
-assert_status 1 $? "rejects: npm 429 error (not Claude)"
-
-limit_match 'git push: (quota exceeded for repository storage)'
-assert_status 1 $? "rejects: git quota message"
 
 limit_match 'Your quota balance is healthy'
 assert_status 1 $? "rejects: healthy quota state"
@@ -100,6 +109,12 @@ assert_status 1 $? "rejects: POSIX error"
 
 limit_match 'connection reset by peer'
 assert_status 1 $? "rejects: network error"
+
+limit_match 'insufficient_credit_score'
+assert_status 1 $? "rejects: insufficient_credit (vague phrase)"
+
+limit_match 'rate_limiter_middleware'
+assert_status 1 $? "rejects: identifier with rate_limiter"
 
 # === Backstop: two consecutive generic errors park even without match ===
 
