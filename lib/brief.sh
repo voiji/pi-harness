@@ -14,6 +14,15 @@ brief_required_fields() {
   printf '%s\n' Objective Tier 'Files in scope' Verify Report Status Account 'Done means' 'Do not run'
 }
 
+# The two fields that cross the hub<->builder boundary as PATHS. Both must be
+# absolute, and that is enforced here rather than merely documented, because a
+# relative one is the measured Critical-1b/1c defect in both directions: the
+# builder resolves it against the lane worktree and writes its status where
+# the board never looks, while the board resolves it against the repo root and
+# reports every healthy lane as MISMATCH. Refusing it at validate time means
+# dispatch cannot emit spawn args for such a brief at all.
+BRIEF_ABSOLUTE_FIELDS='Report Status'
+
 # A field whose value is still an angle-bracket placeholder is NOT a filled-in
 # field. Before this check the UNEDITED template validated clean (rc=0) and
 # dispatched, because `<one sentence. What this lane must make true.>` is
@@ -44,6 +53,15 @@ brief_validate() { # <file> -> 0 | 2, naming the first missing field on stderr
     brief_is_placeholder "$v" && {
       printf 'brief_validate: field %s still holds a placeholder: %s\n' "$name" "$v" >&2
       return 2; }
+    local w
+    for w in $BRIEF_ABSOLUTE_FIELDS; do
+      [ "$name" = "$w" ] || continue
+      case "$v" in
+        /*) ;;
+        *) printf 'brief_validate: field %s must be an absolute path, got: %s\n' "$name" "$v" >&2
+           return 2 ;;
+      esac
+    done
   done < <(brief_required_fields)
   return 0
 }

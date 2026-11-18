@@ -76,6 +76,25 @@ for f in Objective Verify Report Status; do
   assert_status 2 $? "validate refuses a placeholder in: $f"
 done
 
+# --- Report and Status must be ABSOLUTE, enforced not merely documented ---
+# A relative one is the measured Critical-1b/1c defect in both directions: the
+# builder resolves it against the lane worktree (status file lands where the
+# board never looks) and the board resolves it against the repo root (every
+# healthy lane reports MISMATCH). `docs/lanes/<date>-<lane>-report.md` is the
+# exact shape the template used to prescribe, so it is the value tested here.
+for f in Report Status; do
+  sed -E "s|^- $f:.*|- $f: docs/lanes/2026-11-18-auth-report.md|" "$good" > "$FIX/rel.md"
+  brief_validate "$FIX/rel.md" >/dev/null 2>&1
+  assert_status 2 $? "validate refuses a RELATIVE $f path"
+  REL_ERR="$(brief_validate "$FIX/rel.md" 2>&1 >/dev/null)"
+  assert_eq "$(printf '%s\n' "$REL_ERR" | grep -c 'must be an absolute path')" "1" \
+    "the refusal for $f says the path must be absolute"
+done
+# a field that is NOT a path is unaffected by the rule
+sed -E 's|^- Objective:.*|- Objective: relative to nothing in particular|' "$good" > "$FIX/obj.md"
+brief_validate "$FIX/obj.md" >/dev/null 2>&1
+assert_status 0 $? "the absolute-path rule applies only to Report and Status, not every field"
+
 # a value that merely contains a '<' (a shell redirect in a Verify command)
 # is not a placeholder -- only a matched <...> pair is
 sed -E 's|^- Verify:.*|- Verify: bun test < fixtures/in.txt|' "$good" > "$FIX/redir.md"

@@ -9,7 +9,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"   # pin python3 before anything redirects HOME
-# This file creates the wrapdir the 11 child suites then inherit and reuse,
+# This file creates the wrapdir the 12 child suites then inherit and reuse,
 # so it is the OWNER and the only process that may remove it. The offline
 # path exits without ever reaching the live half's trap, so register the
 # cleanup here rather than only there -- otherwise `--offline` leaks exactly
@@ -63,6 +63,7 @@ run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.tes
 run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh"
 run_unit "     board collation"                      "$ROOT/test/unit/board.test.sh"
 run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh"
+run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh"
 
 # Item 11: a suite must not leak its python3 wrapdir. test/lib/env.sh made
 # one with mktemp -d and nothing ever removed it -- measured at one per suite

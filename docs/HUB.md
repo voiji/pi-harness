@@ -2,6 +2,11 @@
 
 You are the orchestrator. You plan, dispatch, judge and merge. You do not build.
 
+## A GREEN row means "the builder said so"
+
+**The verify+audit gate is not implemented.** Read the section of that name
+below before you trust any row on this board. Builders self-certify.
+
 ## What you read
 
 - `bin/board` — one row per lane. **This is your view of the run.**
@@ -11,16 +16,86 @@ You never read a report for a GREEN lane. The row is the result.
 
 ## What you write
 
-One brief per lane, from `policy/BRIEF-TEMPLATE.md`. Every field is required.
-"Files in scope" bounds the lane; "Do not run" names the global gate.
+One brief per lane, from `policy/BRIEF-TEMPLATE.md`. Every field is required,
+and `brief_validate` refuses any field still holding a `<...>` placeholder —
+so the template as shipped does not validate, on purpose. "Files in scope"
+bounds the lane; "Do not run" names the global gate.
+
+## The one path rule
+
+**Every path that crosses the hub↔builder boundary is absolute, and you
+compute it.** Not a convention — a constraint. `pi-actors`' `spawn` has no
+`env` argument, so you cannot hand a builder an environment variable; every
+path it needs has to arrive as text, in the brief or in the task string. And
+a builder's cwd is its lane worktree, a **sibling** of this repo, so a
+relative path means something different at each end.
+
+You run every command below **from the repo root**, because `bin/board` reads
+`$PWD/lanes`. `bin/lane new` adds `lanes/` to this repo's
+`.git/info/exclude`, so the briefs and status files you write there do not
+show up as untracked dirt.
 
 ## Dispatching
 
-1. `bin/lane new <name> <account>` — creates the worktree and pins the account.
-2. Write `lanes/<name>.brief.md`.
-3. `bin/dispatch lanes/<name>.brief.md <lane-dir>` — prints the spawn arguments.
-4. `spawn` with exactly those arguments. Never inline a brief's text into a task.
+Run from the repo root. `bin/lane`, `bin/board` and `bin/dispatch` are on
+`PATH` after `install.sh`; the forms below work either way.
+
+1. `bin/lane new <name> <account>` — creates the worktree and pins the
+   account. **Keep the `dir` it prints**: that absolute path is the lane's
+   cwd, and step 3 needs it.
+2. Write `lanes/<name>.brief.md`, filling in every placeholder. The two path
+   fields are absolute, computed like this:
+
+   ```
+   - Report: $(pwd)/docs/lanes/<date>-<name>-report.md
+   - Status: $(pwd)/lanes/<name>.status
+   ```
+
+   `Status:` is where the builder writes its status line, and `$(pwd)/lanes`
+   is exactly the directory `bin/board` reads. `Report:` is what the board
+   cross-checks: a status line naming a report that is not on disk is
+   reported MISMATCH, never as a trusted green.
+3. `bin/dispatch lanes/<name>.brief.md <the absolute dir from step 1>` —
+   prints the spawn arguments. It resolves the brief path to absolute for you
+   and names `lib/status.sh` so the builder can source `status_write`.
+4. `spawn` with exactly those arguments, verbatim. Never inline a brief's
+   text into a task, and never edit the task string — the absolute paths in
+   it are the only ones the builder gets.
 5. End your turn. Reports arrive on their own; `pi-actors` wakes you.
+6. `bin/board --expect <name>,<name>` — read the rows. Name every lane you
+   dispatched, so a builder that never wrote a status line shows up as
+   MISSING instead of simply not appearing.
+
+The builder's side of this contract is in `policy/BRIEF-TEMPLATE.md`: it ends
+by calling `status_write` with the brief's `Status:` path, and its whole reply
+to you is that one line. If a row comes back MALFORMED, the usual cause is a
+builder that wrote `43/43` instead of `43 of 43`.
+
+## The verify+audit gate is not implemented
+
+Spec §4 describes a gate: the builder's exact `Verify` command must exit 0,
+then an independent auditor on a **different model** reads the brief, the
+diff and the verify output and must end `VERDICT: APPROVED`, with three
+rejections blocking the lane for the owner.
+
+**None of that exists in this kit.** There is no verify step, no auditor, and
+no rejection counter. Nothing reads the brief's `Verify` field;
+`dispatch_audit_model` has no callers. So:
+
+- **Builders self-certify.** A `GREEN` row means *the builder said GREEN*. It
+  does not mean its verify command ran, and it does not mean anything
+  independent checked the work against the brief.
+- The row's counts are the builder's own report of its own run.
+- The board's own checks still hold, and they are the only mechanical ones
+  you have: a missing status is MISSING, a torn one MALFORMED, and a green
+  whose named report is absent is MISMATCH.
+
+Treat a GREEN row as a claim to spot-check, not a verdict. When a lane's
+result matters, read its report and run its `Verify` command yourself — you
+run the global gate anyway.
+
+Spec success criteria 2 and 3 are **unmet and deferred**; the condition that
+reopens them is recorded in the spec's deferred table.
 
 Start with at most **3 concurrent builders**. Raising that needs a measured run:
 six lanes each running the global gate once drove a test row from 115 s to 662 s

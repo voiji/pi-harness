@@ -152,6 +152,19 @@ builder calls goal_complete
 3 rejections  → the lane blocks for the owner
 ```
 
+> **NOT IMPLEMENTED (2026-11-18).** None of the gate above exists in the
+> shipped kit. There is no verify step, no auditor, and no rejection
+> counter: nothing reads the brief's `Verify` field, and
+> `dispatch_audit_model` -- the auditor-selection primitive -- has no
+> production callers. **Builders self-certify**, so a `GREEN` row on the
+> board means *the builder said GREEN*, not that its verify command ran or
+> that an independent auditor approved the work. Success criteria 2 and 3
+> below are unmet and deferred; the condition that reopens them is in the
+> deferred table. `docs/HUB.md` carries the same statement where the hub
+> will read it. Everything else in this section is design intent, retained
+> because the gate is still the intended shape -- not a description of
+> current behaviour.
+
 **Formatting is not in verify.** It runs once, at the hub, before merge. This is the
 owner's "no endless loops of formatting before it's necessary", made structural rather
 than aspirational.
@@ -252,14 +265,19 @@ been observed is not evidence, and `N of N` is not sufficient on its own.
 | Raising `maxSpawns` above 3 | a measured 3-lane run whose load average and wall time leave headroom |
 | `pane: true` builders (herdr/tmux) | the owner wants to watch a lane live; note fact 7 — panes lose `CLAUDE_CONFIG_DIR`, and only the cwd-derived shim makes that safe |
 | Per-repo lane setup beyond the hook | a second repo needs something the hook cannot express |
+| **The verify+audit gate of §4** (success criteria 2 and 3) | the end-to-end loop runs -- a hub dispatching real builders into real lanes and reading their rows -- and the owner wants verdicts they did not have to trust. Until the loop runs there is nothing for a gate to gate; once it does, self-certified greens are the next thing in the way. |
 
 ## Success criteria
 
 1. One command dispatches two builders into two lanes on two different accounts, each
    lane's account confirmed by the shim's resolved directory.
 2. A builder whose verify fails cannot reach `VERDICT: APPROVED`.
+   **UNMET, DEFERRED** -- the gate is not implemented; see the note at §4 and the
+   deferred table. No mechanism in the kit could produce or block `VERDICT: APPROVED`.
 3. A builder whose work does not match its brief is rejected by an auditor on a different
    model, with the finding readable.
+   **UNMET, DEFERRED** -- the gate is not implemented; see the note at §4 and the
+   deferred table. No mechanism in the kit could produce or block `VERDICT: APPROVED`.
 4. The hub's context grows by one row per lane, not one report per lane — measured, by
    comparing the hub's transcript size against the sum of the report files.
 5. A lane that hits a usage limit parks with state intact and names the exhausted account;
