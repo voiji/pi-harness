@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# A lane is a git worktree with its own .lane-env naming an account. Everything
+# repo-specific (installs, ports, browsers) belongs in the repo's own
+# .pi/lane-setup.sh hook -- this file stays portable.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/../lib/accounts.sh"
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "lane: not in a git repo" >&2; exit 1; }
+PARENT="$(dirname "$ROOT")"; REPO="$(basename "$ROOT")"
+lane_dir() { printf '%s/%s-%s\n' "$PARENT" "$REPO" "${1-}"; }
+
+cmd_new() { # <name> <account> [base]
+  local name="${1-}" acct="${2-}" base="${3-HEAD}" dir
+  [ -n "$name" ] && [ -n "$acct" ] || { echo "usage: lane new <name> <account> [base]" >&2; exit 1; }
+  # Refuse the account BEFORE making a worktree, so a typo leaves nothing behind.
+  acct_dir "$acct" >/dev/null 2>&1 || { printf 'lane: invalid account name %q\n' "$acct" >&2; exit 1; }
+  [ -d "$(acct_dir "$acct")" ] || { printf 'lane: no such account directory: %s\n' "$(acct_dir "$acct")" >&2; exit 1; }
+  dir="$(lane_dir "$name")"
+  [ -e "$dir" ] && { echo "lane: already exists: $dir" >&2; exit 1; }
+  # Base on HEAD, not main: pdfleap put five lanes five merged PRs behind by
+  # defaulting to main, producing conflicts that read as deliberate reverts.
+  git worktree add -b "lane/$name" "$dir" "$base" >/dev/null || exit 1
+  local excl; excl="$(git -C "$dir" rev-parse --git-path info/exclude)"
+  mkdir -p "$(dirname "$excl")"
+  grep -qxF '.lane-env' "$excl" 2>/dev/null || echo '.lane-env' >> "$excl"
+  # The grammar here must be exactly what lib/resolve.sh's lane_pin_parse accepts.
+  cat > "$dir/.lane-env" <<ENV
+# Source before working in this lane:  . ./.lane-env
+export LANE=$name
+export LANE_ACCOUNT=$acct
+ENV
+  if [ -x "$ROOT/.pi/lane-setup.sh" ]; then
+    ( cd "$dir" && "$ROOT/.pi/lane-setup.sh" ) || {
+      printf 'lane: .pi/lane-setup.sh failed; lane left at %s for inspection\n' "$dir" >&2
+      exit 1; }
+  fi
+  printf 'lane %s ready\n  dir     %s\n  branch  lane/%s\n  account %s\n' "$name" "$dir" "$name" "$acct"
+}
+
+cmd_list() {
+  local d name
+  for d in "$PARENT/$REPO"-*; do
+    [ -d "$d/.git" ] || [ -f "$d/.git" ] || continue
+    name="${d##*/"$REPO"-}"
+    printf '%-14s %-50s %-16s %s\n' "$name" "$d" \
+      "$(git -C "$d" branch --show-current 2>/dev/null)" \
+      "$(sed -nE 's/^export LANE_ACCOUNT=(.*)$/\1/p' "$d/.lane-env" 2>/dev/null | head -1)"
+  done
+}
+
+cmd_rm() { # <name>
+  local name="${1-}" dir; dir="$(lane_dir "$name")"
+  [ -d "$dir" ] || { echo "lane: no such lane: $name" >&2; exit 1; }
+  # .lane-env is in info/exclude, so it does not count as dirt.
+  if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
+    echo "lane: $name is dirty; refusing to remove" >&2
+    git -C "$dir" status --short >&2
+    exit 1
+  fi
+  git worktree remove "$dir" && echo "removed lane $name"
+}
+
+cmd_pin() { # <name> <account>
+  local name="${1-}" acct="${2-}" dir; dir="$(lane_dir "$name")"
+  [ -f "$dir/.lane-env" ] || { echo "lane: no such lane: $name" >&2; exit 1; }
+  acct_dir "$acct" >/dev/null 2>&1 && [ -d "$(acct_dir "$acct")" ] \
+    || { printf 'lane: invalid or missing account %q\n' "$acct" >&2; exit 1; }
+  local tmp="$dir/.lane-env.tmp$$"
+  sed -E "s|^export LANE_ACCOUNT=.*$|export LANE_ACCOUNT=$acct|" "$dir/.lane-env" > "$tmp" \
+    && mv -f "$tmp" "$dir/.lane-env"
+  printf 'lane %s pinned to %s\n' "$name" "$acct"
+}
+
+case "${1-}" in
+  new)  shift; cmd_new "$@" ;;
+  list) cmd_list ;;
+  rm)   shift; cmd_rm "$@" ;;
+  pin)  shift; cmd_pin "$@" ;;
+  *) echo "usage: lane {new <name> <account> [base]|list|rm <name>|pin <name> <account>}" >&2; exit 2 ;;
+esac
