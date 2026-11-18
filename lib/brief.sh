@@ -29,8 +29,15 @@ BRIEF_ABSOLUTE_FIELDS='Report Status'
 # non-empty -- so a hub that forgot to fill `Verify` sent a builder whose
 # verify command was angle-bracket prose.
 brief_is_placeholder() { # <value> -> 0 if it still looks like a placeholder
+  # Anchored to the template's actual shape: a placeholder is the WHOLE
+  # value wrapped in angle brackets (e.g. `<one sentence. ...>`), not merely
+  # a value that contains a `<...>` pair somewhere. The repo this kit
+  # orchestrates is TypeScript-heavy, so `Parser<T>`, `Map<string, Foo>` and
+  # a shell redirect/process-substitution in Verify (`diff <(a) <(b)`) are
+  # ordinary field content, not unfilled templates -- none of them span the
+  # entire value the way a real placeholder does.
   case "${1-}" in
-    *'<'*'>'*) return 0 ;;
+    '<'*'>') return 0 ;;
     *) return 1 ;;
   esac
 }

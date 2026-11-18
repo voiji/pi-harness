@@ -55,8 +55,10 @@ tab or one word off reaches the board as MALFORMED with no hint why.
      Nothing else is in the vocabulary — not `ok`, not `PASSED`, not `done`.
    - **`<counts>`** must match `^[0-9]+ of [0-9]+$` — the literal word `of`,
      with single spaces. **`43 of 43`** is valid. **`43/43`** is NOT, and
-     neither is `43`, `all`, nor `exit 0`; any of those gets your lane
-     reported MALFORMED on the board with no explanation attached.
+     neither is `43`, `all`, nor `exit 0`; `status_write` refuses any of those
+     at the write boundary (non-zero exit, nothing written), so your lane
+     shows up as **MISSING** on the board, not MALFORMED — check the exit
+     code below rather than assume the row exists.
    - **`<Report: path>`** and **`<Status: path>`** are copied verbatim from the
      fields above. `status_write` refuses a relative 7th argument rather than
      resolving it against your cwd.

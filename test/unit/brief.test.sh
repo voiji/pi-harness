@@ -101,4 +101,21 @@ sed -E 's|^- Verify:.*|- Verify: bun test < fixtures/in.txt|' "$good" > "$FIX/re
 brief_validate "$FIX/redir.md" >/dev/null 2>&1
 assert_status 0 $? "a bare '<' redirect in Verify is not treated as a placeholder"
 
+# --- generics and process substitution are ordinary field content, not
+# placeholders -- brief_is_placeholder is anchored to the WHOLE value
+# (^<.*>$) rather than to a <...> pair occurring anywhere in it. The repo
+# this kit orchestrates has 1,164 TypeScript files, so a generic in an
+# Objective or Done means is ordinary vocabulary (Item 1) ---
+sed -E 's|^- Objective:.*|- Objective: Make Parser<T> accept a Reader<T> instead of a raw string.|' "$good" > "$FIX/generic-objective.md"
+brief_validate "$FIX/generic-objective.md" >/dev/null 2>&1
+assert_status 0 $? "an Objective containing Parser<T> validates"
+
+sed -E 's|^- Verify:.*|- Verify: diff <(a) <(b) > /dev/null|' "$good" > "$FIX/procsub-verify.md"
+brief_validate "$FIX/procsub-verify.md" >/dev/null 2>&1
+assert_status 0 $? "a Verify using process substitution (diff <(a) <(b)) validates"
+
+sed -E 's|^- Done means:.*|- Done means: bun test passes and Map<string, Foo> is gone.|' "$good" > "$FIX/generic-donemeans.md"
+brief_validate "$FIX/generic-donemeans.md" >/dev/null 2>&1
+assert_status 0 $? "a Done means containing Map<string, Foo> validates"
+
 assert_summary

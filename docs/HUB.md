@@ -12,7 +12,10 @@ below before you trust any row on this board. Builders self-certify.
 - `bin/board` — one row per lane. **This is your view of the run.**
 - A lane's report file — **only** when its row is RED, MISMATCH or MALFORMED.
 
-You never read a report for a GREEN lane. The row is the result.
+For a routine lane you never read a report for a GREEN lane: the row is the
+result. But the verify+audit gate is not implemented (see the section of
+that name below), so a GREEN row is the builder's own claim, not a verified
+one — when a lane's result matters, spot-check it anyway.
 
 ## What you write
 
@@ -73,8 +76,14 @@ Run from the repo root. `bin/lane`, `bin/board` and `bin/dispatch` are on
 
 The builder's side of this contract is in `policy/BRIEF-TEMPLATE.md`: it ends
 by calling `status_write` with the brief's `Status:` path, and its whole reply
-to you is that one line. If a row comes back MALFORMED, the usual cause is a
-builder that wrote `43/43` instead of `43 of 43`.
+to you is that one line. `status_write` refuses `43/43` at the write boundary
+(exit 2) and writes nothing, so a lane whose builder got the counts wrong this
+way shows up as **MISSING**, not MALFORMED — MALFORMED is only reachable by
+writing the status file by hand, which the template forbids. A builder must
+check `status_write`'s exit code rather than assume the row exists.
+
+Before you trust a GREEN row, see "The verify+audit gate is not implemented"
+below: the gate is not built, so GREEN means the builder self-certified.
 
 ## The verify+audit gate is not implemented
 

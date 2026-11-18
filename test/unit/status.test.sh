@@ -21,6 +21,7 @@ status_valid_counts "43 of 43"; assert_status 0 $? "counts with a denominator ar
 status_valid_counts "43";       assert_status 1 $? "a bare count is refused (no denominator)"
 status_valid_counts "all";      assert_status 1 $? "a word is not counts"
 status_valid_counts "exit 0";   assert_status 1 $? "an exit code is not a verdict"
+status_valid_counts "43/43";    assert_status 1 $? "the slash form (43/43) is refused, only 'N of N' is counts"
 
 # --- write then parse round-trips all six fields ---
 status_write auth GREEN "43 of 43" docs/lanes/x-auth-report.md sonnet-5-5 work
