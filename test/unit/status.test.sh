@@ -47,4 +47,19 @@ status_write auth RED "7 of 13" docs/lanes/x-auth-report.md haiku-5-5 personal
 assert_eq "$(wc -l < "$PI_HARNESS_LANES_DIR/auth.status" | tr -d ' ')" "1" \
   "re-writing a status replaces the line rather than appending"
 
+# --- I/O failures return 3 (distinct from 2: invalid input) ---
+NOWRITE="$FIX/nowrite"; mkdir -p "$NOWRITE"; chmod 555 "$NOWRITE"
+trap 'chmod 755 "$NOWRITE" 2>/dev/null; rm -rf "$FIX"' EXIT
+export PI_HARNESS_LANES_DIR="$NOWRITE"
+err="$(status_write test GREEN "1 of 1" r.md m a 2>&1 >/dev/null)"
+assert_status 3 $? "unwritable directory returns 3 (I/O failure, not invalid input)"
+assert_eq "$(printf '%s' "$err" | grep -o 'cannot write')" "cannot write" \
+  "I/O failure stderr names the failed operation"
+
+# --- empty fields in parse are malformed (not accepted like write refused them) ---
+export PI_HARNESS_LANES_DIR="$FIX/lanes"  # restore writable directory
+printf 'test\tGREEN\t1 of 1\tr.md\tm\t\n' > "$PI_HARNESS_LANES_DIR/empty-acct.status"
+status_parse "$PI_HARNESS_LANES_DIR/empty-acct.status" >/dev/null 2>&1
+assert_status 2 $? "a 6-field line with empty account is malformed (not accepted)"
+
 assert_summary
