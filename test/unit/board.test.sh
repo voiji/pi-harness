@@ -41,6 +41,23 @@ assert_eq "$(grep -c 'GREEN' <<<"$OUT")" "1" \
 assert_eq "$(grep -cE '^5 lanes: 1 green, 1 red, 0 parked, 0 lost, 1 missing, 1 malformed' <<<"$OUT")" "1" \
   "the summary line counts every category"
 
+# FINDING 2: pin the valid row's field ORDER, not just that the values
+# appear somewhere on the line. The earlier assertions above all use an
+# unanchored .* between lane and verdict, so a column swap in bin/board's
+# awk print (e.g. $1,$3,$2,... instead of $1,$2,$3,...) would leave every
+# one of them green. Extract fields positionally instead.
+ROW_AUTH="$(grep '^auth[[:space:]]' <<<"$OUT" | head -1)"
+assert_eq "$(awk '{print $1}' <<<"$ROW_AUTH")" "auth" \
+  "the valid row's lane name is in column 1, not shifted"
+assert_eq "$(awk '{print $2}' <<<"$ROW_AUTH")" "GREEN" \
+  "the valid row's verdict is in column 2, not shifted"
+assert_eq "$(awk '{print $6}' <<<"$ROW_AUTH")" "docs/lanes/auth.md" \
+  "the valid row's report path is in its own column, not shifted"
+assert_eq "$(awk '{print $7}' <<<"$ROW_AUTH")" "sonnet-5-5" \
+  "the valid row's model is in its own column, not shifted"
+assert_eq "$(awk '{print $8}' <<<"$ROW_AUTH")" "work" \
+  "the valid row's account is in its own column, not shifted"
+
 # the board is a report, not a gate
 bash "$ROOT/bin/board" --expect neverran >/dev/null 2>&1
 assert_status 0 $? "the board exits 0 even with missing lanes"
@@ -53,6 +70,30 @@ assert_eq "$(grep -c '^MISSING' <<<"$OUT3")" "2" \
   "a two-lane --expect list reports both lanes as missing"
 assert_eq "$(grep -cE ' 2 missing,' <<<"$OUT3")" "1" \
   "the summary line counts both missing lanes"
+
+# FINDING 3: --expect given twice must accumulate, not silently drop
+# everything after the first occurrence.
+OUT5="$(bash "$ROOT/bin/board" --expect foo --expect bar 2>&1)"
+assert_eq "$(grep -c '^MISSING foo' <<<"$OUT5")" "1" \
+  "the first --expect's lane is still reported"
+assert_eq "$(grep -c '^MISSING bar' <<<"$OUT5")" "1" \
+  "a second --expect accumulates rather than being silently dropped"
+
+# FINDING 1: a directory or a dangling symlink named *.status is a status
+# file candidate that status_parse's own [ -f ] check already rejects
+# (rc=1, absent) -- it must become a MISSING row, not vanish with zero
+# trace. And a dotfile named ".status" (empty lane name) is a deliberate,
+# documented non-match: bash's *.status glob does not reach dotfiles.
+mkdir -p "$PI_HARNESS_LANES_DIR/adir.status"
+ln -s "$PI_HARNESS_LANES_DIR/no-such-target" "$PI_HARNESS_LANES_DIR/dangling.status"
+printf 'dotlane\tGREEN\t1 of 1\tdocs/lanes/auth.md\tsonnet-5-5\twork\n' > "$PI_HARNESS_LANES_DIR/.status"
+OUT4="$(bash "$ROOT/bin/board" 2>&1)"
+assert_eq "$(grep -c '^MISSING adir' <<<"$OUT4")" "1" \
+  "a directory named *.status is MISSING, not silently dropped"
+assert_eq "$(grep -c '^MISSING dangling' <<<"$OUT4")" "1" \
+  "a dangling symlink named *.status is MISSING, not silently dropped"
+assert_eq "$(grep -c 'dotlane' <<<"$OUT4")" "0" \
+  "a dotfile named .status is out of contract and never reaches the glob"
 
 # a parked lane is reported as parked, with its account visible
 status_write slow PARKED-LIMIT "0 of 0" docs/lanes/auth.md sonnet-5-5 work

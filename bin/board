@@ -13,7 +13,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/status.sh"
 
 EXPECT=""
-[ "${1-}" = "--expect" ] && { EXPECT="${2-}"; shift 2 2>/dev/null || true; }
+# Repeated --expect accumulates rather than overwriting or erroring: the
+# board is a report, not a gate, so the hub naming lanes in two batches
+# ("--expect foo --expect bar") should see both, not silently lose bar.
+while [ "${1-}" = "--expect" ]; do
+  if [ -n "$EXPECT" ]; then EXPECT="$EXPECT,${2-}"; else EXPECT="${2-}"; fi
+  if [ "$#" -ge 2 ]; then shift 2; else shift "$#"; fi
+done
 
 DIR="$(status_dir)"
 g=0; r=0; p=0; l=0; m=0; x=0; mm=0; seen=""
@@ -50,9 +56,25 @@ emit_file() { # <status file>
 }
 
 # newest-first by mtime: ls -t, not the glob's alphabetical default.
+#
+# Deliberately no outer -f re-check here: status_parse already does its
+# own [ -f "$f" ] test (lib/status.sh) and already turns a non-regular
+# match -- a directory or a dangling symlink named *.status -- into the
+# rc=1 "absent" path, which emit_file already turns into a MISSING row.
+# An outer re-check would shadow that and, worse, `continue` past it
+# silently: a fifth, undocumented "no row at all" shape that inverts the
+# one rule this file exists to enforce (absence is reported, never
+# interpreted). Only the emptiness check stays, for the blank line the
+# here-string produces when the glob matches nothing.
+#
+# A dotfile status (literally named ".status", empty lane name) is out
+# of contract and deliberately invisible: bash's *.status glob does not
+# match dotfiles (dotglob is not set), so it never reaches this loop at
+# all. Lane names are never empty by construction in any case --
+# status_valid_fields already rejects an empty lane at write time.
 FILES="$(ls -t "$DIR"/*.status 2>/dev/null)"
 while IFS= read -r f; do
-  [ -n "$f" ] && [ -f "$f" ] || continue
+  [ -n "$f" ] || continue
   seen="$seen $(basename "$f" .status)"
   emit_file "$f"
 done <<<"$FILES"
