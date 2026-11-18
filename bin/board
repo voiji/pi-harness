@@ -55,7 +55,15 @@ emit_file() { # <status file>
   esac
 }
 
-# newest-first by mtime: ls -t, not the glob's alphabetical default.
+# newest-first by mtime -- NOT by shelling out to `ls -t`: when the glob
+# matches a directory (the adir.status fixture), `ls -t` lists that
+# directory's CONTENTS and prints "lanes/adir.status:" as a header line
+# followed by a blank line, instead of treating the directory itself as
+# one path. That header became a fake lane row with its .status suffix
+# unstripped (basename can't strip a suffix followed by a colon), and the
+# same mechanism would have mangled any nested *.status file inside such
+# a directory into a bogus top-level lane. Stat each glob match directly
+# instead and sort ourselves.
 #
 # Deliberately no outer -f re-check here: status_parse already does its
 # own [ -f "$f" ] test (lib/status.sh) and already turns a non-regular
@@ -72,7 +80,20 @@ emit_file() { # <status file>
 # match dotfiles (dotglob is not set), so it never reaches this loop at
 # all. Lane names are never empty by construction in any case --
 # status_valid_fields already rejects an empty lane at write time.
-FILES="$(ls -t "$DIR"/*.status 2>/dev/null)"
+# -L keeps a dangling symlink in the list: it fails -e (its target is
+# absent) but passes -L, and it must still reach emit_file so
+# status_parse can turn it into a MISSING row, per Finding 1. The lone
+# -e check on its own just drops the unexpanded literal glob when
+# nothing matches at all.
+#
+# (No comments inside the command substitution below: this machine's
+# bash 3.2 mis-parses an apostrophe inside a comment nested in $(...) as
+# an unterminated quote -- a real, reproduced lexer quirk, not a style
+# choice.)
+FILES="$(for f in "$DIR"/*.status; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  printf '%s\t%s\n' "$(stat -f '%m' "$f" 2>/dev/null || echo 0)" "$f"
+done | sort -rn | cut -f2-)"
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   seen="$seen $(basename "$f" .status)"

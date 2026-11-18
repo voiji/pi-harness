@@ -90,10 +90,31 @@ printf 'dotlane\tGREEN\t1 of 1\tdocs/lanes/auth.md\tsonnet-5-5\twork\n' > "$PI_H
 OUT4="$(bash "$ROOT/bin/board" 2>&1)"
 assert_eq "$(grep -c '^MISSING adir' <<<"$OUT4")" "1" \
   "a directory named *.status is MISSING, not silently dropped"
+# FINDING 4: pin the EXACT row text, not just a substring match. Shelling
+# out to `ls -t` for ordering made `ls` print a directory-listing header
+# ("adir.status:") for a *.status match that is itself a directory,
+# which became the lane name with the suffix unstripped -- the loose
+# '^MISSING adir' assertion above would still pass on "MISSING
+# adir.status:". Only an exact match catches the mangled name.
+assert_eq "$(grep -cx 'MISSING adir' <<<"$OUT4")" "1" \
+  "the directory's row is the exact text \"MISSING adir\" -- no .status suffix, no colon"
 assert_eq "$(grep -c '^MISSING dangling' <<<"$OUT4")" "1" \
   "a dangling symlink named *.status is MISSING, not silently dropped"
 assert_eq "$(grep -c 'dotlane' <<<"$OUT4")" "0" \
   "a dotfile named .status is out of contract and never reaches the glob"
+
+# FINDING 4 (ordering): the switch away from `ls -t` must not lose
+# newest-first ordering. No prior assertion in this file checked row
+# order at all -- added here, not merely re-confirmed.
+status_write old_lane GREEN "1 of 1" docs/lanes/auth.md sonnet-5-5 work
+status_write new_lane GREEN "1 of 1" docs/lanes/auth.md sonnet-5-5 work
+touch -t 202001010000 "$PI_HARNESS_LANES_DIR/old_lane.status"
+touch -t 202501010000 "$PI_HARNESS_LANES_DIR/new_lane.status"
+OUT6="$(bash "$ROOT/bin/board" 2>&1)"
+NEW_AT="$(grep -n '^new_lane' <<<"$OUT6" | cut -d: -f1)"
+OLD_AT="$(grep -n '^old_lane' <<<"$OUT6" | cut -d: -f1)"
+assert_eq "$([ -n "$NEW_AT" ] && [ -n "$OLD_AT" ] && [ "$NEW_AT" -lt "$OLD_AT" ] && echo yes || echo no)" "yes" \
+  "rows are ordered newest-first by mtime"
 
 # a parked lane is reported as parked, with its account visible
 status_write slow PARKED-LIMIT "0 of 0" docs/lanes/auth.md sonnet-5-5 work
