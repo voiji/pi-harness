@@ -66,4 +66,37 @@ printf 'test\tGREEN\t1 of 1\tr.md\tm\t\n' > "$PI_HARNESS_LANES_DIR/empty-acct.st
 status_parse "$PI_HARNESS_LANES_DIR/empty-acct.status" >/dev/null 2>&1
 assert_status 2 $? "a 6-field line with empty account is malformed (not accepted)"
 
+# --- Finding 4: genuine errors must surface, not be suppressed as I/O failure ---
+err="$(status_write test GREEN "1 of 1" "$(printf 'bad\nreport')" m a 2>&1 >/dev/null)"
+assert_status 2 $? "newline in field is rejected as invalid input (not I/O failure)"
+assert_eq "$(printf '%s' "$err" | grep -c 'I/O failure')" "0" \
+  "genuine error (embedded newline) is NOT reported as (I/O failure)"
+
+# --- Finding 5: failed mv leaves no temp files behind ---
+mkdir -p "$FIX/immutable"; chmod 555 "$FIX/immutable"
+export PI_HARNESS_LANES_DIR="$FIX/immutable"
+status_write test GREEN "1 of 1" r.md m a 2>&1 >/dev/null
+assert_eq "$(find "$PI_HARNESS_LANES_DIR" -name '.*.status.*' | wc -l | tr -d ' ')" "0" \
+  "a failed mv leaves no temp files behind (all cleaned up)"
+export PI_HARNESS_LANES_DIR="$FIX/lanes"; chmod 755 "$FIX/immutable" 2>/dev/null
+
+# --- Finding 6: embedded TAB or newline in fields are rejected at write ---
+status_write tabtest GREEN "1 of 1" "$(printf 'r\tm')" m a
+assert_status 2 $? "TAB in field is rejected at write boundary"
+status_write nltest GREEN "1 of 1" "$(printf 'r\nm')" m a
+assert_status 2 $? "newline in field is rejected at write boundary"
+
+# --- Finding 6: multi-line files are malformed at parse ---
+printf 'test\tGREEN\t1 of 1\tr.md\tm\ta\ntest\tRED\t1 of 1\tr.md\tm\ta\n' > "$PI_HARNESS_LANES_DIR/multi.status"
+status_parse "$PI_HARNESS_LANES_DIR/multi.status" >/dev/null 2>&1
+assert_status 2 $? "a two-line status file is malformed (not truncated silently)"
+
+# --- Finding 7: write-side assertions for empty field validation (shared validator) ---
+status_write test GREEN "1 of 1" "" m a
+assert_status 2 $? "empty report field is refused at write (Finding 7)"
+status_write test GREEN "1 of 1" r.md "" a
+assert_status 2 $? "empty model field is refused at write (Finding 7)"
+status_write test GREEN "1 of 1" r.md m ""
+assert_status 2 $? "empty account field is refused at write (Finding 7)"
+
 assert_summary

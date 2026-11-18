@@ -24,6 +24,13 @@ status_valid_fields() { # <lane> <verdict> <counts> <report> <model> <account> -
   status_valid_verdict "$verdict" || return 2
   status_valid_counts "$counts" || return 2
   [ -n "$report" ] && [ -n "$model" ] && [ -n "$acct" ] || return 2
+  # Reject fields containing TAB or newline (would corrupt the line or truncate at parse time)
+  [[ "$lane" != *$'\t'* ]] && [[ "$lane" != *$'\n'* ]] || return 2
+  [[ "$verdict" != *$'\t'* ]] && [[ "$verdict" != *$'\n'* ]] || return 2
+  [[ "$counts" != *$'\t'* ]] && [[ "$counts" != *$'\n'* ]] || return 2
+  [[ "$report" != *$'\t'* ]] && [[ "$report" != *$'\n'* ]] || return 2
+  [[ "$model" != *$'\t'* ]] && [[ "$model" != *$'\n'* ]] || return 2
+  [[ "$acct" != *$'\t'* ]] && [[ "$acct" != *$'\n'* ]] || return 2
   return 0
 }
 
@@ -35,21 +42,42 @@ status_write() { # <lane> <verdict> <counts> <report> <model> <account> -> 0 wri
     printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
     return 3
   fi
+  # Check directory is writable before attempting writes
+  if [ ! -w "$dir" ]; then
+    printf 'status_write: cannot write %s (not writable)\n' "$dir" >&2
+    return 3
+  fi
   local tmp="$dir/.$lane.status.$$"
-  if ! { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$verdict" "$counts" "$report" "$model" "$acct" > "$tmp"; } 2>/dev/null; then
-    printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+  # Capture stderr for race conditions; genuine errors must surface
+  local err; err="$(printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$verdict" "$counts" "$report" "$model" "$acct" > "$tmp" 2>&1)" || {
+    rm -f "$tmp"
+    if [ -n "$err" ]; then
+      printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+      printf '%s\n' "$err" >&2
+    else
+      printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+    fi
     return 3
-  fi
-  if ! { mv -f "$tmp" "$dir/$lane.status"; } 2>/dev/null; then
-    printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+  }
+  # Move temp to final location; capture stderr for race conditions
+  err="$(mv -f "$tmp" "$dir/$lane.status" 2>&1)" || {
+    rm -f "$tmp"
+    if [ -n "$err" ]; then
+      printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+      printf '%s\n' "$err" >&2
+    else
+      printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+    fi
     return 3
-  fi
+  }
 }
 
 status_parse() { # <file> -> six TAB fields | 1 absent | 2 malformed
   local f="${1-}"
   [ -f "$f" ] || return 1
-  local line; line="$(head -1 "$f")"
+  local linecount; linecount="$(wc -l <"$f")"
+  [ "$linecount" -eq 1 ] || return 2
+  local line; line="$(cat "$f")"
   local n; n="$(awk -F'\t' '{print NF}' <<<"$line")"
   [ "${n:-0}" -eq 6 ] || return 2
   local lane verdict counts report model acct
