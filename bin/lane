@@ -26,6 +26,12 @@ HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 # there is exactly one parser for the LANE_ACCOUNT grammar in this kit
 # (review finding 3: a second, narrower parser here previously required the
 # "export" prefix and missed quoted values that lane_pin_parse accepts).
+#
+# That claim was, when written, true of the READER and false of the WRITER:
+# cmd_pin's sed below still required the "export" prefix, so pinning a
+# bare-form .lane-env reported success and changed nothing. cmd_pin now
+# accepts both shapes AND reads its own write back through lane_pin_parse,
+# so the reader is the single authority on the grammar at both ends.
 . "$HERE/../lib/resolve.sh"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "lane: not in a git repo" >&2; exit 1; }
@@ -48,6 +54,15 @@ cmd_new() { # <name> <account> [base]
   local excl; excl="$(git -C "$dir" rev-parse --git-path info/exclude)"
   mkdir -p "$(dirname "$excl")"
   grep -qxF '.lane-env' "$excl" 2>/dev/null || echo '.lane-env' >> "$excl"
+  # `lanes/` too: HUB.md step 2 writes briefs and status files into the
+  # ORCHESTRATED repo's own checkout, so `?? lanes/` appears the moment the
+  # hub writes its first brief. The hub's board directory is kit bookkeeping,
+  # not the repo's content, and it must not read as dirt -- not least because
+  # cmd_rm below refuses to remove a dirty lane. info/exclude is shared by
+  # the main checkout and all its linked worktrees (git resolves
+  # --git-path info/exclude to the common dir), so writing it here covers
+  # the repo the hub runs in, which is where `lanes/` actually lands.
+  grep -qxF 'lanes/' "$excl" 2>/dev/null || echo 'lanes/' >> "$excl"
   # The grammar here must be exactly what lib/resolve.sh's lane_pin_parse accepts.
   cat > "$dir/.lane-env" <<ENV
 # Source before working in this lane:  . ./.lane-env
@@ -91,7 +106,25 @@ cmd_rm() { # <name>
     git -C "$dir" status --short >&2
     exit 1
   fi
-  git worktree remove "$dir" && echo "removed lane $name"
+  git worktree remove "$dir" || exit 1
+  # Delete the branch too. Without this, `lane rm alpha` left `lane/alpha`
+  # behind and `lane new alpha` later died with "a branch named 'lane/alpha'
+  # already exists" -- and because the worktree was gone, `lane list` could
+  # not show the blocker. HUB.md tells the hub to re-dispatch a missing lane,
+  # which is exactly what that blocked.
+  #
+  # `-d`, never `-D`: -d refuses a branch whose commits are not merged
+  # anywhere, so unmerged work is never silently discarded by a cleanup
+  # command. A refusal is reported and exits non-zero rather than printing
+  # "removed lane" and leaving the operator to discover the leak later.
+  if git branch -d "lane/$name" >/dev/null 2>&1; then
+    echo "removed lane $name"
+  else
+    printf 'lane: worktree removed, but branch lane/%s is unmerged and was kept.\n' "$name" >&2
+    printf '      Merge it, or discard it with: git branch -D lane/%s\n' "$name" >&2
+    printf '      Until then, lane new %s will fail: the branch name is taken.\n' "$name" >&2
+    exit 1
+  fi
 }
 
 cmd_pin() { # <name> <account>
@@ -101,9 +134,29 @@ cmd_pin() { # <name> <account>
   # to exist, so a second [ -d ... ] here can never fire (review finding 4).
   acct_dir "$acct" >/dev/null 2>&1 \
     || { printf 'lane: invalid or missing account %q\n' "$acct" >&2; exit 1; }
+  # This sed used to require `^export LANE_ACCOUNT=`, but lane_pin_parse --
+  # the reader, and the grammar the baseline spec REQUIRES -- also accepts
+  # the bare `LANE_ACCOUNT=` form. Measured on a bare-form .lane-env: pin
+  # printed "lane alpha pinned to personal", exited 0, changed the file not
+  # at all, and the shim went on billing the old account. The comment at the
+  # top of this file claiming one parser was true of the reader and false of
+  # this writer 24 lines below. `(export )?` matches either shape and
+  # normalises both to the export form, so there is one grammar on the way
+  # out as well as on the way in.
   local tmp="$dir/.lane-env.tmp$$"
-  sed -E "s|^export LANE_ACCOUNT=.*$|export LANE_ACCOUNT=$acct|" "$dir/.lane-env" > "$tmp" \
-    && mv -f "$tmp" "$dir/.lane-env"
+  sed -E "s|^(export )?LANE_ACCOUNT=.*$|export LANE_ACCOUNT=$acct|" "$dir/.lane-env" > "$tmp" \
+    && mv -f "$tmp" "$dir/.lane-env" \
+    || { rm -f "$tmp"; printf 'lane: could not rewrite %s/.lane-env\n' "$dir" >&2; exit 1; }
+  # VERIFY THE WRITE by reading it back through the same parser the shim
+  # uses. A command that reports success without checking is how the defect
+  # above shipped: the sed silently matched nothing and the exit code of a
+  # no-op sed is still 0. Nothing here is trusted that has not been read back.
+  local got; got="$(lane_pin_parse "$dir/.lane-env" 2>/dev/null)"
+  if [ "$got" != "$acct" ]; then
+    printf 'lane: pin FAILED -- %s/.lane-env still resolves to %q, not %q\n' \
+      "$dir" "$got" "$acct" >&2
+    exit 1
+  fi
   printf 'lane %s pinned to %s\n' "$name" "$acct"
 }
 
