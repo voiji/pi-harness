@@ -53,8 +53,12 @@ trap 'chmod 755 "$NOWRITE" 2>/dev/null; rm -rf "$FIX"' EXIT
 export PI_HARNESS_LANES_DIR="$NOWRITE"
 err="$(status_write test GREEN "1 of 1" r.md m a 2>&1 >/dev/null)"
 assert_status 3 $? "unwritable directory returns 3 (I/O failure, not invalid input)"
-assert_eq "$(printf '%s' "$err" | grep -o 'cannot write')" "cannot write" \
-  "I/O failure stderr names the failed operation"
+assert_eq "$(printf '%s' "$err" | grep -c 'cannot write')" "1" \
+  "I/O failure stderr is exactly the clean message (no raw OS error leak)"
+assert_eq "$(printf '%s' "$err" | grep -c 'Permission denied')" "0" \
+  "I/O failure stderr contains no raw OS error (Permission denied is suppressed)"
+assert_eq "$(printf '%s' "$err" | grep -c 'lib/status.sh: line')" "0" \
+  "I/O failure stderr contains no bash error attribution (lib/status.sh line is suppressed)"
 
 # --- empty fields in parse are malformed (not accepted like write refused them) ---
 export PI_HARNESS_LANES_DIR="$FIX/lanes"  # restore writable directory

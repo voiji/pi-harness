@@ -31,12 +31,19 @@ status_write() { # <lane> <verdict> <counts> <report> <model> <account> -> 0 wri
   local lane="${1-}" verdict="${2-}" counts="${3-}" report="${4-}" model="${5-}" acct="${6-}"
   status_valid_fields "$lane" "$verdict" "$counts" "$report" "$model" "$acct" || return 2
   local dir; dir="$(status_dir)"
-  mkdir -p "$dir" 2>/dev/null || { printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2; return 3; }
+  if ! mkdir -p "$dir" 2>/dev/null; then
+    printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+    return 3
+  fi
   local tmp="$dir/.$lane.status.$$"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$verdict" "$counts" "$report" "$model" "$acct" > "$tmp" 2>/dev/null \
-    || { printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2; return 3; }
-  mv -f "$tmp" "$dir/$lane.status" 2>/dev/null \
-    || { printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2; return 3; }
+  if ! { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$verdict" "$counts" "$report" "$model" "$acct" > "$tmp"; } 2>/dev/null; then
+    printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+    return 3
+  fi
+  if ! { mv -f "$tmp" "$dir/$lane.status"; } 2>/dev/null; then
+    printf 'status_write: cannot write %s (I/O failure)\n' "$dir" >&2
+    return 3
+  fi
 }
 
 status_parse() { # <file> -> six TAB fields | 1 absent | 2 malformed
