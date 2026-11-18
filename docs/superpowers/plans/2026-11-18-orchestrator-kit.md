@@ -175,7 +175,7 @@ status_parse() { # <file> -> six TAB fields | 1 absent | 2 malformed
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `bash test/unit/status.test.sh`
-Expected: `13 of 13 passed`
+Expected: all green. **Record the actual count in your report.** The number stated when this plan was written was an estimate, not a computation — if yours differs, the test is right and the plan was wrong. Do NOT adjust a test to match a number.
 
 - [ ] **Step 5: Prove each assertion can fail**
 
@@ -351,7 +351,7 @@ report file. The hub reads rows, not reports.
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `bash test/unit/brief.test.sh`
-Expected: `14 of 14 passed`
+Expected: all green. **Record the actual count in your report.** The number stated when this plan was written was an estimate, not a computation — if yours differs, the test is right and the plan was wrong. Do NOT adjust a test to match a number.
 
 - [ ] **Step 5: Prove each assertion can fail**
 
@@ -473,7 +473,7 @@ limit_should_park() { # <text> <consecutive-generic-errors> -> 0 park | 1 contin
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `bash test/unit/limits.test.sh`
-Expected: `13 of 13 passed`
+Expected: all green. **Record the actual count in your report.** The number stated when this plan was written was an estimate, not a computation — if yours differs, the test is right and the plan was wrong. Do NOT adjust a test to match a number.
 
 - [ ] **Step 5: Prove the load-bearing assertions can fail**
 
@@ -696,7 +696,7 @@ esac
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `bash test/unit/lane.test.sh`
-Expected: `14 of 14 passed`
+Expected: all green. **Record the actual count in your report.** The number stated when this plan was written was an estimate, not a computation — if yours differs, the test is right and the plan was wrong. Do NOT adjust a test to match a number.
 
 - [ ] **Step 5: Prove the load-bearing assertions can fail**
 
@@ -865,7 +865,7 @@ printf '%s lanes: %s green, %s red, %s parked, %s lost, %s missing, %s malformed
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `bash test/unit/board.test.sh`
-Expected: `10 of 10 passed`
+Expected: all green. **Record the actual count in your report.** The number stated when this plan was written was an estimate, not a computation — if yours differs, the test is right and the plan was wrong. Do NOT adjust a test to match a number.
 
 - [ ] **Step 5: Prove the load-bearing assertions can fail**
 
@@ -1034,7 +1034,7 @@ dispatch_spawn_args "$1" "$2" || exit 2
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `bash test/unit/dispatch.test.sh`
-Expected: `14 of 14 passed`
+Expected: all green. **Record the actual count in your report.** The number stated when this plan was written was an estimate, not a computation — if yours differs, the test is right and the plan was wrong. Do NOT adjust a test to match a number.
 
 - [ ] **Step 5: Prove the guardrails can fail**
 
@@ -1090,7 +1090,7 @@ run_unit "dispatch guardrails"       "$ROOT/test/unit/dispatch.test.sh"
 - [ ] **Step 2: Run the offline suite and record the new denominator**
 
 Run: `bash test/smoke.sh --offline`
-Expected: `11 of 11 passed`. Record the number; Step 6 updates `README.md` to match it, and a README that disagrees with the suite is its own defect.
+Expected: all green. **Record the actual count in your report.** The number stated when this plan was written was an estimate, not a computation — if yours differs, the test is right and the plan was wrong. Do NOT adjust a test to match a number.. Record the number; Step 6 updates `README.md` to match it, and a README that disagrees with the suite is its own defect.
 
 - [ ] **Step 3: Write the hub's standing instructions**
 
