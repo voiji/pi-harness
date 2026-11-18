@@ -24,8 +24,13 @@ assert_eq "$([ -f "$LANE/.lane-env" ] && echo yes || echo no)" "yes" ".lane-env 
 assert_eq "$(lane_pin_parse "$LANE/.lane-env")" "work" \
   "the baseline's lane_pin_parse reads the pin bin/lane wrote"
 
-# base defaults to HEAD, not main
-git -C "$REPO" checkout -q -b main 2>/dev/null || true
+# base defaults to HEAD, not main -- main must be strictly BEHIND HEAD here,
+# or a HEAD-default and a main-default implementation resolve to the same
+# commit and this assertion cannot tell them apart. -B/-f force both branches
+# into place regardless of what `git init` named the repo's first branch
+# (environment-dependent: see the mutation-2 note in task-4-report.md).
+git -C "$REPO" checkout -q -B dev
+git -C "$REPO" branch -f main
 echo two >> "$REPO/f.txt"; git -C "$REPO" commit -qam two
 ( cd "$REPO" && bash "$ROOT/bin/lane" new beta work >/dev/null 2>&1 )
 assert_eq "$(git -C "$FIX/proj-beta" log --oneline | wc -l | tr -d ' ')" "2" \
