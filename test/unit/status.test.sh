@@ -73,12 +73,21 @@ assert_eq "$(printf '%s' "$err" | grep -c 'I/O failure')" "0" \
   "genuine error (embedded newline) is NOT reported as (I/O failure)"
 
 # --- Finding 5: failed mv leaves no temp files behind ---
-mkdir -p "$FIX/immutable"; chmod 555 "$FIX/immutable"
-export PI_HARNESS_LANES_DIR="$FIX/immutable"
-status_write test GREEN "1 of 1" r.md m a 2>&1 >/dev/null
+# The lanes dir stays writable so the writability pre-check PASSES and a
+# temp file is genuinely created; the DESTINATION file is immutable
+# (chflags uchg) so `mv -f` itself fails with "Operation not permitted"
+# after the temp file already exists. This exercises the real mv-failure
+# path, not the writability pre-check short-circuit (chmod 555 on the
+# directory trips the pre-check before any temp file is ever created).
+IMMUT="$PI_HARNESS_LANES_DIR/test.status"
+: > "$IMMUT"
+chflags uchg "$IMMUT"
+trap 'chmod 755 "$NOWRITE" 2>/dev/null; chflags nouchg "$IMMUT" 2>/dev/null; rm -rf "$FIX"' EXIT
+status_write test GREEN "1 of 1" r.md m a >/dev/null 2>&1
+assert_status 3 $? "a failed mv (immutable destination) returns 3"
+chflags nouchg "$IMMUT" 2>/dev/null
 assert_eq "$(find "$PI_HARNESS_LANES_DIR" -name '.*.status.*' | wc -l | tr -d ' ')" "0" \
   "a failed mv leaves no temp files behind (all cleaned up)"
-export PI_HARNESS_LANES_DIR="$FIX/lanes"; chmod 755 "$FIX/immutable" 2>/dev/null
 
 # --- Finding 6: embedded TAB or newline in fields are rejected at write ---
 status_write tabtest GREEN "1 of 1" "$(printf 'r\tm')" m a
