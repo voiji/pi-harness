@@ -142,15 +142,23 @@ assert_eq "$(printf '%s\n' "$PARKED_OUT2" | awk -F'\t' 'NF==3' | wc -l | tr -d '
   "bin/parked prints one row per deferred issue"
 
 # --- the dedupe filters ---
-# Goes red when: bd ready stops excluding a claimed step from its OWN
-# output (fact 20). Measured (Task 2 Step 6 mutation): this assertion does
-# NOT exercise beads_dispatchable's own status/assignee filter -- bd ready
-# already removes the row before that python ever runs, so stripping both
-# `continue`s there reddens nothing. beads_gate_ready's identical-looking
-# filter is different: fact 12 measured that bd does NOT exclude a claimed
-# molecule from `mol ready --gated`, so that filter IS load-bearing and
-# without it the hub would re-dispatch the same audit on every poll. This
-# suite does not cover beads_gate_ready directly; that assertion belongs in
+# Goes red when: beads_dispatchable itself stops omitting a claimed step
+# from ITS OWN output. Measured (Task 2 Step 6 mutation): stripping both
+# `continue`s in beads_dispatchable's python reddens nothing here, because
+# `bd ready` already excludes the claimed row before that python ever runs
+# (fact 20) -- so this pair of assertions exercises bd's behaviour THROUGH
+# the filter, not the filter itself. A filter you keep for defense and a
+# monitor for bd regressing out from under it cannot be the same
+# assertion: if bd stopped excluding the row, this filter would silently
+# absorb the regression and these two lines would stay green regardless.
+# The actual monitor for that regression is the raw-JSON assertion a few
+# lines below ("bd ready itself excludes..."), which reads bd's own output
+# directly, bypassing beads_dispatchable entirely. beads_gate_ready's
+# identical-looking filter is different in kind, not just in name: fact 12
+# measured that bd does NOT exclude a claimed molecule from `mol ready
+# --gated`, so that filter IS load-bearing in production, and without it
+# the hub would re-dispatch the same audit on every poll. This suite does
+# not cover beads_gate_ready directly; that assertion belongs in
 # beads-compose.test.sh (Task 10), per the brief.
 D1="$(beads_hub q "dispatchable one")"
 assert_eq "$(beads_dispatchable | awk -F'\t' -v id="$D1" '$1==id{print "listed"}')" "listed" \
@@ -158,6 +166,23 @@ assert_eq "$(beads_dispatchable | awk -F'\t' -v id="$D1" '$1==id{print "listed"}
 beads_hub update "$D1" --status in_progress --assignee lane1 >/dev/null
 assert_eq "$(beads_dispatchable | awk -F'\t' -v id="$D1" '$1==id{print "listed"}')" "" \
   "a claimed step is NOT dispatchable"
+
+# Important 3's monitor: reads bd's raw `ready --json` directly, bypassing
+# beads_dispatchable's own filter entirely, so it goes red on a genuine bd
+# regression (ready stops excluding a claimed step) regardless of which
+# way the filter-mediated assertions above go. Production stays protected
+# by the filter in lib/beads.sh either way; this is what would catch bd
+# changing out from under it.
+assert_eq "$(beads_hub ready --json 2>/dev/null | D1="$D1" python3 -c '
+import json,os,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+rows = d if isinstance(d,list) else d.get("issues",[])
+ids = set(r.get("id","") for r in rows)
+print("absent" if os.environ.get("D1","") not in ids else "present")
+')" "absent" \
+  "bd ready itself excludes the claimed step from its own output (fact 20, monitored directly)"
+
 assert_eq "$(beads_issue_status "$D1")" "in_progress" \
   "beads_issue_status reports the claimed status"
 assert_eq "$(beads_round "$D1")" "0" "an unstamped step reports round 0"
@@ -182,5 +207,22 @@ beads_as staleactor heartbeat "$NOLEASE" >/dev/null 2>&1
 assert_status 0 $? "staleactor's heartbeat call itself succeeds (else the next line proves nothing)"
 assert_eq "$(beads_stale | awk -F'\t' -v id="$NOLEASE" '$1==id{print "listed"}')" "" \
   "the same step is no longer stale once its holder has heartbeated"
+
+# --- Critical 2: a helper must distinguish "nothing" from "bd didn't answer" ---
+# Goes red when: bin/parked (or beads_deferred) goes back to reading an
+# unreachable database as an empty, successful result -- the bin/board bug
+# bin/parked's own header quotes as its reason to exist, reproduced here on
+# purpose against a directory that was never created.
+UNREACHABLE="$FIX/does-not-exist"
+PARKED_BAD_OUT="$(PI_HARNESS_BEADS_DIR="$UNREACHABLE" bash "$ROOT/bin/parked" 2>&1)"; PARKED_BAD_RC=$?
+assert_status 3 "$PARKED_BAD_RC" \
+  "bin/parked exits nonzero (not a false-clean 0) when the database is unreachable"
+assert_eq "$(printf '%s' "$PARKED_BAD_OUT" | grep -c ' parked, .* without a condition')" "0" \
+  "bin/parked prints no 'N parked' summary it could not compute"
+
+(PI_HARNESS_BEADS_DIR="$UNREACHABLE" beads_deferred >/dev/null 2>/dev/null)
+BEADS_DEFERRED_BAD_RC=$?
+assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
+  "beads_deferred itself returns nonzero when bd cannot reach the database, not empty-and-0"
 
 assert_summary

@@ -13,6 +13,17 @@
 #    no `env` argument, so --actor cannot arrive as an environment variable
 #    and must be explicit on every call -- otherwise every builder is the
 #    same actor and the ownership check collapses into mutual sabotage.
+#
+# Returns (every beads_* query below, mirroring lib/status.sh's convention):
+#   0 success (including a legitimately empty result)
+#   2 bd answered but its output could not be parsed (treated as an error,
+#     never as silence -- a parse failure that printed nothing used to read
+#     as "there is nothing", which is the exact bug bin/board shipped with
+#     when it lost status_dir and still printed a confident empty summary)
+#   3 bd itself exited nonzero (unreachable database, no beads project,
+#     etc.) -- a diagnostic naming the function and bd's exit code goes to
+#     stderr, and NOTHING is printed on stdout, so a caller can never read
+#     "bd didn't answer" as "bd said there is nothing".
 BEADS_VERDICTS='GREEN RED PARKED-LIMIT LOST'
 BEADS_COUNTS_RE='^[0-9]+ of [0-9]+$'
 BEADS_CONDITION_PREFIX='CONDITION:'
@@ -42,28 +53,58 @@ beads_valid_counts() { [[ "${1-}" =~ $BEADS_COUNTS_RE ]]; }
 
 # `bd show --json` returns a LIST on this version; every parser below
 # normalises with `d[0] if isinstance(d,list) else d` rather than assuming.
-beads_issue_status() { # <issue> -> status | empty
-  beads_hub show "${1-}" --json 2>/dev/null | python3 -c '
+beads_issue_status() { # <issue> -> status | 0 ok | 2 parse failure | 3 bd failure
+  local id="${1-}" out rc
+  out="$(beads_hub show "$id" --json 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_issue_status: bd show %s failed (exit %s)\n' "$id" "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | python3 -c '
 import json,sys
-try: d=json.load(sys.stdin)
-except Exception: sys.exit(0)
-r=d[0] if isinstance(d,list) else d
-print(r.get("status",""))
+try:
+    d=json.load(sys.stdin)
+    r=d[0] if isinstance(d,list) else d
+    print(r.get("status",""))
+except Exception:
+    sys.exit(2)
 '
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_issue_status: could not parse bd show %s output (exit %s)\n' "$id" "$rc" >&2
+    return "$rc"
+  fi
 }
 
-beads_round() { # <issue> -> round number, 0 when unstamped
-  local v
-  v="$(beads_hub show "${1-}" --json 2>/dev/null | python3 -c '
+# Particular care here: 0 is a MEANINGFUL value (an unstamped step), and
+# bin/verdict compares it against BEADS_ROUND_CAP. A version that printed 0
+# on failure (the brief's own draft did) would read a database failure as
+# "round 0" and the lane would never park -- the exact silent-healthy shape
+# ruling 10 fixed in beads_stale. On failure this prints NOTHING and
+# returns nonzero; only a successfully parsed round, stamped or not, ever
+# prints a number.
+beads_round() { # <issue> -> round number | 0 ok | 2 parse failure | 3 bd failure
+  local id="${1-}" out rc
+  out="$(beads_hub show "$id" --json 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_round: bd show %s failed (exit %s)\n' "$id" "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | python3 -c '
 import json,sys
-try: d=json.load(sys.stdin)
-except Exception: print(0); sys.exit(0)
-r=d[0] if isinstance(d,list) else d
-m=r.get("metadata") or {}
-try: print(int(m.get("round",0)))
-except Exception: print(0)
-')"
-  printf '%s\n' "${v:-0}"
+try:
+    d=json.load(sys.stdin)
+    r=d[0] if isinstance(d,list) else d
+    m=r.get("metadata") or {}
+    print(int(m.get("round",0)))
+except Exception:
+    sys.exit(2)
+'
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_round: could not parse bd show %s output (exit %s)\n' "$id" "$rc" >&2
+    return "$rc"
+  fi
 }
 
 # Measured (ruling 11): `bd ready --json` rows carry NO `assignee` field at
@@ -75,18 +116,38 @@ except Exception: print(0)
 # beads_gate_ready below, where fact 12 measured bd does NOT do the
 # equivalent exclusion and the filter is load-bearing (covered in Task 10,
 # not here). Both lines stay as defensive belt-and-suspenders against this
-# command's own json shape, not as the dedupe mechanism.
-beads_dispatchable() { # -> <id>\t<title> per dispatchable step
-  beads_hub ready --json 2>/dev/null | python3 -c '
+# command's own json shape, not as the dedupe mechanism. The actual monitor
+# for a regression in bd's own exclusion behaviour is
+# test/unit/beads.test.sh's "bd ready itself excludes the claimed step from
+# its own output" assertion, which reads bd's raw JSON directly, bypassing
+# this filter entirely -- a filter you keep and a regression you watch for
+# through that same filter's output are mutually exclusive, because the
+# filter would quietly absorb the exact regression the monitor exists to
+# catch.
+beads_dispatchable() { # -> <id>\t<title> per dispatchable step | 0 ok | 2 parse failure | 3 bd failure
+  local out rc
+  out="$(beads_hub ready --json 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_dispatchable: bd ready failed (exit %s)\n' "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | python3 -c '
 import json,sys
-try: d=json.load(sys.stdin)
-except Exception: sys.exit(0)
-rows = d if isinstance(d,list) else d.get("issues",[])
-for r in rows:
-    if r.get("status")!="open": continue
-    if r.get("assignee"): continue
-    print("%s\t%s" % (r.get("id",""), r.get("title","")))
+try:
+    d=json.load(sys.stdin)
+    rows = d if isinstance(d,list) else d.get("issues",[])
+    for r in rows:
+        if r.get("status")!="open": continue
+        if r.get("assignee"): continue
+        print("%s\t%s" % (r.get("id",""), r.get("title","")))
+except Exception:
+    sys.exit(2)
 '
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_dispatchable: could not parse bd ready output (exit %s)\n' "$rc" >&2
+    return "$rc"
+  fi
 }
 
 # THE load-bearing filter is `status!="open"`. Fact 12: `bd mol ready
@@ -97,20 +158,37 @@ for r in rows:
 # removes it from this list. Without it the hub would dispatch the same
 # audit on every poll. The `assignee` check below is kept for the same
 # reason as beads_dispatchable's (ruling 11): measured, `ready_step` carries
-# no `assignee` field either, so this line is inert, never the guard.
-beads_gate_ready() { # -> <molecule>\t<step>\t<gate>\t<close_reason>
-  beads_hub mol ready --gated --json 2>/dev/null | python3 -c '
+# no `assignee` field either, so this line is inert, never the guard. (This
+# filter's own regression monitor belongs in beads-compose.test.sh, Task 10,
+# for the same reason beads_dispatchable's lives in this file's test: a
+# filter and the assertion watching for bd regressing out from under it
+# cannot be the same assertion.)
+beads_gate_ready() { # -> <molecule>\t<step>\t<gate>\t<close_reason> | 0 ok | 2 parse failure | 3 bd failure
+  local out rc
+  out="$(beads_hub mol ready --gated --json 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_gate_ready: bd mol ready --gated failed (exit %s)\n' "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | python3 -c '
 import json,sys
-try: d=json.load(sys.stdin)
-except Exception: sys.exit(0)
-for m in (d.get("molecules") or []):
-    step = m.get("ready_step") or {}
-    if step.get("status")!="open": continue
-    if step.get("assignee"): continue
-    g = m.get("closed_gate") or {}
-    print("%s\t%s\t%s\t%s" % (m.get("molecule_id",""), step.get("id",""),
-                              g.get("id",""), g.get("close_reason","")))
+try:
+    d=json.load(sys.stdin)
+    for m in (d.get("molecules") or []):
+        step = m.get("ready_step") or {}
+        if step.get("status")!="open": continue
+        if step.get("assignee"): continue
+        g = m.get("closed_gate") or {}
+        print("%s\t%s\t%s\t%s" % (m.get("molecule_id",""), step.get("id",""),
+                                  g.get("id",""), g.get("close_reason","")))
+except Exception:
+    sys.exit(2)
 '
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_gate_ready: could not parse bd mol ready --gated output (exit %s)\n' "$rc" >&2
+    return "$rc"
+  fi
 }
 
 # The claim and the spawn are not atomic (spec 4.3.1): a spawn that fails
@@ -125,43 +203,76 @@ for m in (d.get("molecules") or []):
 # spawn-failure case this function exists to catch -- the step reads as
 # healthy work forever, since nothing ever heartbeats it to produce an
 # expiry to compare against. Both cases are reported stale here.
-beads_stale() { # -> <id>\t<assignee> per in_progress step with no live lease
-  beads_hub list --status in_progress --json 2>/dev/null | python3 -c '
+#
+# This is also the function where a swallowed bd failure is worst (Critical
+# 2): reading "bd did not answer" as "no stuck steps" is the single worst
+# false negative this design has, since making a failed spawn visible is
+# this function's entire reason to exist. It gets the same fail-closed
+# treatment as every other query here: bd's own exit code is captured
+# before any python runs, and a parse failure is an error (exit 2), never
+# silence.
+beads_stale() { # -> <id>\t<assignee> per in_progress step with no live lease | 0 ok | 2 parse failure | 3 bd failure
+  local out rc
+  out="$(beads_hub list --status in_progress --json 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_stale: bd list --status in_progress failed (exit %s)\n' "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | python3 -c '
 import json,sys,datetime
 now = datetime.datetime.now(datetime.timezone.utc)
-try: d=json.load(sys.stdin)
-except Exception: sys.exit(0)
-rows = d if isinstance(d,list) else d.get("issues",[])
-for r in rows:
-    l = r.get("lease_expires_at")
-    stale = False
-    if not l:
-        stale = True
-    else:
-        try: exp = datetime.datetime.fromisoformat(str(l).replace("Z","+00:00"))
-        except Exception: exp = None
-        if exp is not None and exp < now:
+try:
+    d=json.load(sys.stdin)
+    rows = d if isinstance(d,list) else d.get("issues",[])
+    for r in rows:
+        l = r.get("lease_expires_at")
+        stale = False
+        if not l:
             stale = True
-    if stale:
-        print("%s\t%s" % (r.get("id",""), r.get("assignee","")))
+        else:
+            try: exp = datetime.datetime.fromisoformat(str(l).replace("Z","+00:00"))
+            except Exception: exp = None
+            if exp is not None and exp < now:
+                stale = True
+        if stale:
+            print("%s\t%s" % (r.get("id",""), r.get("assignee","")))
+except Exception:
+    sys.exit(2)
 '
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_stale: could not parse bd list --status in_progress output (exit %s)\n' "$rc" >&2
+    return "$rc"
+  fi
 }
 
-beads_deferred() { # -> <id>\t<title>\t<condition>  (condition empty when absent)
-  beads_hub list --status deferred --json 2>/dev/null | \
-  PREFIX="$BEADS_CONDITION_PREFIX" python3 -c '
+beads_deferred() { # -> <id>\t<title>\t<condition> (condition empty when absent) | 0 ok | 2 parse failure | 3 bd failure
+  local out rc
+  out="$(beads_hub list --status deferred --json 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_deferred: bd list --status deferred failed (exit %s)\n' "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | PREFIX="$BEADS_CONDITION_PREFIX" python3 -c '
 import json,os,sys
 prefix = os.environ.get("PREFIX","CONDITION:")
-try: d=json.load(sys.stdin)
-except Exception: sys.exit(0)
-rows = d if isinstance(d,list) else d.get("issues",[])
-for r in rows:
-    cond = ""
-    for line in (r.get("description") or "").splitlines():
-        line = line.strip()
-        if line.startswith(prefix):
-            cond = line[len(prefix):].strip()
-            break
-    print("%s\t%s\t%s" % (r.get("id",""), r.get("title",""), cond))
+try:
+    d=json.load(sys.stdin)
+    rows = d if isinstance(d,list) else d.get("issues",[])
+    for r in rows:
+        cond = ""
+        for line in (r.get("description") or "").splitlines():
+            line = line.strip()
+            if line.startswith(prefix):
+                cond = line[len(prefix):].strip()
+                break
+        print("%s\t%s\t%s" % (r.get("id",""), r.get("title",""), cond))
+except Exception:
+    sys.exit(2)
 '
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_deferred: could not parse bd list --status deferred output (exit %s)\n' "$rc" >&2
+    return "$rc"
+  fi
 }

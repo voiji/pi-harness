@@ -28,6 +28,20 @@ done
 HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/beads.sh"
 
+# Critical 2: capture beads_deferred's own exit code BEFORE consuming its
+# output. A `done < <(beads_deferred)` process substitution hides that exit
+# code from $?, which is exactly how this script would reproduce the bug
+# its own header quotes bin/board for: a failed backend call read as "there
+# is nothing", printing a confident "0 parked, 0 without a condition" for a
+# database it never actually reached. On failure this prints the
+# diagnostic lib/beads.sh already wrote to stderr and exits nonzero WITHOUT
+# ever printing a parked-count summary it could not compute.
+DEFERRED="$(beads_deferred)"; rc=$?
+if [ "$rc" -ne 0 ]; then
+  printf 'parked: could not read the deferred board (beads_deferred exit %s)\n' "$rc" >&2
+  exit 3
+fi
+
 missing=0 total=0
 while IFS=$'\t' read -r id title cond; do
   [ -n "$id" ] || continue
@@ -38,7 +52,7 @@ while IFS=$'\t' read -r id title cond; do
   else
     printf '%s\t%s\t%s\n' "$id" "$title" "$cond"
   fi
-done < <(beads_deferred)
+done <<<"$DEFERRED"
 
 printf -- '--\n%s parked, %s without a condition\n' "$total" "$missing"
 # A condition that has become TRUE is the interesting case and this does not
