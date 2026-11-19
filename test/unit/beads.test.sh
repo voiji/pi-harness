@@ -277,4 +277,55 @@ assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
 assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "15" \
   "the kit holds exactly 15 ported deferred items"
 
+# ===== the hub's context carries the record =====
+# The orchestrator's context is the bottleneck, so ~1.4k tokens of prime is a
+# deliberate spend: it is how a hub that rotated accounts or lost its session
+# still knows the project's measured facts (memories are injected at prime
+# time and persist across account rotations).
+#
+# Goes red when: the append-system policy stops telling an agent how to reach
+# the record. Asserted as a positive claim that each of the three verbs an
+# agent cannot work without is named AT LEAST once -- not "exactly once": the
+# section itself names bin/parked twice (once in the reach-it list, once in
+# the deferral rule), so an "== 1" assertion would fail on correct text.
+APPEND="$ROOT/policy/APPEND_SYSTEM.md"
+for verb in "bd prime" "bd remember" "bin/parked"; do
+  VERB_COUNT="$(grep -cF "$verb" "$APPEND")"
+  assert_eq "$([ "$VERB_COUNT" -ge 1 ] && echo named || echo "absent($VERB_COUNT)")" "named" \
+    "APPEND_SYSTEM.md names '$verb' at least once"
+done
+
+# Goes red when: a builder's brief starts telling builders to prime. A
+# builder that reads the project's whole memory is a builder whose context
+# is no longer bounded -- the hub primes once per session, builders never do.
+assert_eq "$(grep -ci 'bd prime' "$ROOT/policy/BRIEF-TEMPLATE.md")" "0" \
+  "the brief template does NOT instruct a builder to prime"
+
+# --- prime-size baseline lives in a committed file, not bd kv ---
+# bd kv writes do not reach `bd export` (bd's own `backup --help` says export
+# "writes issue records to JSONL" -- kv is not an issue record), and
+# .beads/embeddeddolt/ is gitignored, so a baseline recorded only in kv would
+# vanish on a fresh clone restoring from the committed JSONL: every issue
+# would survive, every baseline would not. The baseline is therefore one
+# fact in one place, .beads/prime.baseline, committed alongside the export
+# it sits next to.
+#
+# Goes red when: bd prime's output grows past the recorded baseline without
+# anyone noticing, or the baseline file itself goes missing.
+BASELINE_FILE="$ROOT/.beads/prime.baseline"
+PRIME_NOW="$(unset PI_HARNESS_BEADS_DIR; bd -C "$ROOT" --actor hub prime 2>/dev/null | wc -c | tr -d ' ')"
+PRIME_BASE="$(grep -E '^[0-9]+$' "$BASELINE_FILE" 2>/dev/null | tail -1)"
+assert_eq "$([ -n "$PRIME_BASE" ] && echo recorded || echo missing)" "recorded" \
+  "a prime-size baseline is recorded in the committed .beads/prime.baseline"
+
+# Goes red when: `bd prime` itself goes silent (bd missing, the database
+# unreachable, or the `prime` subcommand removed) -- without this guard,
+# PRIME_NOW would read "0" and the doubling check below would pass
+# vacuously ("0 <= baseline*2" is true), reporting "bounded" on a dead
+# command instead of catching it.
+assert_eq "$([ -n "$PRIME_NOW" ] && [ "$PRIME_NOW" -ge 1 ] && echo measurable || echo "empty($PRIME_NOW)")" \
+  "measurable" "bd prime produces output at all (so the doubling check below is not a vacuous compare)"
+assert_eq "$([ -n "$PRIME_BASE" ] && [ "$PRIME_NOW" -le $((PRIME_BASE * 2)) ] && echo bounded || echo "grew($PRIME_NOW vs $PRIME_BASE)")" \
+  "bounded" "bd prime has not doubled against its recorded baseline"
+
 assert_summary

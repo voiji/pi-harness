@@ -1,0 +1,12 @@
+# Baseline byte size of `bd --actor hub prime` against this kit's database.
+#
+# Checked by test/unit/beads.test.sh: live `bd prime` output must not have
+# more than doubled against the number below. Committed here, not in `bd
+# kv`, because `bd kv` writes do not reach `bd export` and .beads/embeddeddolt/
+# is gitignored -- a kv-only baseline would not survive a fresh clone.
+#
+# Measured 2026-11-19. To refresh after a deliberate change to bd's prime
+# output or this database's shape:
+#   bd --actor hub prime | wc -c
+# and replace the number below with the result.
+5547
