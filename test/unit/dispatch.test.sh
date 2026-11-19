@@ -450,6 +450,57 @@ print(r.get("close_reason",""))')" "APPROVED 38 of 38" \
 GATED_AFTER="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated | grep -c "$G_ROOT")"
 assert_eq "$GATED_AFTER" "1" "closing the gate makes the lane gate-ready"
 
+# --- RULING 17, round 2: making the bd-recovery-surface bypasses
+# NON-PRODUCTIVE, since this script cannot make them impossible. `bd
+# gate`'s own settle-it-manually verb, and a bare `bd close` with no
+# --reason, both skip every enforcement above entirely -- so
+# beads_gate_ready's own counts-verdict check is what has to hold. Two
+# fresh lanes, because the sanctioned one above already carries a real
+# verdict and proves nothing about a gate that has none.
+BYPASS_POUR="$(beads_hub mol pour lane --var lane=bypass-resolve --json 2>/dev/null)"
+BYPASS_ROOT="$(printf '%s' "$BYPASS_POUR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["new_epic_id"])')"
+BYPASS_MAP() { printf '%s' "$BYPASS_POUR" | python3 -c "import json,sys;print(json.load(sys.stdin)['id_mapping'].get('$1',''))"; }
+BYPASS_BUILD="$(BYPASS_MAP lane.build)"; BYPASS_VERIFY="$(BYPASS_MAP lane.verify)"
+BYPASS_GATE="$(BYPASS_MAP lane.gate-audit)"
+beads_hub update "$BYPASS_BUILD" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$BYPASS_BUILD" GREEN "1 of 1" >/dev/null 2>&1
+beads_hub update "$BYPASS_VERIFY" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$BYPASS_VERIFY" GREEN "1 of 1" >/dev/null 2>&1
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit-assign "$BYPASS_GATE" auditor >/dev/null 2>&1
+beads_as gated gate resolve "$BYPASS_GATE" >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$BYPASS_GATE")" "closed" \
+  "the settle-it-manually bypass really did close the gate (so the exclusion below is not vacuous)"
+BYPASS_RESOLVE_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated 2>/dev/null)"
+assert_eq "$(printf '%s' "$BYPASS_RESOLVE_OUT" | grep -c "$BYPASS_ROOT")" "0" \
+  "a gate closed via bd gate's settle-it-manually verb (no close_reason at all) is EXCLUDED from gated"
+
+BARE_POUR="$(beads_hub mol pour lane --var lane=bypass-bare --json 2>/dev/null)"
+BARE_ROOT="$(printf '%s' "$BARE_POUR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["new_epic_id"])')"
+BARE_MAP() { printf '%s' "$BARE_POUR" | python3 -c "import json,sys;print(json.load(sys.stdin)['id_mapping'].get('$1',''))"; }
+BARE_BUILD="$(BARE_MAP lane.build)"; BARE_VERIFY="$(BARE_MAP lane.verify)"
+BARE_GATE="$(BARE_MAP lane.gate-audit)"
+beads_hub update "$BARE_BUILD" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$BARE_BUILD" GREEN "1 of 1" >/dev/null 2>&1
+beads_hub update "$BARE_VERIFY" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$BARE_VERIFY" GREEN "1 of 1" >/dev/null 2>&1
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit-assign "$BARE_GATE" auditor >/dev/null 2>&1
+beads_as auditor close "$BARE_GATE" >/dev/null 2>&1
+assert_eq "$(beads_hub show "$BARE_GATE" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(r.get("close_reason",""))')" "Closed" \
+  "a bare bd close with no --reason really does default to the literal string Closed (so the exclusion below is not vacuous)"
+BARE_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated 2>/dev/null)"
+assert_eq "$(printf '%s' "$BARE_OUT" | grep -c "$BARE_ROOT")" "0" \
+  "a gate closed with bd's own default reason 'Closed' (no counts verdict) is EXCLUDED from gated"
+
+# The properly-closed lane IS surfaced -- GATED_AFTER above already proved
+# this; restated here, in the same block as the two exclusions, as the
+# positive half of the same claim (a withheld lane is not what "excluded"
+# means here -- a real verdict still gets through).
+assert_eq "$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated 2>/dev/null | grep -c "$G_ROOT")" "1" \
+  "a gate closed through the sanctioned path (a real counts verdict) IS surfaced by gated"
+
 # THE DEDUPE. Fact 12: bd does NOT drop a molecule whose ready step is
 # claimed, so without beads_gate_ready's filter the hub re-dispatches this
 # audit on every poll, forever. Same absence-pass risk as GATED_BEFORE

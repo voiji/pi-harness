@@ -52,18 +52,32 @@ set -uo pipefail
 #      close` directly with whatever actor name it likes; only layer 1 is
 #      unbypassable that way.
 #
-# KNOWN GAP, same class as the --force sentence below: `bd gate resolve
-# <id>` is a SEPARATE code path from `bd close` and does NOT run the
-# ownership check at all -- measured, the builder actor closes an
-# auditor-claimed gate via `bd gate resolve` with rc=0, no refusal, no
-# different text, nothing. Layer 1 above stops `close`/`assign`/`update
-# --assignee`/`unclaim`; it does not stop `gate resolve`. This is bd's own
-# recovery surface, not something to engineer around in this script --
-# named here as a condition, not fixed, per task-8-report.md. (`bd
-# reclaim`, by contrast, measured SAFE: it only touches issues with an
-# actually-expired lease, and a claimed gate never has one at all --
-# `bd reclaim --id <gate>` and the no-arg sweep form both report "No stale
-# leases to reclaim" and leave the gate's assignee/status untouched.)
+# THREE THINGS, named separately so this comment claims no more than the
+# code delivers (three defects in this plan were false comments, not false
+# code):
+#   WHAT BD ITSELF ENFORCES -- ownership on `close`, `assign`, `update
+#     --assignee`, and `unclaim`, once an issue is CLAIMED (in_progress),
+#     not merely assigned. That is layer 1 above.
+#   WHAT THIS KIT ENFORCES -- the builder-lookup check in `audit` (layer 2
+#     above), AND a third defense in `beads_gate_ready` (lib/beads.sh): a
+#     molecule is surfaced by `gated` only when its gate's close_reason
+#     carries a valid counts verdict ("<word> N of M"). This does not stop
+#     a bypass from writing to the database -- it makes that write
+#     NON-PRODUCTIVE, the round-cap-fix shape: the hub never dispatches a
+#     lane whose gate carries no verdict.
+#   WHAT REMAINS BYPASSABLE -- bd's own recovery surfaces. Its gate
+#     subcommand has a verb for manually settling one that is a SEPARATE
+#     code path from `close` and skips the ownership check entirely
+#     (measured: the builder settles an auditor-claimed gate this way with
+#     rc=0, and the closer is recorded NOWHERE afterward -- close_reason,
+#     actor and closed_by are all absent, so it is not even traceable).
+#     Its force-override flags on close/assign/init are the same shape.
+#     Neither is fixed here -- stopping a determined actor from writing to
+#     the database is not this script's job -- both are named as
+#     conditions, per task-8-report.md, because the defense right above is
+#     what makes them non-productive rather than impossible. (`bd reclaim`,
+#     by contrast, measured SAFE for this gap: it only touches issues with
+#     an actually-expired lease, and a claimed gate never has one at all.)
 #
 # Resolve this script's real location so it works when symlinked onto PATH
 # by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not

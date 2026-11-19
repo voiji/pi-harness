@@ -216,15 +216,46 @@ except Exception:
 # honors is not this kit's call to make, and belt-and-suspenders here costs
 # nothing. Task 10's monitor for this filter (beads-compose.test.sh) should
 # read this note before assuming either line is the sole guard.
+# RULING 17, round 2. bd's own `gate` subcommand has a `resolve` verb that
+# is a SEPARATE code path from `close` and skips bd's ownership check
+# entirely (measured: the builder resolves an auditor-claimed gate, rc=0,
+# and the closer is recorded NOWHERE -- close_reason, actor and closed_by
+# are all absent afterward, so the bypass is not even traceable after the
+# fact). bd's force-override flags on close/assign/init are the same shape.
+# Neither is prevented here -- that would mean stopping a determined actor
+# from writing to the database, which this script cannot do. Instead the
+# write is made NON-PRODUCTIVE, the same shape as the round-cap fix in
+# bin/verdict: a molecule is surfaced below only when its gate's
+# close_reason carries a valid counts verdict. Settling a gate through
+# bd's gate subcommand's own verb for it leaves close_reason absent; a
+# bare `bd close` with no --reason leaves it at bd's
+# own default, the literal string "Closed"; neither contains an "N of M"
+# count, so neither gets its lane dispatched. Only the sanctioned path
+# (`bin/lanes audit`, which always writes "<word> <counts>") produces a
+# close_reason this function will surface. A withheld molecule is not
+# silent: a diagnostic naming the gate id and the actual close_reason goes
+# to stderr, which is where a hub polling `bin/lanes gated` can see it --
+# chosen over a separate row class because this function's contract is
+# already "one row per gate-ready molecule", and the fields a withheld
+# molecule has are exactly the fields that make it NOT one.
 beads_gate_ready() { # -> <molecule>\t<step>\t<gate>\t<close_reason> | 0 ok | 2 parse failure | 3 bd failure
-  local out rc
+  local out rc bare_counts_re
   out="$(beads_hub mol ready --gated --json 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     printf 'beads_gate_ready: bd mol ready --gated failed (exit %s)\n' "$rc" >&2
     return 3
   fi
-  printf '%s' "$out" | python3 -c '
-import json,sys
+  # One fact, one place: reuse BEADS_COUNTS_RE's own pattern text rather
+  # than writing a second regex that could drift from it. BEADS_COUNTS_RE
+  # is anchored (^...$) for beads_valid_counts' own full-string use; the
+  # anchors are stripped here because a gate's close_reason also carries
+  # the verdict WORD before the counts (e.g. "APPROVED 38 of 38"), so this
+  # needs a SEARCH for the counts substring, not a full-string match.
+  bare_counts_re="${BEADS_COUNTS_RE#^}"
+  bare_counts_re="${bare_counts_re%\$}"
+  printf '%s' "$out" | COUNTS_RE="$bare_counts_re" python3 -c '
+import json,os,re,sys
+counts_re = os.environ["COUNTS_RE"]
 try:
     d=json.load(sys.stdin)
     for m in (d.get("molecules") or []):
@@ -232,8 +263,15 @@ try:
         if step.get("status")!="open": continue
         if step.get("assignee"): continue
         g = m.get("closed_gate") or {}
+        reason = g.get("close_reason") or ""
+        if not re.search(counts_re, reason):
+            sys.stderr.write(
+                "beads_gate_ready: gate %s closed with no valid counts verdict (close_reason=%r); withholding molecule %s\n"
+                % (g.get("id",""), reason, m.get("molecule_id",""))
+            )
+            continue
         print("%s\t%s\t%s\t%s" % (m.get("molecule_id",""), step.get("id",""),
-                                  g.get("id",""), g.get("close_reason","")))
+                                  g.get("id",""), reason))
 except Exception:
     sys.exit(2)
 '

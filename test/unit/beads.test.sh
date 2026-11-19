@@ -499,4 +499,25 @@ FORCE_HITS="$(cd "$ROOT" && grep -rlF -- '--force' bin lib 2>/dev/null | wc -l |
 assert_eq "$FORCE_HITS" "0" \
   "no source file in the kit passes --force to any bd call (close and bd init forbid it outright)"
 
+# --- RULING 17, round 2: no source file in the kit calls `bd gate`'s
+# resolve verb ---
+# Goes red when: any future edit adds a call to that verb anywhere under
+# bin/ or lib/. Measured (task-8-report.md): it is a SEPARATE code path
+# from `bd close` that skips bd's ownership check entirely, and the closer
+# is recorded nowhere afterward -- not even close_reason. This kit's own
+# beads_gate_ready withholds a molecule whose gate shows the fingerprint of
+# that bypass (no valid counts verdict in close_reason); this kit's own
+# sources must never use the bypass that withholding exists to defend
+# against. Same spirit as the --force lint above, scoped to the literal
+# two-word invocation (lowercase, one space) rather than to "gate" alone,
+# since "gate" by itself appears throughout this file's own vocabulary
+# (gate-ready, audit gate, ...) and would make the scan noisy without
+# making it any more honest. Reuses the SCAN_REACHED guard established by
+# the --force lint immediately above -- same ROOT, same bin/lib dirs, same
+# run, so a second "did this grep even reach anything" assertion here
+# would just repeat that one's own fact.
+GATE_RESOLVE_HITS="$(cd "$ROOT" && grep -rlF -- 'gate resolve' bin lib 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "$GATE_RESOLVE_HITS" "0" \
+  "no source file in the kit calls bd gate's resolve verb (the ownership-check bypass beads_gate_ready defends against)"
+
 assert_summary
