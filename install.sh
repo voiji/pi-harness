@@ -82,11 +82,18 @@ fi
 # way this design could be a regression. `bd hooks install` chains a
 # pre-commit hook; the export refresh rides on it.
 if [ -d "$ROOT/.beads" ] && [ -z "${PI_HARNESS_SKIP_BEADS_HOOKS:-}" ]; then
-  ( cd "$ROOT" && bd hooks install >/dev/null 2>&1 ) || true
+  ( cd "$ROOT" && bd --actor hub hooks install >/dev/null 2>&1 ) || true
   HOOK="$ROOT/.git/hooks/pre-commit"
   if [ -f "$HOOK" ] && ! grep -q 'pi-harness export refresh' "$HOOK"; then
-    printf '\n# pi-harness export refresh\nbd export > "%s/.beads/export.jsonl" 2>/dev/null && git add "%s/.beads/export.jsonl" || true\n' \
-      "$ROOT" "$ROOT" >> "$HOOK"
+    # Review finding (Important 4): swallowing bd's own stderr and falling
+    # back to `|| true` let a missing/erroring bd through with a stale
+    # export and NO signal. This must stay non-blocking (a repo that
+    # cannot be committed without bd installed is worse), but it must be
+    # loud: bd's own error text is no longer redirected away, and on
+    # failure a warning naming the file is printed to stderr before the
+    # commit is let through.
+    printf '\n# pi-harness export refresh\nbd --actor hub export > "%s/.beads/export.jsonl" && git add "%s/.beads/export.jsonl" || echo "warning: pi-harness export refresh failed; %s/.beads/export.jsonl may be stale" >&2\n' \
+      "$ROOT" "$ROOT" "$ROOT" >> "$HOOK"
     echo "pre-commit export refresh installed"
   fi
 fi
