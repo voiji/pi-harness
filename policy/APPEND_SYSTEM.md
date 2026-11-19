@@ -31,16 +31,19 @@ orchestrator and builder alike, so which part applies depends on which one
 you are — determine that from how you were started, not from a flag:
 
 **If you were handed a brief, you are a builder.** Your brief is your
-context; that is the whole point of a bounded lane. Do **not** run `bd
-prime`, do **not** poll `bd ready` / `bin/lanes` for other work, and do
-**not** `bd defer` anything — that is the orchestrator's job, and doing it
-yourself means reading context you were never scoped to carry.
+context; that is the whole point of a bounded lane.
+
+- Do **not** run `bd prime`.
+- Do **not** poll `bd ready` or `bin/lanes` for other work.
+- Do **not** `bd defer` anything.
+
+That is the orchestrator's job, and doing it yourself means reading
+context you were never scoped to carry.
 
 **If you are orchestrating (no brief — you are the one dispatching
 lanes),** this is for you:
 
-- `bd prime` — the workflow context. Run it **once** at the start of a
-  session, never per task.
+- `bd prime` — the workflow context. Run it **once** per session, never per task.
 - `bd ready` — what is dispatchable now. `bin/lanes` is the orchestrator's
   view; `bin/parked` is the deferred board.
 - A deferral names a **condition**, never a plan. `bd defer` an issue whose

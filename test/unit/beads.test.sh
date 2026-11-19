@@ -295,24 +295,35 @@ for verb in "bd prime" "bd remember" "bin/parked"; do
     "APPEND_SYSTEM.md names '$verb' at least once"
 done
 
-# --- the section is delivered to every session, so it must self-select ---
+# --- the section is delivered to every session, so the RULE (not just the
+# role vocabulary) must hold for both sides ---
 # install.sh symlinks APPEND_SYSTEM.md into the account-level agent dir, so
 # it reaches every pi session via --append-system-prompt -- orchestrator
-# and builder alike -- with no delivery-side flag distinguishing them. If
-# the text said only "run bd prime once at the start of a session" with no
-# role condition, a builder reading it has no signal the line does not
-# apply to it; that is exactly the unbounded-context failure the hub/
-# builder split exists to prevent.
+# and builder alike -- with no delivery-side flag distinguishing them.
 #
-# Goes red when: the role condition is dropped from either side -- the
-# text stops naming the brief-holder (builder) case, or stops naming the
-# orchestrator case it is conditioned against. A mention of "bd prime"
-# alone is not this claim; this checks the section actually distinguishes
-# who may act on it.
-BUILDER_NAMED="$(grep -ciF 'handed a brief' "$APPEND")"
-ORCH_NAMED="$(grep -ciF 'orchestrating' "$APPEND")"
-assert_eq "$([ "$BUILDER_NAMED" -ge 1 ] && [ "$ORCH_NAMED" -ge 1 ] && echo named-both || echo "missing(builder=$BUILDER_NAMED,orch=$ORCH_NAMED)")" \
-  "named-both" "APPEND_SYSTEM.md names the brief-holder case alongside the orchestrator case"
+# An earlier version of this assertion checked only that the trigger words
+# "handed a brief" and "orchestrating" occurred somewhere in the file. A
+# reviewer rewrote the section to invert the obligation -- "whether you
+# were handed a brief or not, feel free to run `bd prime` ... everyone
+# benefits from orchestrating-style visibility" -- which keeps both trigger
+# words verbatim while saying the opposite of the rule, and that version
+# of the assertion stayed green. Presence of a role label is not presence
+# of the restriction tied to it.
+#
+# This checks the actual prohibition/instruction bytes instead: that the
+# builder clause carries the literal "Do **not** run `bd prime`." sentence
+# (not merely the word "builder" or "handed a brief"), and that the
+# orchestrator clause still carries its "run it **once** per session"
+# instruction. Both are matched with grep -F against the real file bytes.
+#
+# Goes red when: the builder-side prohibition on `bd prime` is weakened,
+# removed, or inverted into an invitation -- OR the orchestrator-side
+# once-per-session instruction is removed. Does NOT go red on a wording
+# change elsewhere in the section that leaves both exact sentences intact.
+BUILDER_PROHIBITS_PRIME="$(grep -cF 'Do **not** run `bd prime`' "$APPEND")"
+ORCH_PRIMES_ONCE="$(grep -cF 'Run it **once** per session' "$APPEND")"
+assert_eq "$([ "$BUILDER_PROHIBITS_PRIME" -ge 1 ] && [ "$ORCH_PRIMES_ONCE" -ge 1 ] && echo rule-intact || echo "missing(builder=$BUILDER_PROHIBITS_PRIME,orch=$ORCH_PRIMES_ONCE)")" \
+  "rule-intact" "the builder's bd-prime prohibition and the orchestrator's once-per-session rule are both present in the section's actual bytes, not just the role labels"
 
 # Goes red when: a builder's brief starts telling builders to prime. A
 # builder that reads the project's whole memory is a builder whose context
