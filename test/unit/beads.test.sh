@@ -80,4 +80,107 @@ assert_eq "$([ -n "$DB_N" ] && [ "$DB_N" -ge 1 ] && echo countable || echo "unco
 assert_eq "$(cd "$ROOT" && bd --actor hub export 2>/dev/null | diff -q - .beads/export.jsonl >/dev/null && echo identical || echo stale)" \
   "identical" "the committed export is byte-identical to the live database"
 
+# ===== lib/beads.sh =====
+. "$ROOT/lib/beads.sh"
+
+# --- addressing never falls back to the caller's cwd ---
+# Goes red when: beads_dir() starts honouring $PWD. That fallback is the one
+# mistake that would write harness state into whatever database a lane
+# worktree happens to sit above -- the reason spec 2.1 does not rely on
+# bd's own worktree resolution (fact 1) even though it exists.
+assert_eq "$(PI_HARNESS_BEADS_DIR="$FIX/elsewhere" beads_dir)" "$FIX/elsewhere" \
+  "beads_dir honours the override"
+assert_eq "$(cd "$FIX" && unset PI_HARNESS_BEADS_DIR; beads_dir)" "$ROOT" \
+  "beads_dir defaults to the kit root, NOT the caller's cwd"
+
+# --- the vocabulary is closed, and counts carry a denominator ---
+beads_valid_verdict GREEN;        assert_status 0 $? "GREEN is a verdict"
+beads_valid_verdict PARKED-LIMIT; assert_status 0 $? "PARKED-LIMIT is a verdict"
+beads_valid_verdict PASSED;       assert_status 1 $? "PASSED is not in the vocabulary"
+beads_valid_counts "38 of 38";    assert_status 0 $? "counts with a denominator are valid"
+beads_valid_counts "38";          assert_status 1 $? "a bare count is refused (no denominator)"
+beads_valid_counts "38/38";       assert_status 1 $? "the slash form is refused"
+beads_valid_counts "exit 0";      assert_status 1 $? "an exit code is not counts"
+
+# --- one rig, reused: bd init costs ~5s (fact 29) ---
+RIG="$FIX/rig"; mkdir -p "$RIG"
+( cd "$RIG" && git init -q . && git config user.email r@e.com && git config user.name rig \
+    && bd init --prefix rig >/dev/null 2>&1 )
+mkdir -p "$RIG/.beads/formulas"
+cp "$ROOT/.beads/formulas/lane.formula.toml" "$RIG/.beads/formulas/"
+export PI_HARNESS_BEADS_DIR="$RIG"
+assert_eq "$(beads_hub count 2>/dev/null | tr -dc '0-9')" "0" \
+  "the rig starts empty (so later counts measure this file's own writes)"
+
+# --- deferred rows, and the CONDITION lint ---
+WITH="$(beads_hub q "parked with a condition")"
+beads_hub update "$WITH" --description "CONDITION: a measured run shows X" >/dev/null
+beads_hub defer "$WITH" >/dev/null
+WITHOUT="$(beads_hub q "parked with no condition")"
+beads_hub defer "$WITHOUT" >/dev/null
+
+assert_eq "$(beads_deferred | wc -l | tr -d ' ')" "2" \
+  "beads_deferred lists both deferred issues"
+assert_eq "$(beads_deferred | awk -F'\t' -v id="$WITH" '$1==id{print ($3!="" ? "has" : "none")}')" \
+  "has" "beads_deferred carries the condition text for a conditioned issue"
+assert_eq "$(beads_deferred | awk -F'\t' -v id="$WITHOUT" '$1==id{print ($3!="" ? "has" : "none")}')" \
+  "none" "beads_deferred reports no condition for an unconditioned issue"
+
+# Goes red when: bin/parked stops failing on an issue parked without a
+# CONDITION. A deferral with no condition is a plan in disguise -- it has no
+# way to come back -- so the lint is what makes park-with-a-condition
+# mechanical instead of a habit.
+PARKED_OUT="$(PI_HARNESS_BEADS_DIR="$RIG" bash "$ROOT/bin/parked" 2>&1)"; PARKED_RC=$?
+assert_status 1 "$PARKED_RC" "bin/parked exits 1 when a deferred issue has no CONDITION"
+assert_eq "$(printf '%s' "$PARKED_OUT" | grep -c "$WITHOUT")" "1" \
+  "bin/parked names the offending issue"
+
+beads_hub update "$WITHOUT" --description "CONDITION: the other thing happens" >/dev/null
+PARKED_OUT2="$(PI_HARNESS_BEADS_DIR="$RIG" bash "$ROOT/bin/parked" 2>&1)"; PARKED_RC2=$?
+assert_status 0 "$PARKED_RC2" "bin/parked exits 0 once every deferred issue has a CONDITION"
+assert_eq "$(printf '%s\n' "$PARKED_OUT2" | awk -F'\t' 'NF==3' | wc -l | tr -d ' ')" "2" \
+  "bin/parked prints one row per deferred issue"
+
+# --- the dedupe filters ---
+# Goes red when: bd ready stops excluding a claimed step from its OWN
+# output (fact 20). Measured (Task 2 Step 6 mutation): this assertion does
+# NOT exercise beads_dispatchable's own status/assignee filter -- bd ready
+# already removes the row before that python ever runs, so stripping both
+# `continue`s there reddens nothing. beads_gate_ready's identical-looking
+# filter is different: fact 12 measured that bd does NOT exclude a claimed
+# molecule from `mol ready --gated`, so that filter IS load-bearing and
+# without it the hub would re-dispatch the same audit on every poll. This
+# suite does not cover beads_gate_ready directly; that assertion belongs in
+# beads-compose.test.sh (Task 10), per the brief.
+D1="$(beads_hub q "dispatchable one")"
+assert_eq "$(beads_dispatchable | awk -F'\t' -v id="$D1" '$1==id{print "listed"}')" "listed" \
+  "an open unassigned step is dispatchable"
+beads_hub update "$D1" --status in_progress --assignee lane1 >/dev/null
+assert_eq "$(beads_dispatchable | awk -F'\t' -v id="$D1" '$1==id{print "listed"}')" "" \
+  "a claimed step is NOT dispatchable"
+assert_eq "$(beads_issue_status "$D1")" "in_progress" \
+  "beads_issue_status reports the claimed status"
+assert_eq "$(beads_round "$D1")" "0" "an unstamped step reports round 0"
+beads_hub update "$D1" --set-metadata round=2 >/dev/null
+assert_eq "$(beads_round "$D1")" "2" "beads_round reads the stamped round"
+
+# --- ruling 10: an in_progress row with NO LEASE AT ALL is stale ---
+# Goes red when: beads_stale stops reporting a step the hub claimed with
+# `bd update --status in_progress` where the spawn then failed before any
+# sidecar ever ran `bd heartbeat`. Measured: a lease exists only after
+# heartbeat runs, so `bd update --status in_progress` alone grants NO
+# lease -- lease_expires_at is absent. A no-lease row and an expired-lease
+# row are the same fact: nothing is holding the lease. The no-lease case
+# is the exact spawn-failure state spec 4.3.1 requires to be visible; a
+# version of this function that required a lease to exist before checking
+# whether it expired would read that case as healthy work.
+NOLEASE="$(beads_hub q "claimed but never heartbeated")"
+beads_hub update "$NOLEASE" --status in_progress --assignee staleactor >/dev/null
+assert_eq "$(beads_stale | awk -F'\t' -v id="$NOLEASE" '$1==id{print "listed"}')" "listed" \
+  "an in_progress step with no lease at all is reported stale"
+beads_as staleactor heartbeat "$NOLEASE" >/dev/null 2>&1
+assert_status 0 $? "staleactor's heartbeat call itself succeeds (else the next line proves nothing)"
+assert_eq "$(beads_stale | awk -F'\t' -v id="$NOLEASE" '$1==id{print "listed"}')" "" \
+  "the same step is no longer stale once its holder has heartbeated"
+
 assert_summary

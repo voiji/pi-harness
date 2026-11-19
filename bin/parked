@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -uo pipefail
+# The deferred board, and the lint that gives it teeth. Port of pdfleap's
+# scripts/check-parked-items.mjs (`bun run check:parked`), which read
+# markdown; this reads the database instead.
+#
+# A deferral names a CONDITION, never a plan. An issue parked without one
+# has no way to come back, so it is a plan in disguise and this exits
+# nonzero naming it. That is the difference between a rule and a habit.
+#
+# Resolve this script's real location so it works when symlinked onto PATH
+# by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not
+# exist. Measured through a symlink before this fix: bin/lane and
+# bin/dispatch printed "No such file or directory" for every lib they
+# source, and bin/board was worse -- it lost status_dir and still printed
+# a confident "0 lanes: 0 green, 0 red, ..." summary, an empty board that
+# reads as a real one. This block is a copy of pi-acct's; it cannot move
+# to lib/ because it is what finds lib/. test/unit/pi-acct.test.sh asserts
+# every copy stays identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+. "$HERE/../lib/beads.sh"
+
+missing=0 total=0
+while IFS=$'\t' read -r id title cond; do
+  [ -n "$id" ] || continue
+  total=$((total+1))
+  if [ -z "$cond" ]; then
+    missing=$((missing+1))
+    printf '%s\t%s\tNO CONDITION\n' "$id" "$title"
+  else
+    printf '%s\t%s\t%s\n' "$id" "$title" "$cond"
+  fi
+done < <(beads_deferred)
+
+printf -- '--\n%s parked, %s without a condition\n' "$total" "$missing"
+# A condition that has become TRUE is the interesting case and this does not
+# detect it: conditions are prose, and mechanically evaluating them is out of
+# scope. This lint only guarantees every parked item HAS a way back.
+[ "$missing" -eq 0 ]
