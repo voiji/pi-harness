@@ -54,30 +54,53 @@ set -uo pipefail
 #
 # THREE THINGS, named separately so this comment claims no more than the
 # code delivers (three defects in this plan were false comments, not false
-# code):
-#   WHAT BD ITSELF ENFORCES -- ownership on `close`, `assign`, `update
-#     --assignee`, and `unclaim`, once an issue is CLAIMED (in_progress),
-#     not merely assigned. That is layer 1 above.
+# code -- round 2 of this same task caught a fourth, in this exact
+# paragraph: a force-override close was described below as "non-productive
+# the same shape as" the gate-settle-verb bypass. Measured, it is not --
+# see WHAT DEFEATS ALL OF IT):
+#   WHAT BD ITSELF ENFORCES -- ownership on an UNFORCED `close`, `assign`,
+#     `update --assignee`, or `unclaim` of an issue that is CLAIMED
+#     (in_progress), not merely assigned. That is layer 1 above.
 #   WHAT THIS KIT ENFORCES -- the builder-lookup check in `audit` (layer 2
 #     above), AND a third defense in `beads_gate_ready` (lib/beads.sh): a
 #     molecule is surfaced by `gated` only when its gate's close_reason
-#     carries a valid counts verdict ("<word> N of M"). This does not stop
-#     a bypass from writing to the database -- it makes that write
-#     NON-PRODUCTIVE, the round-cap-fix shape: the hub never dispatches a
-#     lane whose gate carries no verdict.
-#   WHAT REMAINS BYPASSABLE -- bd's own recovery surfaces. Its gate
-#     subcommand has a verb for manually settling one that is a SEPARATE
-#     code path from `close` and skips the ownership check entirely
-#     (measured: the builder settles an auditor-claimed gate this way with
-#     rc=0, and the closer is recorded NOWHERE afterward -- close_reason,
-#     actor and closed_by are all absent, so it is not even traceable).
-#     Its force-override flags on close/assign/init are the same shape.
-#     Neither is fixed here -- stopping a determined actor from writing to
-#     the database is not this script's job -- both are named as
-#     conditions, per task-8-report.md, because the defense right above is
-#     what makes them non-productive rather than impossible. (`bd reclaim`,
-#     by contrast, measured SAFE for this gap: it only touches issues with
-#     an actually-expired lease, and a claimed gate never has one at all.)
+#     ENDS WITH a valid counts verdict. This defeats the two bypasses that
+#     cannot write a conforming reason: bd's gate-settling verb (leaves
+#     close_reason absent entirely) and a bare `close` with no reason
+#     (leaves bd's own default, the literal string "Closed"). Neither gets
+#     its lane surfaced.
+#   WHAT DEFEATS ALL OF IT -- a `close` carrying bd's own force-override
+#     flag AND a forged `--reason` that happens to end in "N of M", in ONE
+#     command, by an actor the gate was never assigned to: measured, rc=0,
+#     the forged reason persists verbatim, satisfies the verdict check
+#     above, and the lane surfaces via `gated` exactly as if the real
+#     auditor had closed it. This defeats bd's own ownership check AND this
+#     kit's verdict check in the same step, because the override both skips
+#     the check and supplies whatever close_reason the caller likes. It is
+#     also untraceable after the fact the same way the gate-settling verb
+#     is: `bd history` records `Author: beads` for every entry regardless
+#     of `--actor`. Worse, it cannot be fixed afterward even by the real
+#     auditor: `bd close`/`bd update --reason` on an already-closed issue
+#     return rc=0 but silently no-op the reason field -- measured, the
+#     forged text survives a legitimate actor's attempt to overwrite it.
+#     NOT fixed here, and NOT describable as "non-productive": it is fully
+#     productive. Named as a condition, same as bd's gate-settling verb.
+#     (`bd reclaim`, by contrast, measured SAFE: it only touches issues
+#     with an actually-expired lease, and a claimed gate never has one.)
+#
+# THE THREAT MODEL THIS IS ACTUALLY DEFENDING. A builder in this kit is a
+# cooperating model following a brief, not an adversary: it never receives
+# a gate's id at all, and its task string (lib/dispatch.sh's
+# dispatch_spawn_args) names only `bin/verdict`, which has no gate-closing
+# path. Against that -- a builder that improvises past its brief, or
+# guesses an id -- all three layers above hold. Against an actor with
+# direct `bd`/shell access, none of it does, and none of it CAN: such an
+# actor could equally rewrite this very script or edit the dolt database
+# underneath it. This file is a workflow control for a cooperating model,
+# not a security boundary against an adversarial one -- a guarantee that
+# reads accurate and modest here is worth more than one that reads strong
+# and fails silently, which is exactly how this gate shipped self-certified
+# the first time.
 #
 # Resolve this script's real location so it works when symlinked onto PATH
 # by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not

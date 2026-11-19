@@ -501,6 +501,53 @@ assert_eq "$(printf '%s' "$BARE_OUT" | grep -c "$BARE_ROOT")" "0" \
 assert_eq "$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated 2>/dev/null | grep -c "$G_ROOT")" "1" \
   "a gate closed through the sanctioned path (a real counts verdict) IS surfaced by gated"
 
+# --- RULING 17, round 3: anchor the TRAILING end only ---
+# Goes red when: the counts check reverts to an unanchored search anywhere
+# in close_reason. A forced close (bd's own force-override flag) by an
+# actor the gate was never assigned to can write ANY reason text, so this
+# is the one case in this whole gate where bd's ownership check gives no
+# protection at all -- the filter below is the only thing standing between
+# a forged reason and a dispatched lane, and it must reject prose that
+# merely CONTAINS "N of M" without ENDING in it.
+PROSE_POUR="$(beads_hub mol pour lane --var lane=bypass-prose --json 2>/dev/null)"
+PROSE_ROOT="$(printf '%s' "$PROSE_POUR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["new_epic_id"])')"
+PROSE_MAP() { printf '%s' "$PROSE_POUR" | python3 -c "import json,sys;print(json.load(sys.stdin)['id_mapping'].get('$1',''))"; }
+PROSE_BUILD="$(PROSE_MAP lane.build)"; PROSE_VERIFY="$(PROSE_MAP lane.verify)"; PROSE_GATE="$(PROSE_MAP lane.gate-audit)"
+beads_hub update "$PROSE_BUILD" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$PROSE_BUILD" GREEN "1 of 1" >/dev/null 2>&1
+beads_hub update "$PROSE_VERIFY" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$PROSE_VERIFY" GREEN "1 of 1" >/dev/null 2>&1
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit-assign "$PROSE_GATE" auditor >/dev/null 2>&1
+bd -C "$DRIG" --actor sneaky close "$PROSE_GATE" \
+  --reason "random prose mentions 3 of 5 widgets unrelated" --force >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$PROSE_GATE")" "closed" \
+  "the forced close with embedded (non-trailing) counts text really did close the gate"
+PROSE_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated 2>/dev/null)"
+assert_eq "$(printf '%s' "$PROSE_OUT" | grep -c "$PROSE_ROOT")" "0" \
+  "a close_reason that merely CONTAINS N of M, without ENDING in it, is EXCLUDED from gated"
+
+# --- RULING 17, round 3: polarity is DECIDED, not accidental ---
+# Goes red when: bin/lanes starts enforcing (or this filter starts
+# requiring) a specific verdict word. It deliberately does not: the
+# gate's CLOSURE is what means "the audit happened", and the word carried
+# in close_reason is informational only. Proven through the SANCTIONED
+# path itself, not a forced bypass: bin/lanes audit does not refuse the
+# word "REJECTED" any more than "APPROVED" -- there is no polarity check
+# anywhere in this kit to go red if one were removed, so this assertion
+# documents the decision rather than guarding a removable line.
+POLARITY_POUR="$(beads_hub mol pour lane --var lane=polarity --json 2>/dev/null)"
+POLARITY_ROOT="$(printf '%s' "$POLARITY_POUR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["new_epic_id"])')"
+POLARITY_MAP() { printf '%s' "$POLARITY_POUR" | python3 -c "import json,sys;print(json.load(sys.stdin)['id_mapping'].get('$1',''))"; }
+POLARITY_BUILD="$(POLARITY_MAP lane.build)"; POLARITY_VERIFY="$(POLARITY_MAP lane.verify)"; POLARITY_GATE="$(POLARITY_MAP lane.gate-audit)"
+beads_hub update "$POLARITY_BUILD" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$POLARITY_BUILD" GREEN "1 of 1" >/dev/null 2>&1
+beads_hub update "$POLARITY_VERIFY" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$POLARITY_VERIFY" GREEN "1 of 1" >/dev/null 2>&1
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit-assign "$POLARITY_GATE" auditor >/dev/null 2>&1
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit "$POLARITY_GATE" auditor "REJECTED" "1 of 1" >/dev/null 2>&1
+assert_eq "$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated 2>/dev/null | grep -c "$POLARITY_ROOT")" "1" \
+  "a gate closed with the word REJECTED surfaces exactly like APPROVED -- polarity is informational by decision, not enforced"
+
 # THE DEDUPE. Fact 12: bd does NOT drop a molecule whose ready step is
 # claimed, so without beads_gate_ready's filter the hub re-dispatches this
 # audit on every poll, forever. Same absence-pass risk as GATED_BEFORE

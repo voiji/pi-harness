@@ -216,28 +216,38 @@ except Exception:
 # honors is not this kit's call to make, and belt-and-suspenders here costs
 # nothing. Task 10's monitor for this filter (beads-compose.test.sh) should
 # read this note before assuming either line is the sole guard.
-# RULING 17, round 2. bd's own `gate` subcommand has a `resolve` verb that
-# is a SEPARATE code path from `close` and skips bd's ownership check
-# entirely (measured: the builder resolves an auditor-claimed gate, rc=0,
-# and the closer is recorded NOWHERE -- close_reason, actor and closed_by
-# are all absent afterward, so the bypass is not even traceable after the
-# fact). bd's force-override flags on close/assign/init are the same shape.
-# Neither is prevented here -- that would mean stopping a determined actor
-# from writing to the database, which this script cannot do. Instead the
-# write is made NON-PRODUCTIVE, the same shape as the round-cap fix in
-# bin/verdict: a molecule is surfaced below only when its gate's
-# close_reason carries a valid counts verdict. Settling a gate through
-# bd's gate subcommand's own verb for it leaves close_reason absent; a
-# bare `bd close` with no --reason leaves it at bd's
-# own default, the literal string "Closed"; neither contains an "N of M"
-# count, so neither gets its lane dispatched. Only the sanctioned path
-# (`bin/lanes audit`, which always writes "<word> <counts>") produces a
-# close_reason this function will surface. A withheld molecule is not
-# silent: a diagnostic naming the gate id and the actual close_reason goes
-# to stderr, which is where a hub polling `bin/lanes gated` can see it --
-# chosen over a separate row class because this function's contract is
-# already "one row per gate-ready molecule", and the fields a withheld
-# molecule has are exactly the fields that make it NOT one.
+# RULING 17, round 2, corrected in round 3. bd's own `gate` subcommand has
+# a verb for settling one manually that is a SEPARATE code path from
+# `close` and skips bd's ownership check entirely (measured: the builder
+# settles an auditor-claimed gate this way, rc=0, and the closer is
+# recorded NOWHERE afterward -- close_reason, actor and closed_by all
+# absent). This filter defeats THAT bypass and a bare `close` with no
+# reason (bd's own default, the literal string "Closed"): a molecule is
+# surfaced below only when its gate's close_reason ENDS WITH a valid
+# counts verdict, which neither of those writes.
+#
+# It does NOT defeat bd's force-override flag on `close`, and round 2's
+# comment here claiming the same "non-productive" shape covered that case
+# too was wrong -- measured: a forced close with a forged reason ending in
+# "N of M", by an actor the gate was never assigned to, succeeds in one
+# command, persists verbatim, satisfies this check, and surfaces the lane
+# exactly as a real verdict would -- and it is just as
+# untraceable afterward (`bd history` records `Author: beads` regardless
+# of `--actor`), and just as unfixable afterward (a legitimate actor's own
+# `close`/`update --reason` on an already-closed issue returns rc=0 but
+# silently no-ops the reason field, so a forged reason survives even an
+# honest attempt to overwrite it). That is bd's own recovery surface, not
+# something fixable from inside this filter, and it is named, not solved,
+# in bin/lanes's header comment next to the full threat-model statement:
+# this gate defends against a cooperating model improvising past its
+# brief, not against an actor with direct bd or shell access.
+#
+# A withheld molecule is not silent: a diagnostic naming the gate id and
+# the actual close_reason goes to stderr, which is where a hub polling
+# `bin/lanes gated` can see it -- chosen over a separate row class because
+# this function's contract is already "one row per gate-ready molecule",
+# and the fields a withheld molecule has are exactly the fields that make
+# it NOT one.
 beads_gate_ready() { # -> <molecule>\t<step>\t<gate>\t<close_reason> | 0 ok | 2 parse failure | 3 bd failure
   local out rc bare_counts_re
   out="$(beads_hub mol ready --gated --json 2>/dev/null)"; rc=$?
@@ -247,13 +257,26 @@ beads_gate_ready() { # -> <molecule>\t<step>\t<gate>\t<close_reason> | 0 ok | 2 
   fi
   # One fact, one place: reuse BEADS_COUNTS_RE's own pattern text rather
   # than writing a second regex that could drift from it. BEADS_COUNTS_RE
-  # is anchored (^...$) for beads_valid_counts' own full-string use; the
-  # anchors are stripped here because a gate's close_reason also carries
-  # the verdict WORD before the counts (e.g. "APPROVED 38 of 38"), so this
-  # needs a SEARCH for the counts substring, not a full-string match.
+  # is anchored on BOTH ends (^...$) for beads_valid_counts' own
+  # full-string use; the LEADING anchor is dropped here because a gate's
+  # close_reason also carries the verdict WORD before the counts (e.g.
+  # "APPROVED 38 of 38") -- but the TRAILING `$` is kept and re-applied
+  # below, not dropped: an unanchored search on the bare middle matched
+  # unrelated prose anywhere it happened to contain "N of M" (measured:
+  # "random prose mentions 3 of 5 widgets unrelated" matched before this
+  # fix). What this now permits, precisely: the close_reason must END with
+  # a valid count; anything at all may precede it, including nothing.
+  # Deliberately NOT checked: which WORD precedes the count, or whether it
+  # is even a recognizable verdict word at all. "REJECTED 1 of 1" passes
+  # this filter exactly like "APPROVED 1 of 1" does -- there is no
+  # polarity check anywhere in this kit. That is a decision, not an
+  # oversight: this gate's CLOSURE is what means "the audit happened" (the
+  # spec's reject-and-count variant of this gate, where the word itself
+  # would carry meaning, is the unimplemented half -- docs/HUB.md, and this
+  # task does not implement it either). The word is informational only.
   bare_counts_re="${BEADS_COUNTS_RE#^}"
   bare_counts_re="${bare_counts_re%\$}"
-  printf '%s' "$out" | COUNTS_RE="$bare_counts_re" python3 -c '
+  printf '%s' "$out" | COUNTS_RE="${bare_counts_re}\$" python3 -c '
 import json,os,re,sys
 counts_re = os.environ["COUNTS_RE"]
 try:
