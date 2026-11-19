@@ -62,12 +62,13 @@ cat > "$brief" <<EOF
 - Files in scope: src/auth/cookie.ts
 - Verify: bun lint:types
 - Report: $FIX/docs/lanes/2026-11-18-auth-report.md
-- Status: $FIX/lanes/auth.status
+- Issue: auth-1
 - Account: work
 - Done means: counts with denominators.
 - Do not run: the global gate
 EOF
-ARGS="$(dispatch_spawn_args "$brief" "$FIX/proj-auth")"
+ISSUE="auth-1"
+ARGS="$(dispatch_spawn_args "$brief" "$FIX/proj-auth" "$ISSUE")"
 # Shape of the line is asserted BEFORE any individual field: cut on an
 # empty or multi-line string yields empty/garbage for every -f, so any
 # per-field comparison against empty would otherwise pass by accident.
@@ -105,31 +106,193 @@ assert_eq "$( (cd "$OTHERCWD" && grep -c '^- Tier: feature' "$BRIEF_IN_TASK" 2>/
 
 # A RELATIVE brief argument must still yield an absolute path in the task:
 # the hub typing `lanes/auth.brief.md` is exactly how this shipped broken.
-REL_ARGS="$( cd "$FIX" && dispatch_spawn_args "auth.brief.md" "$FIX/proj-auth" )"
+REL_ARGS="$( cd "$FIX" && dispatch_spawn_args "auth.brief.md" "$FIX/proj-auth" "$ISSUE" )"
 REL_TASK_PATH="$(cut -f4 <<<"$REL_ARGS" | sed -E 's/^Read (.*) and execute it\..*$/\1/')"
 assert_eq "$(printf '%s' "$REL_TASK_PATH" | cut -c1)" "/" \
   "a RELATIVE brief argument is resolved to absolute before interpolation"
 assert_eq "$( (cd "$OTHERCWD" && [ -r "$REL_TASK_PATH" ] && echo readable || echo unreadable) )" "readable" \
   "the resolved path from a relative argument is readable from another cwd"
 
-# --- Critical 4: the task must also tell the builder where status_write lives.
-# status_write is a shell function; the lane worktree holds no copy of this
-# kit, and spawn has no env argument, so an absolute lib path is the only way.
-LIBPATH="$(sed -E 's/^.*Source ([^ ]*lib\/status\.sh).*$/\1/' <<<"$TASK")"
-assert_eq "$([ "$LIBPATH" != "$TASK" ] && echo yes || echo no)" "yes" \
-  "the task names lib/status.sh so the builder can source status_write"
-assert_eq "$(printf '%s' "$LIBPATH" | cut -c1)" "/" \
-  "the lib/status.sh path in the task is absolute"
-assert_eq "$( (cd "$OTHERCWD" && [ -r "$LIBPATH" ] && echo readable || echo unreadable) )" "readable" \
-  "a builder elsewhere can read the status writer the task names"
-assert_eq "$( (cd "$OTHERCWD" && . "$LIBPATH" && type status_write >/dev/null 2>&1 && echo defined || echo missing) )" \
-  "defined" "sourcing that path from another cwd actually defines status_write"
-assert_eq "$(grep -c 'status_write' <<<"$TASK")" "1" \
-  "the task names status_write by name, so the builder cannot invent its own format"
+# --- Critical 4 (superseded): the task must tell the builder where
+# bin/verdict lives, not status_write. status_write is retired by this task
+# (lib/status.sh itself is retired in a later task) -- the builder closes its
+# step through bin/verdict instead, by ABSOLUTE path for the same reason: the
+# lane worktree holds no copy of this kit and spawn has no env argument.
+VERDICTPATH="$(sed -E 's|^.*When done run: ([^ ]*bin/verdict).*$|\1|' <<<"$TASK")"
+assert_eq "$([ "$VERDICTPATH" != "$TASK" ] && echo yes || echo no)" "yes" \
+  "the task names bin/verdict so the builder knows how to close its step"
+assert_eq "$(printf '%s' "$VERDICTPATH" | cut -c1)" "/" \
+  "the bin/verdict path in the task is absolute"
+assert_eq "$( (cd "$OTHERCWD" && [ -x "$VERDICTPATH" ] && echo executable || echo missing) )" "executable" \
+  "a builder elsewhere can execute the verdict command the task names"
+assert_eq "$(grep -c 'bin/verdict' <<<"$TASK")" "1" \
+  "the task names bin/verdict by name, so the builder cannot invent its own close mechanism"
+assert_eq "$(grep -c 'status_write' <<<"$TASK")" "0" \
+  "the task no longer names status_write"
 
 # an invalid brief never produces spawn args
 sed '/^- Verify:/d' "$brief" > "$FIX/bad.brief.md"
-dispatch_spawn_args "$FIX/bad.brief.md" "$FIX/proj-auth" >/dev/null 2>&1
+dispatch_spawn_args "$FIX/bad.brief.md" "$FIX/proj-auth" "$ISSUE" >/dev/null 2>&1
 assert_status 2 $? "an incomplete brief produces no spawn args"
+
+# an empty issue id is refused even when the brief itself is fine
+dispatch_spawn_args "$brief" "$FIX/proj-auth" "" >/dev/null 2>&1
+assert_status 2 $? "dispatch_spawn_args refuses an empty issue id"
+
+# ===== the hub claims BEFORE it spawns =====
+# Filtering `bd ready` is not enough to stop double-dispatch. If the BUILDER
+# claims, then pi startup + claude startup + reading the brief sit between
+# the spawn and the claim -- tens of seconds in which the hub keeps polling
+# and re-dispatching the same step. Fact 23 is what makes claiming on a
+# builder's behalf possible: ownership is by assignee, not by claimant, so
+# the hub can claim --assignee <lane> and the lane can still act on it.
+. "$ROOT/lib/beads.sh"
+DRIG="$FIX/drig"; mkdir -p "$DRIG"
+( cd "$DRIG" && git init -q . && git config user.email d@e.com && git config user.name d \
+    && bd init --prefix drig >/dev/null 2>&1 )
+export PI_HARNESS_BEADS_DIR="$DRIG"
+# No sidecar in this suite: bin/heartbeat is Task 7 and its own suite covers
+# it. PI_HARNESS_SKIP_HEARTBEAT keeps this file testing the claim alone.
+export PI_HARNESS_SKIP_HEARTBEAT=1
+
+DI="$(beads_hub q "dispatch me")"
+D_BRIEF="$FIX/d.brief.md"
+cat > "$D_BRIEF" <<EOF
+- Objective: make the thing true
+- Tier: mechanical
+- Files in scope: src/a.ts
+- Verify: bun test
+- Report: $FIX/d-report.md
+- Issue: $DI
+- Account: work
+- Done means: tests pass
+- Do not run: the global gate
+EOF
+
+OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+       bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$DI" 2>&1)"; D_RC=$?
+assert_status 0 "$D_RC" "dispatch exits 0 on a valid brief with a live issue"
+assert_eq "$(beads_issue_status "$DI")" "in_progress" \
+  "dispatch CLAIMED the step before printing spawn args"
+assert_eq "$(beads_hub show "$DI" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(r.get("assignee",""))')" "d" \
+  "the step is assigned to the lane, not to the hub"
+assert_eq "$(beads_round "$DI")" "1" "dispatch stamped round=1"
+
+# The task string is a POINTER plus the two things a builder cannot derive:
+# which issue is its, and how to talk to the tracker. spawn has no env
+# argument, so both have to arrive as text.
+assert_eq "$(printf '%s' "$OUT" | grep -c "$DI")" "1" \
+  "the task names the builder's issue"
+assert_eq "$(printf '%s' "$OUT" | grep -c -- "--actor d")" "1" \
+  "the task carries the lane's own actor, so the builder is not the hub"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'bin/verdict')" "1" \
+  "the task tells the builder to end through bin/verdict"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'status_write')" "0" \
+  "the task no longer mentions status_write (lib/status.sh is gone)"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'heartbeat')" "0" \
+  "the task does NOT ask the builder to heartbeat (the kit owns the lease)"
+
+# --- a second dispatch of the same step is refused ---
+# Goes red when: dispatch stops checking, and the hub can spawn two builders
+# onto one step -- the double-dispatch this whole design exists to prevent.
+OUT2="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+        bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$DI" 2>&1)"; D_RC2=$?
+assert_status 2 "$D_RC2" "dispatch REFUSES a step that is already claimed"
+assert_eq "$(printf '%s' "$OUT2" | grep -c 'mechanical\|claude-sdk')" "0" \
+  "a refused dispatch prints no spawn args at all"
+assert_eq "$(printf '%s' "$OUT2" | grep -c 'not open')" "1" \
+  "the refusal names WHY: the step is not open (not merely that some claim command failed)"
+
+# --- the ORDER property: a claim that FAILS must leave no spawn args printed ---
+# The two checks above show the step ends up claimed and a re-dispatch is
+# refused, but neither can show the claim runs BEFORE the print rather than
+# after: from outside the process, "in_progress" reads the same either way.
+# So make the claim command itself fail on an otherwise-healthy OPEN step --
+# a PATH-first `bd` that fails only the claiming `update`, passing everything
+# else straight through to the real binary -- and check that the FAILURE is
+# what the hub sees, never spawn args printed on top of it.
+REALBD="$(command -v bd)"
+ORDBIN="$FIX/ordbin"; mkdir -p "$ORDBIN"
+cat > "$ORDBIN/bd" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *'update '*'--status in_progress'*) exit 1 ;;
+  *) exec "$REALBD" "\$@" ;;
+esac
+EOF
+chmod +x "$ORDBIN/bd"
+
+OI="$(beads_hub q "order check")"
+ORD_OUT="$(PATH="$ORDBIN:$PATH" PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$OI" 2>&1)"; ORD_RC=$?
+assert_status 2 "$ORD_RC" "dispatch exits 2 when the claim command itself fails on an open step"
+assert_eq "$(printf '%s' "$ORD_OUT" | grep -c 'mechanical\|claude-sdk')" "0" \
+  "a failed claim prints NO spawn args -- the claim runs BEFORE the print, not after"
+assert_eq "$(beads_issue_status "$OI")" "open" \
+  "a failed claim leaves the step open, not phantom-claimed"
+
+# --- round increments across re-dispatch after RED ---
+beads_as d unclaim "$DI" >/dev/null 2>&1
+PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$DI" >/dev/null 2>&1
+assert_eq "$(beads_round "$DI")" "2" "re-dispatch after RED stamps round=2"
+
+# --- a missing or closed issue is refused ---
+assert_status 2 "$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "drig-nosuch" >/dev/null 2>&1; echo $?)" \
+  "dispatch refuses an issue that does not exist"
+
+# ===== Ruling 19: tampering the STORED round cannot lower the EFFECTIVE one =====
+# `bd update --set-metadata` carries no ownership check at all, so any actor
+# -- including the capped assignee itself -- can stamp its own round back to
+# 0 and dodge the cap forever. The round dispatch stamps must be derived from
+# max(stored round, count of RED notes already on the issue) + 1, so a stored
+# round tampered down cannot pull the EFFECTIVE round below the note count --
+# tampering can only push it UP (parking sooner), never down (looping
+# forever).
+TR="$(beads_hub q "tamper round")"
+beads_hub note "$TR" "RED 1 of 9" >/dev/null
+beads_hub note "$TR" "RED 2 of 9" >/dev/null
+beads_hub note "$TR" "RED 3 of 9" >/dev/null
+# Stamp a round ABOVE 0 first, so the tamper below is a real LOWERING, not
+# merely "set a fresh issue's already-0 round to 0" -- the latter would
+# pass whether or not the tamper write actually took effect, which is
+# exactly the pass-on-absence shape this task warns about.
+beads_hub update "$TR" --set-metadata "round=3" >/dev/null
+assert_eq "$(beads_round "$TR")" "3" "the round can be stamped to 3 before any tamper"
+beads_hub update "$TR" --set-metadata "round=0" >/dev/null
+# The tamper is asserted to have actually landed FIRST: otherwise a tamper
+# that silently didn't take would make "stamped 4" pass for a reason this
+# test never exercised.
+assert_eq "$(beads_round "$TR")" "0" \
+  "the stored round really was tampered DOWN from 3 to 0 before dispatch ever runs"
+PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$TR" >/dev/null 2>&1
+assert_eq "$(beads_round "$TR")" "4" \
+  "a stored round tampered to 0 cannot escape 3 RED notes: effective round is max(0,3)+1=4"
+
+# ===== a brief that fails AFTER brief_validate leaves no phantom claim =====
+# brief_validate never calls brief_tier, so a brief with an unknown or
+# non-delegated tier (e.g. "tracer") passes it clean and only fails later,
+# inside dispatch_spawn_args (brief_tier / dispatch_model_for_tier). If the
+# claim happened before that failure was resolved, the step would be left
+# in_progress with an assignee and no builder coming -- the exact "claimed
+# step with no lease" signature this task's own comments name as the worst
+# outcome of a claim/spawn split. ARGS is computed before the claim for
+# exactly this reason.
+TI="$(beads_hub q "tier failure after validate")"
+TRACER_BRIEF="$FIX/tracer.brief.md"
+sed 's/^- Tier: mechanical$/- Tier: tracer/' "$D_BRIEF" > "$TRACER_BRIEF"
+PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$TRACER_BRIEF" "$FIX" "$TI" >/dev/null 2>&1
+TRACER_RC=$?
+assert_status 2 "$TRACER_RC" "dispatch refuses a brief whose tier fails after brief_validate"
+assert_eq "$(beads_issue_status "$TI")" "open" \
+  "a brief that fails after validate leaves NO phantom claim (the step is still open)"
+
+unset PI_HARNESS_BEADS_DIR PI_HARNESS_SKIP_HEARTBEAT
 
 assert_summary

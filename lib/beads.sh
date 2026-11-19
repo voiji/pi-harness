@@ -124,6 +124,47 @@ except Exception:
 # through that same filter's output are mutually exclusive, because the
 # filter would quietly absorb the exact regression the monitor exists to
 # catch.
+# Ruling 19. `bd update --set-metadata` carries NO ownership check at all
+# (see the comment above bin/dispatch's round derivation): any actor,
+# including the capped assignee itself, can lower its own stored round and
+# dodge BEADS_ROUND_CAP forever. The stored round alone is therefore not
+# trustworthy as a cap input. But every RED verdict (bin/verdict) leaves
+# exactly one note beginning "RED ", and `bd note` only ever APPENDS -- no
+# command in this kit's vocabulary removes a note -- so this count can never
+# go down. bin/dispatch stamps round = max(stored, this count) + 1, which
+# makes tampering the stored field self-defeating: it can only push the
+# EFFECTIVE round up (parking the lane sooner), never down (looping it
+# forever), because the note count puts a floor under it no actor can erase.
+#
+# Same fail-closed shape as beads_round and for the same reason: 0 is a
+# meaningful value (no RED notes yet), so a silent 0-on-failure would read a
+# backend outage as "never gone red" and let dispatch under-count the round
+# exactly when tampering is most likely to go unnoticed.
+beads_red_notes() { # <issue> -> count of notes starting "RED " | 0 ok | 2 parse failure | 3 bd failure
+  local id="${1-}" out rc
+  out="$(beads_hub show "$id" --json 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_red_notes: bd show %s failed (exit %s)\n' "$id" "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | python3 -c '
+import json,sys
+try:
+    d=json.load(sys.stdin)
+    r=d[0] if isinstance(d,list) else d
+    notes=r.get("notes") or ""
+    n=sum(1 for line in notes.splitlines() if line.startswith("RED "))
+    print(n)
+except Exception:
+    sys.exit(2)
+'
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_red_notes: could not parse bd show %s output (exit %s)\n' "$id" "$rc" >&2
+    return "$rc"
+  fi
+}
+
 beads_dispatchable() { # -> <id>\t<title> per dispatchable step | 0 ok | 2 parse failure | 3 bd failure
   local out rc
   out="$(beads_hub ready --json 2>/dev/null)"; rc=$?

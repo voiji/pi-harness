@@ -5,23 +5,26 @@
 # diff reviewable) and "Do not run" (lanes never run the global gate).
 BRIEF_TIERS='mechanical feature tracer'
 
-# `Status` holds the ABSOLUTE path of the status file the builder must write.
-# It is required because it is the only way a builder learns it: pi-actors'
-# `spawn` has no `env` argument (measured), so no path can be handed to a
-# builder as an environment variable -- every path crossing the hub<->builder
-# boundary has to arrive as text the hub computed.
+# `Issue` holds the beads issue id for this lane's step (the hub reads it
+# from `bd mol pour --json`'s id_mapping). It is required because it is the
+# only way a builder learns which step is its: pi-actors' `spawn` has no
+# `env` argument (measured), so no id can be handed to a builder as an
+# environment variable -- everything crossing the hub<->builder boundary has
+# to arrive as text the hub computed.
 brief_required_fields() {
-  printf '%s\n' Objective Tier 'Files in scope' Verify Report Status Account 'Done means' 'Do not run'
+  printf '%s\n' Objective Tier 'Files in scope' Verify Report Issue Account 'Done means' 'Do not run'
 }
 
-# The two fields that cross the hub<->builder boundary as PATHS. Both must be
-# absolute, and that is enforced here rather than merely documented, because a
-# relative one is the measured Critical-1b/1c defect in both directions: the
-# builder resolves it against the lane worktree and writes its status where
-# the board never looks, while the board resolves it against the repo root and
-# reports every healthy lane as MISMATCH. Refusing it at validate time means
-# dispatch cannot emit spawn args for such a brief at all.
-BRIEF_ABSOLUTE_FIELDS='Report Status'
+# `Report` is the only remaining path field. `Status` is gone: a lane's state
+# lives in the database now, so there is no status file whose path could be
+# resolved against the wrong end of the hub<->builder boundary. `Report`
+# alone must still be absolute, and that is enforced here rather than merely
+# documented, because a relative one is the measured Critical-1b/1c defect:
+# the builder resolves it against the lane worktree while the board resolves
+# it against the repo root, so a healthy lane would report MISMATCH. Refusing
+# it at validate time means dispatch cannot emit spawn args for such a brief
+# at all.
+BRIEF_ABSOLUTE_FIELDS='Report'
 
 # A field whose value is still an angle-bracket placeholder is NOT a filled-in
 # field. Before this check the UNEDITED template validated clean (rc=0) and

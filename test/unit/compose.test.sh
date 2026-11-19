@@ -28,9 +28,38 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 FIX="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 
+# --- a throwaway beads rig for this suite ---
+# bin/dispatch now claims through the real bd before it ever prints spawn
+# args (Task 6), so this suite must NOT resolve to the kit's own .beads --
+# that database holds the owner's 10 open + 15 deferred tracking issues, and
+# this file must never touch them. PI_HARNESS_SKIP_HEARTBEAT is for suites
+# that do not exercise bin/heartbeat (Task 7, not yet added under bin/).
+. "$ROOT/lib/beads.sh"
+CDRIG="$FIX/cdrig"; mkdir -p "$CDRIG"
+( cd "$CDRIG" && git init -q . && git config user.email c@c.com && git config user.name c \
+    && bd init --prefix cdrig >/dev/null 2>&1 )
+export PI_HARNESS_BEADS_DIR="$CDRIG"
+export PI_HARNESS_SKIP_HEARTBEAT=1
+CISSUE="$(beads_hub q "compose smoke")"
+
 export HOME="$FIX/home"; mkdir -p "$HOME/.claude-work"
 export PI_HARNESS_TEST_AGENT_DIR="$FIX/home/.pi/agent"; mkdir -p "$PI_HARNESS_TEST_AGENT_DIR"
 export PI_HARNESS_SKIP_MCP=1
+
+# bd's one-time first-run notice writes its ack to $HOME/.config/bd and
+# otherwise PREPENDS itself to the first bd call's stdout under a fresh
+# HOME -- measured: it corrupted the very first captured spawn-args line
+# below, smearing banner text across every tab-split field downstream (lane
+# name, model, cwd all read back as the banner instead). Pre-seed the
+# marker so this hermetic HOME behaves like one that already acknowledged
+# it, and disable metrics outright since this suite is meant to run fully
+# offline.
+mkdir -p "$HOME/.config/bd"
+cat > "$HOME/.config/bd/config.yaml" <<'YAML'
+metrics:
+    disabled: true
+    notice_shown: true
+YAML
 
 # --- the stub: nothing in this file may reach a real pi or claude ---
 # Both record the attempt and fail. CANARY is asserted absent at the end, so
@@ -94,9 +123,16 @@ fill 'Objective'      'Replace the session cookie parser with the typed reader.'
 fill 'Files in scope' 'src/auth/cookie.ts'
 fill 'Verify'         'true'
 fill 'Report'         "$REPORT_PATH"
-fill 'Status'         "$STATUS_PATH"
+fill 'Issue'          "$CISSUE"
 fill 'Account'        'work'
 fill 'Done means'     "the Verify command's counts with denominators."
+# Status is no longer a brief field (Task 6 retired it; the builder closes
+# through bin/verdict now). board.sh and lib/status.sh are not in this
+# task's scope -- they are retired in a later task -- so step 4 below still
+# simulates a builder calling status_write, and needs a Status PATH to call
+# it with. brief_validate only walks brief_required_fields, so an extra,
+# non-required field is silently ignored rather than refused.
+printf '%s\n' "- Status: $STATUS_PATH" >> "$BRIEF"
 
 # Validated through the real validator, from the hub's cwd.
 ( cd "$REPO" && . "$ROOT/lib/brief.sh" && brief_validate "$BRIEF" ) >/dev/null 2>&1
@@ -113,12 +149,12 @@ assert_status 2 $? "2. the unedited template does not validate, so it cannot be 
 # back MISMATCH because its report path meant two different things at the two
 # ends of the contract.
 sed -E 's|^- Report:.*|- Report: docs/lanes/2026-11-18-auth-report.md|' "$BRIEF" > "$REPO/lanes/relrep.brief.md"
-( cd "$REPO" && dispatch lanes/relrep.brief.md "$LANE_DIR" ) >/dev/null 2>&1
+( cd "$REPO" && dispatch lanes/relrep.brief.md "$LANE_DIR" "$CISSUE" ) >/dev/null 2>&1
 assert_status 2 $? "2. dispatch REFUSES a brief whose Report path is lane-relative (Critical 1c)"
 rm -f "$REPO/lanes/relrep.brief.md"
 
 # ===== step 3: dispatch emits a brief path readable FROM THE LANE'S CWD =====
-ARGS="$(cd "$REPO" && dispatch lanes/auth.brief.md "$LANE_DIR" 2>&1)"
+ARGS="$(cd "$REPO" && dispatch lanes/auth.brief.md "$LANE_DIR" "$CISSUE" 2>&1)"
 assert_status 0 $? "3. dispatch exits 0 on a valid brief"
 assert_eq "$(awk -F'\t' 'NR==1{print NF}' <<<"$ARGS")" "4" \
   "3. dispatch emits four tab-separated spawn fields"
@@ -153,8 +189,14 @@ BUILD_LOG="$FIX/builder.log"
   [ -n "$report" ] && [ -n "$status" ] || { echo "builder: brief names no Report/Status" >&2; exit 2; }
   printf 'report=%s\nstatus=%s\n' "$report" "$status" > "$BUILD_LOG"
 
-  # and learns the status writer from the task string, not from a guess
-  lib="$(sed -E 's/^.*Source ([^ ]*lib\/status\.sh).*$/\1/' <<<"$SP_TASK")"
+  # The task string no longer names lib/status.sh (Task 6 retires
+  # status_write from the builder contract -- the real task now points the
+  # builder at bin/verdict instead). board.sh still reads a status FILE
+  # though, and migrating that is a later task's job, not this one's, so
+  # this simulated builder keeps writing one by hand -- pointing straight at
+  # the real lib/status.sh rather than parsing it out of a task string that
+  # no longer carries it.
+  lib="$ROOT/lib/status.sh"
   [ -r "$lib" ] || { echo "builder: cannot read $lib" >&2; exit 3; }
 
   mkdir -p "$(dirname "$report")" || exit 4

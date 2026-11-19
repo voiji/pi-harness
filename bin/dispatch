@@ -18,6 +18,95 @@ while [ -L "$SELF" ]; do
   esac
 done
 HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
-. "$HERE/../lib/brief.sh"; . "$HERE/../lib/dispatch.sh"
-[ $# -eq 2 ] || { echo "usage: dispatch <brief-file> <lane-dir>" >&2; exit 2; }
-dispatch_spawn_args "$1" "$2" || exit 2
+. "$HERE/../lib/brief.sh"; . "$HERE/../lib/dispatch.sh"; . "$HERE/../lib/beads.sh"
+[ $# -eq 3 ] || { echo "usage: dispatch <brief-file> <lane-dir> <issue>" >&2; exit 2; }
+BRIEF="$1"; DIR="$2"; ISSUE="$3"
+LANE="$(basename "$BRIEF" .brief.md)"
+
+# Validate before touching the database: a brief that cannot dispatch must
+# not leave a claimed step behind. brief_validate alone is not enough --
+# it never calls brief_tier, so a brief with an unknown or non-delegated
+# tier (e.g. "tracer") passes it clean and only fails later inside
+# dispatch_spawn_args (brief_tier / dispatch_model_for_tier). Computing the
+# full ARGS line HERE, before the claim, means every way this can fail is
+# resolved before the database is touched -- the only thing that can still
+# fail after the claim is starting the lease, which already unclaims.
+brief_validate "$BRIEF" || exit 2
+ARGS="$(dispatch_spawn_args "$BRIEF" "$DIR" "$ISSUE")" || exit 2
+
+# The claim happens HERE, before the spawn the hub performs next. If the
+# builder claimed instead, the hub would keep re-dispatching through pi and
+# claude startup. Ownership is by assignee (fact 23), so the hub can claim on
+# the lane's behalf and the lane can still close it.
+#
+# beads_issue_status fails closed (0 success, nonzero on backend failure,
+# printing nothing on failure), so its EXIT STATUS is checked before its
+# output is compared to anything -- an empty value is never treated as "no
+# such issue" on its own, because a bd backend failure also prints nothing
+# and that must not read as a legitimate status.
+ST="$(beads_issue_status "$ISSUE")"; ST_RC=$?
+if [ "$ST_RC" -ne 0 ]; then
+  printf 'dispatch: could not read status for %s (bd failure or no such issue, exit %s); refusing to dispatch\n' \
+    "$ISSUE" "$ST_RC" >&2
+  exit 2
+fi
+case "$ST" in
+  open) ;;
+  *) printf 'dispatch: refusing to dispatch %s -- it is %s, not open. A claimed step already has a builder.\n' \
+       "$ISSUE" "${ST:-unknown}" >&2
+     exit 2 ;;
+esac
+
+# The round counter's ONE writer. bin/verdict only reads it, so the count
+# cannot drift from the dispatch that caused it. Five rounds with escalation
+# at four; the owner's brief said "no endless loops".
+#
+# Ruling 19: the round stamped here is NOT simply "stored + 1". `bd update
+# --set-metadata` carries no ownership check at all -- any actor, including
+# the capped assignee itself, can lower its own stored round and dodge the
+# cap forever, defeating "no endless loops" by name. So the round is derived
+# from max(stored round, number of RED notes already on the issue) + 1:
+# bd note only ever appends, so that count cannot be lowered by any actor,
+# and a stored round tampered down cannot pull the EFFECTIVE round below it.
+# Tampering can therefore only push the round UP (parking the lane sooner),
+# never down (looping it forever) -- it fails safe rather than looping.
+#
+# Both reads fail closed (beads_round, beads_red_notes): on a backend
+# failure they print nothing and return nonzero, so their exit status is
+# checked before use -- never trust an empty string as "round/count 0".
+STORED="$(beads_round "$ISSUE")"; STORED_RC=$?
+if [ "$STORED_RC" -ne 0 ]; then
+  printf 'dispatch: could not read the round for %s (bd backend failure, exit %s); refusing to guess\n' \
+    "$ISSUE" "$STORED_RC" >&2
+  exit 2
+fi
+REDS="$(beads_red_notes "$ISSUE")"; REDS_RC=$?
+if [ "$REDS_RC" -ne 0 ]; then
+  printf 'dispatch: could not read the RED-note count for %s (bd backend failure, exit %s); refusing to guess\n' \
+    "$ISSUE" "$REDS_RC" >&2
+  exit 2
+fi
+ROUND=$(( (STORED > REDS ? STORED : REDS) + 1 ))
+if [ "$ROUND" -gt "$BEADS_ROUND_CAP" ]; then
+  printf 'dispatch: %s is at round %s of %s; park it for the owner instead of re-dispatching\n' \
+    "$ISSUE" "$ROUND" "$BEADS_ROUND_CAP" >&2
+  exit 2
+fi
+beads_hub update "$ISSUE" --status in_progress --assignee "$LANE" \
+  --set-metadata "round=$ROUND" >/dev/null || {
+  printf 'dispatch: could not claim %s\n' "$ISSUE" >&2; exit 2; }
+
+# The lease. Started before the args are printed so that a spawn which never
+# happens leaves a lease that never advances -- `bin/lanes stale` then shows
+# it rather than it reading as healthy work. PI_HARNESS_SKIP_HEARTBEAT is for
+# suites that test the claim alone; bin/heartbeat does not exist yet in this
+# task (its own task adds it), so this guard is also false on an
+# unmodified checkout.
+if [ -z "${PI_HARNESS_SKIP_HEARTBEAT:-}" ] && [ -x "$HERE/heartbeat" ]; then
+  "$HERE/heartbeat" start "$ISSUE" "$LANE" || {
+    printf 'dispatch: lease could not be started for %s; unclaiming so it is not a phantom lane\n' "$ISSUE" >&2
+    beads_as "$LANE" unclaim "$ISSUE" >/dev/null 2>&1
+    exit 2; }
+fi
+
+printf '%s\n' "$ARGS"

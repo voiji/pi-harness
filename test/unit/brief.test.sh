@@ -16,7 +16,7 @@ cat > "$good" <<EOF
 - Files in scope: src/auth/cookie.ts, src/auth/session.ts
 - Verify: bun lint:types && bunx vitest run tests/auth/cookie.test.ts
 - Report: $FIX/docs/lanes/2026-11-18-auth-report.md
-- Status: $FIX/lanes/auth.status
+- Issue: drig-42
 - Account: work
 - Done means: the Verify command's counts with denominators.
 - Do not run: bun run gates (the hub runs it)
@@ -31,7 +31,7 @@ brief_validate "$good"; assert_status 0 $? "a complete brief validates"
 assert_eq "$(brief_tier "$good")" "feature" "brief_tier reads the tier"
 
 # every required field is actually required -- drop each in turn
-for f in Objective Tier 'Files in scope' Verify Report Status Account 'Done means' 'Do not run'; do
+for f in Objective Tier 'Files in scope' Verify Report Issue Account 'Done means' 'Do not run'; do
   grep -v "^- $f:" "$good" > "$FIX/missing.md"
   brief_validate "$FIX/missing.md" >/dev/null 2>&1
   assert_status 2 $? "validate refuses a brief missing: $f"
@@ -47,9 +47,9 @@ sed 's|^- Tier: feature|- Tier: medium|' "$good" > "$FIX/badtier.md"
 brief_tier "$FIX/badtier.md" >/dev/null 2>&1
 assert_status 2 $? "an unknown tier is refused, not defaulted"
 
-# --- the Status field carries the absolute path the builder writes to ---
-assert_eq "$(brief_field "$good" Status)" "$FIX/lanes/auth.status" \
-  "brief_field reads the Status path the builder must write to"
+# --- the Issue field carries the beads issue id for this lane's step ---
+assert_eq "$(brief_field "$good" Issue)" "drig-42" \
+  "brief_field reads the Issue id the builder's step is claimed under"
 
 # --- a field still holding an angle-bracket placeholder is NOT filled in ---
 # INVERTED from "the shipped BRIEF-TEMPLATE.md validates against its own
@@ -70,19 +70,20 @@ assert_eq "$(printf '%s\n' "$TPL_ERR" | grep -c 'placeholder')" "1" \
 brief_validate "$good"; assert_status 0 $? "a filled-in brief still validates"
 
 # each required field, individually, is refused while it holds a placeholder
-for f in Objective Verify Report Status; do
+for f in Objective Verify Report Issue; do
   sed -E "s|^- $f:.*|- $f: <still a placeholder>|" "$good" > "$FIX/ph.md"
   brief_validate "$FIX/ph.md" >/dev/null 2>&1
   assert_status 2 $? "validate refuses a placeholder in: $f"
 done
 
-# --- Report and Status must be ABSOLUTE, enforced not merely documented ---
-# A relative one is the measured Critical-1b/1c defect in both directions: the
-# builder resolves it against the lane worktree (status file lands where the
-# board never looks) and the board resolves it against the repo root (every
-# healthy lane reports MISMATCH). `docs/lanes/<date>-<lane>-report.md` is the
-# exact shape the template used to prescribe, so it is the value tested here.
-for f in Report Status; do
+# --- Report must be ABSOLUTE, enforced not merely documented ---
+# A relative one is the measured Critical-1b/1c defect: the builder resolves
+# it against the lane worktree while the board resolves it against the repo
+# root, so a healthy lane would report MISMATCH. `docs/lanes/<date>-<lane>-
+# report.md` is the exact shape the template used to prescribe, so it is the
+# value tested here. Status is gone (a lane's state lives in the database
+# now), so Report is the only field this rule applies to.
+for f in Report; do
   sed -E "s|^- $f:.*|- $f: docs/lanes/2026-11-18-auth-report.md|" "$good" > "$FIX/rel.md"
   brief_validate "$FIX/rel.md" >/dev/null 2>&1
   assert_status 2 $? "validate refuses a RELATIVE $f path"
@@ -93,7 +94,13 @@ done
 # a field that is NOT a path is unaffected by the rule
 sed -E 's|^- Objective:.*|- Objective: relative to nothing in particular|' "$good" > "$FIX/obj.md"
 brief_validate "$FIX/obj.md" >/dev/null 2>&1
-assert_status 0 $? "the absolute-path rule applies only to Report and Status, not every field"
+assert_status 0 $? "the absolute-path rule applies only to Report, not every field"
+
+# Issue is no longer a path field: a plain beads issue id (never absolute,
+# never relative -- just an id the tracker handed back) must validate fine.
+sed -E 's|^- Issue:.*|- Issue: drig-99|' "$good" > "$FIX/issue-id.md"
+brief_validate "$FIX/issue-id.md" >/dev/null 2>&1
+assert_status 0 $? "a plain beads issue id in Issue validates (Issue is not a path field)"
 
 # a value that merely contains a '<' (a shell redirect in a Verify command)
 # is not a placeholder -- only a matched <...> pair is
