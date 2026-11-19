@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -uo pipefail
+# THE WRITE BOUNDARY for every verdict. `bd close --reason` accepts free text
+# (spec fact 9), so the counts contract -- a verdict is the run log's own
+# COUNTS, with its DENOMINATOR -- has no enforcement unless something refuses
+# a malformed one before it is written. This is that something, and it is the
+# one piece of the deleted lib/status.sh that had to survive: without it,
+# "GREEN" with no denominator closes a step and the board reads as earned.
+#
+# Resolve this script's real location so it works when symlinked onto PATH
+# by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not
+# exist. Measured through a symlink before this fix: bin/lane and
+# bin/dispatch printed "No such file or directory" for every lib they
+# source, and bin/board was worse -- it lost status_dir and still printed
+# a confident "0 lanes: 0 green, 0 red, ..." summary, an empty board that
+# reads as a real one. This block is a copy of pi-acct's; it cannot move
+# to lib/ because it is what finds lib/. test/unit/pi-acct.test.sh asserts
+# every copy stays identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+. "$HERE/../lib/beads.sh"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: verdict <actor> <issue> <GREEN|RED|PARKED-LIMIT|LOST> <counts> [report-path]
+  counts must be "N of N" -- a bare count has no denominator and is refused.
+USAGE
+  exit 2
+}
+[ $# -ge 4 ] || usage
+ACTOR="$1"; ISSUE="$2"; V="$3"; COUNTS="$4"; REPORT="${5-}"
+
+beads_valid_verdict "$V" || {
+  printf 'verdict: %q is not one of: %s\n' "$V" "$BEADS_VERDICTS" >&2; exit 2; }
+beads_valid_counts "$COUNTS" || {
+  printf 'verdict: counts must be "N of N", got %q -- if you cannot state the denominator you have not measured the thing\n' "$COUNTS" >&2
+  exit 2; }
+
+note() { # <text>
+  beads_as "$ACTOR" note "$ISSUE" "$1" >/dev/null || return 1
+}
+
+case "$V" in
+  GREEN)
+    # Fact 8 refuses closing a blocked issue, so a GREEN here cannot jump a
+    # gate or an unfinished dependency -- that refusal is the gate's teeth.
+    beads_as "$ACTOR" close "$ISSUE" --reason "$V $COUNTS" >/dev/null || exit 2
+    ;;
+  RED)
+    # The round counter has ONE writer -- the hub, at dispatch (bin/dispatch).
+    # This only reads it, so the count cannot drift from the dispatch that
+    # caused it.
+    #
+    # beads_round now fails CLOSED: on a backend failure it prints nothing
+    # and returns nonzero, because round 0 is a meaningful value here (an
+    # empty $r compared with -ge would be a bash error, and either silent
+    # default -- "0" never parks, "cap reached" parks a lane that may be
+    # fine -- is a guess this write boundary must not make). A failure to
+    # read the round is therefore treated the same as any other bd failure
+    # in this script: refuse the verdict, exit 2. This is read BEFORE the
+    # note below is written, so a refusal here leaves no partial write --
+    # writing the note first and then refusing would record a RED verdict
+    # whose round the kit never actually priced in.
+    r="$(beads_round "$ISSUE")" || {
+      printf 'verdict: could not read the round for %s (bd backend failure); refusing to guess pass-or-park\n' "$ISSUE" >&2
+      exit 2
+    }
+    note "$V $COUNTS${REPORT:+ -- report: $REPORT}" || exit 2
+    if [ "$r" -ge "$BEADS_ROUND_CAP" ]; then
+      beads_as "$ACTOR" unclaim "$ISSUE" >/dev/null 2>&1
+      beads_hub defer "$ISSUE" >/dev/null || exit 2
+      printf 'verdict: round %s of %s reached; lane parked for the owner rather than re-dispatched\n' \
+        "$r" "$BEADS_ROUND_CAP" >&2
+      exit 3
+    fi
+    beads_as "$ACTOR" unclaim "$ISSUE" >/dev/null || exit 2
+    ;;
+  PARKED-LIMIT|LOST)
+    note "$V $COUNTS${REPORT:+ -- report: $REPORT}" || exit 2
+    if [ "$V" = "PARKED-LIMIT" ]; then
+      # Detect, park, ask. The account is NEVER flipped automatically: the
+      # owner asked to be asked, and two accounts exist precisely because
+      # they choose which one a project runs on.
+      beads_hub defer "$ISSUE" >/dev/null || exit 2
+    else
+      beads_as "$ACTOR" unclaim "$ISSUE" >/dev/null 2>&1 || true
+    fi
+    ;;
+esac

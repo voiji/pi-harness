@@ -358,4 +358,104 @@ assert_eq "$([ -n "$PRIME_NOW" ] && [ "$PRIME_NOW" -ge 1 ] && echo measurable ||
 assert_eq "$([ -n "$PRIME_BASE" ] && [ "$PRIME_NOW" -le $((PRIME_BASE * 2)) ] && echo bounded || echo "grew($PRIME_NOW vs $PRIME_BASE)")" \
   "bounded" "bd prime has not doubled against its recorded baseline"
 
+# ===== bin/verdict =====
+export PI_HARNESS_BEADS_DIR="$RIG"
+V_RUN() { PI_HARNESS_BEADS_DIR="$RIG" bash "$ROOT/bin/verdict" "$@"; }
+
+# --- counts must carry a denominator at the WRITE boundary ---
+# `bd close --reason` takes free text (fact 9), so without this check
+# "GREEN" with no denominator closes a step and the board reads as earned.
+# This is the one piece of lib/status.sh's validation that had to survive
+# its deletion.
+G1="$(beads_hub q "verdict green")"
+beads_hub update "$G1" --status in_progress --assignee lane1 >/dev/null
+V_RUN lane1 "$G1" GREEN "38" >/dev/null 2>&1
+assert_status 2 $? "verdict refuses counts with no denominator"
+assert_eq "$(beads_issue_status "$G1")" "in_progress" \
+  "a refused verdict leaves the step untouched"
+V_RUN lane1 "$G1" PASSED "38 of 38" >/dev/null 2>&1
+assert_status 2 $? "verdict refuses a word outside the vocabulary"
+
+# --- GREEN closes with the counts in close_reason ---
+V_RUN lane1 "$G1" GREEN "38 of 38" >/dev/null 2>&1
+assert_status 0 $? "verdict accepts GREEN with a denominator"
+assert_eq "$(beads_issue_status "$G1")" "closed" "GREEN closes the step"
+assert_eq "$(beads_hub show "$G1" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(r.get("close_reason",""))')" "GREEN 38 of 38" \
+  "the counts verdict round-trips verbatim into close_reason (fact 9)"
+
+# --- RED returns the step to ready, with the note intact (fact 20) ---
+R1="$(beads_hub q "verdict red")"
+beads_hub update "$R1" --status in_progress --assignee lane2 >/dev/null
+V_RUN lane2 "$R1" RED "12 of 38" "/abs/reports/r.md" >/dev/null 2>&1
+assert_status 0 $? "verdict accepts RED"
+assert_eq "$(beads_issue_status "$R1")" "open" \
+  "RED unclaims the step so it returns to ready (the fix-round loop)"
+assert_eq "$(beads_hub show "$R1" 2>/dev/null | grep -c 'RED 12 of 38')" "1" \
+  "RED leaves a note carrying the counts"
+assert_eq "$(beads_hub show "$R1" 2>/dev/null | grep -c '/abs/reports/r.md')" "1" \
+  "RED's note carries the report pointer, not the report"
+
+# --- the RED loop has a breaker ---
+# Goes red when: the cap stops holding. The owner's brief said "no endless
+# loops"; without this a RED lane re-dispatches forever.
+R2="$(beads_hub q "verdict capped")"
+beads_hub update "$R2" --status in_progress --assignee lane3 \
+  --set-metadata "round=$BEADS_ROUND_CAP" >/dev/null
+V_RUN lane3 "$R2" RED "1 of 38" "/abs/reports/c.md" >/dev/null 2>&1
+assert_status 3 $? "verdict exits 3 at the round cap"
+assert_eq "$(beads_issue_status "$R2")" "deferred" \
+  "at the cap the lane is parked for the owner, not re-dispatched"
+
+# --- PARKED-LIMIT defers; the account is never flipped ---
+P1="$(beads_hub q "verdict limited")"
+beads_hub update "$P1" --status in_progress --assignee lane4 >/dev/null
+V_RUN lane4 "$P1" PARKED-LIMIT "0 of 38" "/abs/reports/p.md" >/dev/null 2>&1
+assert_status 0 $? "verdict accepts PARKED-LIMIT"
+assert_eq "$(beads_issue_status "$P1")" "deferred" \
+  "PARKED-LIMIT defers the step (detect, park, ask -- never auto-flip)"
+
+# --- the assignee check is beads', and verdict does not route around it ---
+# Goes red when: verdict starts passing --force or acting as the hub for a
+# builder's close. Fact 14: only the assignee may act on a claimed issue.
+X1="$(beads_hub q "verdict wrong actor")"
+beads_hub update "$X1" --status in_progress --assignee lane5 >/dev/null
+V_RUN lane6 "$X1" GREEN "1 of 1" >/dev/null 2>&1
+assert_status 2 $? "a non-assignee cannot write a verdict"
+assert_eq "$(beads_issue_status "$X1")" "in_progress" \
+  "...and the step is untouched by the attempt"
+
+# --- RULING 13: no source file in the kit passes --force to any bd call ---
+# Goes red when: any future edit adds --force anywhere under bin/ or lib/.
+# Three separate bd refusals are this design's entire enforcement -- a
+# blocked issue cannot be closed (fact 8), another actor's claim cannot be
+# closed out from under it (fact 14), and a live claim cannot be stolen
+# (fact 23) -- and every one of those refusals names --force as its own
+# override. So a builder cannot close another lane's step, cannot unclaim
+# it, and cannot close a step while its audit gate blocks it, UNLESS one
+# --force appears anywhere in the kit's own sources. This lint makes that
+# absence mechanical rather than a convention someone has to remember. A
+# legitimate future need for --force should delete this assertion as a
+# deliberate act, not slip past it unnoticed. Scoped to the literal flag,
+# not to "close" specifically: it also catches the equally-forbidden
+# `bd init --force` and an `unclaim --force` steal, and a plain substring
+# scan avoids the false positives a `-f` short-flag check would invite
+# from ordinary `[ -f file ]` tests elsewhere in these same scripts.
+#
+# Minor: a scan that silently reached nothing -- ROOT wrong, bin/ or lib/
+# renamed, grep itself erroring -- would report zero matches and read as a
+# pass for the wrong reason (the same "satisfied by silence" shape as the
+# baseline check this plan has already caught twice). beads_as is called
+# by name in both directories, so finding it first proves this grep -r is
+# actually reading real files before its "zero --force" count is trusted.
+SCAN_REACHED="$(cd "$ROOT" && grep -rlF -- 'beads_as' bin lib 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "$([ -n "$SCAN_REACHED" ] && [ "$SCAN_REACHED" -ge 1 ] && echo reached || echo "unreached($SCAN_REACHED)")" \
+  "reached" "the --force scan's grep actually reaches files under bin/ and lib/ (so its zero count below is not vacuous)"
+
+FORCE_HITS="$(cd "$ROOT" && grep -rlF -- '--force' bin lib 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "$FORCE_HITS" "0" \
+  "no source file in the kit passes --force to any bd call (close and bd init forbid it outright)"
+
 assert_summary
