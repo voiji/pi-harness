@@ -75,6 +75,22 @@ else
   echo "note: $BIN_DIR does not exist; run the commands as $ROOT/bin/<name>"
 fi
 
+# The record must stay in git. bd's own .gitignore excludes embeddeddolt/
+# (spec fact 26), so the database is NOT committed -- and the 14 markdown
+# rows this kit deletes WERE. Without this export the move to beads makes
+# the record less durable than the markdown it replaces, which is the one
+# way this design could be a regression. `bd hooks install` chains a
+# pre-commit hook; the export refresh rides on it.
+if [ -d "$ROOT/.beads" ] && [ -z "${PI_HARNESS_SKIP_BEADS_HOOKS:-}" ]; then
+  ( cd "$ROOT" && bd hooks install >/dev/null 2>&1 ) || true
+  HOOK="$ROOT/.git/hooks/pre-commit"
+  if [ -f "$HOOK" ] && ! grep -q 'pi-harness export refresh' "$HOOK"; then
+    printf '\n# pi-harness export refresh\nbd export > "%s/.beads/export.jsonl" 2>/dev/null && git add "%s/.beads/export.jsonl" || true\n' \
+      "$ROOT" "$ROOT" >> "$HOOK"
+    echo "pre-commit export refresh installed"
+  fi
+fi
+
 if [ -L "$BIN_DIR/pi-acct" ]; then
   echo "install complete. next: pi-acct set <name>, then lane new <name> <account>"
 else

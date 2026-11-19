@@ -1,0 +1,32 @@
+# The lane shape. Poured, not wisped: pour is the persistent phase with the
+# audit trail (spec 4.1), and this kit has already paid once for discarding
+# a record -- the SDD ledger that took 31 rulings with it.
+#
+# The gate on `audit` is the whole of spec section 5. `bd cook` turns it into
+# a gate bead that BLOCKS the audit step (fact 5), and closing a blocked
+# issue is refused (fact 8), so a builder cannot self-certify past it.
+formula = "lane"
+description = "pi-harness lane: build, verify, audit gate"
+version = 1
+phase = "liquid"
+
+[vars.lane]
+required = true
+
+[[steps]]
+id = "build"
+title = "Build lane {{lane}}"
+type = "task"
+
+[[steps]]
+id = "verify"
+title = "Verify lane {{lane}}"
+needs = ["build"]
+
+[[steps]]
+id = "audit"
+title = "Audit lane {{lane}}"
+needs = ["verify"]
+[steps.gate]
+type = "human"
+timeout = "24h"
