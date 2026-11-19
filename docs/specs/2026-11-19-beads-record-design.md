@@ -65,6 +65,8 @@ or schema surface was read but the behaviour was not exercised.
 | 25 | `bd export` emits JSONL (one `{"_type":"issue",…}` per line) — a git-committable record. `bd hooks install` provides chained `pre-commit`, `post-merge`, `pre-push`, `post-checkout` and `prepare-commit-msg` (agent identity trailers) | measured / read from source |
 | 26 | `.beads/.gitignore` excludes `embeddeddolt/`, `dolt/`, `ephemeral.sqlite3*` (wisps), `backup/` and every runtime lock; `metadata.json` and `config.yaml` are tracked by default. **Issue data is therefore not in git** | measured |
 | 27 | A formula's `phase = "liquid"` key parses and `bd formula show` renders the formula with its 3 steps and dependency arrows | measured |
+| 28 | **`bd mol pour --json` returns `id_mapping`, keyed by formula step id** — `{"lane": "<root>", "lane.build": …, "lane.verify": …, "lane.audit": …, "lane.gate-audit": "<the gate bead>"}` — plus `new_epic_id` and `schema_version: 1`. Every step and the gate are addressable without matching titles | measured |
+| 29 | `bd init` takes ~5s (dolt). One rig per suite run, not one per assertion | measured |
 
 ### Correction to the record
 
@@ -362,14 +364,36 @@ during a ten-minute `bun test`. A TTL of 300s against a silent step that
 long means `LOST` fires on healthy work — the failure mode that killed five
 of six pdfleap agents in a different costume.
 
-Therefore the heartbeat is **owned by `bin/dispatch`, not by the builder's
-prompt**: a sidecar tied to the builder *process* lifetime refreshes the
-lease every 120s (well inside 300s) and stops when the process exits. The
-builder's brief contains no heartbeat instruction at all.
+Therefore the heartbeat is **owned by the kit, not by the builder's
+prompt**: a sidecar refreshes the lease every 120s (well inside the 300s
+TTL) and the builder's brief contains no heartbeat instruction at all.
 
-This gives `LOST` a precise and useful meaning: **the builder process died.**
-Under the alternative — a model remembering to heartbeat — `LOST` would mean
-"the model was busy or forgot", which is indistinguishable from progress and
+**Whose process, though.** `bin/dispatch` only *prints* spawn arguments — the
+hub performs the `spawn` — so there is no builder process the kit can see,
+and "tied to the process lifetime" is not implementable as stated. The
+sidecar is therefore a **hub-driven timer bounded by state**: `bin/heartbeat
+start <issue> <actor>` at dispatch, `bin/heartbeat stop <issue>` when the
+hub sees the report, and the sidecar exits on its own when either
+
+- the issue leaves `in_progress` (closed, unclaimed or deferred — including
+  by another actor), so an orphaned sidecar cannot keep a dead builder's
+  lease alive; or
+- `PI_HARNESS_HEARTBEAT_MAX` (default 3600s) elapses, which is the same
+  watchdog reflex that pdfleap's 600s timeout encodes.
+
+**The claim and the spawn are not atomic.** The hub claims before spawning
+(§4.3), so a `spawn` that fails afterwards leaves a step `in_progress` with
+no builder — and an LLM hub cannot be relied on to observe its own tool
+failure. Two things make that state visible rather than silently healthy:
+the sidecar heartbeats **once immediately**, before its first sleep, so a
+step whose spawn never happened has a lease that never advances; and
+`bin/lanes ready` reports a claimed step whose lease has expired as `STALE`
+rather than folding it in with healthy work. `bd reclaim --older-than` then
+returns it to ready without the hub having to notice.
+
+`LOST` keeps a precise meaning: **nothing is refreshing the lease.** Under
+the alternative — a model remembering to heartbeat — it would have meant
+"the model was busy or forgot", indistinguishable from progress and
 therefore worthless as a signal.
 
 ### 4.3.2 The RED loop has a breaker
