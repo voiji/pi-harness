@@ -417,6 +417,47 @@ assert_status 0 $? "verdict accepts PARKED-LIMIT"
 assert_eq "$(beads_issue_status "$P1")" "deferred" \
   "PARKED-LIMIT defers the step (detect, park, ask -- never auto-flip)"
 
+# --- fix round 1, Minor 2: PARKED-LIMIT establishes state before noting ---
+# Goes red when: the defer and note swap back to note-first, defer-second --
+# a failed defer would then leave a note on the issue claiming a park that
+# never happened. Real `bd defer` does not fail on any issue shape this rig
+# can construct (it happily defers a closed issue, and a second defer, both
+# rc 0), so this uses a stub `bd` on PATH that forwards everything to the
+# real binary except one issue's defer call, which it always refuses -- the
+# only way available here to exercise the failure path.
+REALBD="$(command -v bd)"
+STUBBIN="$FIX/stub-bd"; mkdir -p "$STUBBIN"
+PF1="$(beads_hub q "verdict limited, defer fails")"
+beads_hub update "$PF1" --status in_progress --assignee lane7 >/dev/null
+cat > "$STUBBIN/bd" <<STUB
+#!/usr/bin/env bash
+case " \$* " in
+  *"defer $PF1"*) echo "stub: refusing defer on $PF1" >&2; exit 1 ;;
+esac
+exec "$REALBD" "\$@"
+STUB
+chmod +x "$STUBBIN/bd"
+PATH="$STUBBIN:$PATH" V_RUN lane7 "$PF1" PARKED-LIMIT "0 of 38" "/abs/reports/pf.md" >/dev/null 2>&1
+assert_status 2 $? "a failed defer on PARKED-LIMIT surfaces as a nonzero exit"
+assert_eq "$(beads_issue_status "$PF1")" "in_progress" \
+  "...and the step is not left deferred by a defer that never happened"
+assert_eq "$(beads_hub show "$PF1" 2>/dev/null | grep -c 'PARKED-LIMIT 0 of 38')" "0" \
+  "...and no note was written before the defer was confirmed (no write-then-refuse)"
+
+# --- fix round 1, Minor 1: LOST surfaces a failed unclaim, never silence ---
+# Goes red when: a failed unclaim on LOST goes back to being swallowed
+# (`|| true`) -- LOST means "nothing is holding the lease", so a caller
+# that gets exit 0 despite the release failing would believe that when it
+# is false. Uses a real bd refusal (fact 14: a non-assignee's unclaim is
+# refused, rc 1) rather than a stub, since this failure mode is reachable
+# on an ordinary issue -- no bd misbehavior needs simulating.
+L1="$(beads_hub q "verdict lost, wrong actor")"
+beads_hub update "$L1" --status in_progress --assignee lane8 >/dev/null
+V_RUN lane9 "$L1" LOST "5 of 38" "/abs/reports/l.md" >/dev/null 2>&1
+assert_status 2 $? "LOST surfaces a failed unclaim as a nonzero exit, not a quiet success"
+assert_eq "$(beads_issue_status "$L1")" "in_progress" \
+  "...and the claim is still visibly held, not silently cleared"
+
 # --- the assignee check is beads', and verdict does not route around it ---
 # Goes red when: verdict starts passing --force or acting as the hub for a
 # builder's close. Fact 14: only the assignee may act on a claimed issue.

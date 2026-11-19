@@ -54,9 +54,16 @@ case "$V" in
     beads_as "$ACTOR" close "$ISSUE" --reason "$V $COUNTS" >/dev/null || exit 2
     ;;
   RED)
-    # The round counter has ONE writer -- the hub, at dispatch (bin/dispatch).
-    # This only reads it, so the count cannot drift from the dispatch that
-    # caused it.
+    # The round counter is meant to have ONE writer -- the hub, at dispatch
+    # (bin/dispatch) -- but that is a CONVENTION this script relies on, not
+    # something bd enforces: `bd update --set-metadata round=N` carries no
+    # ownership check at all, so any actor, including the capped assignee
+    # itself, can lower its own stored round and dodge the cap indefinitely.
+    # This read-side check cannot close that gap -- it can only trust the
+    # field it is handed. The real guard lands in bin/dispatch (next task):
+    # the round the hub stamps there will be derived from the max of the
+    # stored value and the count of RED notes already on the issue, so
+    # lowering the stored field cannot lower the effective round.
     #
     # beads_round now fails CLOSED: on a backend failure it prints nothing
     # and returns nonzero, because round 0 is a meaningful value here (an
@@ -83,14 +90,26 @@ case "$V" in
     beads_as "$ACTOR" unclaim "$ISSUE" >/dev/null || exit 2
     ;;
   PARKED-LIMIT|LOST)
-    note "$V $COUNTS${REPORT:+ -- report: $REPORT}" || exit 2
     if [ "$V" = "PARKED-LIMIT" ]; then
       # Detect, park, ask. The account is NEVER flipped automatically: the
       # owner asked to be asked, and two accounts exist precisely because
       # they choose which one a project runs on.
+      #
+      # Defer BEFORE writing the note, mirroring the RED fix above:
+      # establish the state first, so a failed defer leaves no note on
+      # the issue claiming a park that never happened.
       beads_hub defer "$ISSUE" >/dev/null || exit 2
+      note "$V $COUNTS${REPORT:+ -- report: $REPORT}" || exit 2
     else
-      beads_as "$ACTOR" unclaim "$ISSUE" >/dev/null 2>&1 || true
+      note "$V $COUNTS${REPORT:+ -- report: $REPORT}" || exit 2
+      # LOST means "nothing is holding the lease" -- if the unclaim that is
+      # supposed to make that true actually fails (e.g. this actor is not
+      # the assignee), the caller must learn that, not read a quiet exit 0
+      # as "handled" while the claim is still held.
+      beads_as "$ACTOR" unclaim "$ISSUE" >/dev/null 2>&1 || {
+        printf 'verdict: LOST was noted on %s but the claim could not be released; the lease is still held\n' "$ISSUE" >&2
+        exit 2
+      }
     fi
     ;;
 esac
