@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -uo pipefail
+# Resolve this script's real location so it works when symlinked onto PATH
+# by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not
+# exist. Measured through a symlink before this fix: bin/lane and
+# bin/dispatch printed "No such file or directory" for every lib they
+# source, and bin/board was worse -- it lost status_dir and still printed
+# a confident "0 lanes: 0 green, 0 red, ..." summary, an empty board that
+# reads as a real one. This block is a copy of pi-acct's; it cannot move
+# to lib/ because it is what finds lib/. test/unit/pi-acct.test.sh asserts
+# every copy stays identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+. "$HERE/../lib/beads.sh"; . "$HERE/../lib/heartbeat.sh"
+
+CMD="${1-}"; ISSUE="${2-}"
+[ -n "$CMD" ] && [ -n "$ISSUE" ] || { echo "usage: heartbeat start <issue> <actor> | stop <issue>" >&2; exit 2; }
+PIDFILE="$(heartbeat_pidfile "$ISSUE")"
+
+case "$CMD" in
+  start)
+    ACTOR="${3-}"
+    [ -n "$ACTOR" ] || { echo "usage: heartbeat start <issue> <actor>" >&2; exit 2; }
+    mkdir -p "$(heartbeat_run_dir)" 2>/dev/null || {
+      printf 'heartbeat: cannot create %s\n' "$(heartbeat_run_dir)" >&2; exit 2; }
+    # Idempotent: a live sidecar for this issue is success, not a second one.
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+      exit 0
+    fi
+    # The FIRST refresh is synchronous, and that is load-bearing. The claim
+    # and the spawn are not atomic, so a step claimed for a spawn that then
+    # failed must end up with a lease that never advances -- `bin/lanes
+    # stale` shows it, and `bd reclaim` returns it to ready. It also fails
+    # fast when this actor is not the assignee (fact 14), which is how
+    # dispatch learns to unclaim instead of spawning a phantom lane.
+    if ! beads_as "$ACTOR" heartbeat "$ISSUE" >/dev/null 2>&1; then
+      printf 'heartbeat: %s refused the lease on %s (not the assignee?)\n' "$ACTOR" "$ISSUE" >&2
+      exit 2
+    fi
+    (
+      elapsed=0
+      while [ "$elapsed" -lt "$HEARTBEAT_MAX" ]; do
+        sleep "$HEARTBEAT_INTERVAL"
+        elapsed=$((elapsed + HEARTBEAT_INTERVAL))
+        # Bound 1: the issue left in_progress -- closed, unclaimed or
+        # deferred, by this builder or by anyone else.
+        #
+        # JUDGEMENT CALL (documented, not guessed at): beads_issue_status
+        # fails closed (lib/beads.sh) -- on a bd failure it prints NOTHING
+        # and returns nonzero, so a transient backend outage would read
+        # here as an EMPTY string if only the output were compared. That
+        # comparison is made explicit instead: the exit code is captured
+        # BEFORE the value is used, so a parse/backend failure is never
+        # silently read as "not in_progress" by accident -- it is read
+        # that way on purpose, as the same outcome. This loop EXITS
+        # (dropping the lease) on a failed status read, rather than
+        # retrying, because:
+        #   1. every other caller in this kit that reads beads_issue_status
+        #      (bin/dispatch) fails closed on a bd error rather than
+        #      looping past it; a sidecar that retried indefinitely would
+        #      be the one place in the kit that behaves differently from
+        #      the rest for the same failure.
+        #   2. exiting drops the lease, which makes a backend outage
+        #      VISIBLE (the lease stops advancing; bin/lanes stale, then
+        #      eventually LOST) instead of a sidecar quietly spinning
+        #      against a bd it can no longer reach, for up to HEARTBEAT_MAX.
+        #   3. LOST from this path is recoverable: `bd reclaim` returns the
+        #      step to ready. A sidecar that keeps looping through an
+        #      outage, believing it still holds a lease it cannot currently
+        #      confirm, is the silent-healthy failure this file exists to
+        #      prevent, just pointed the other direction.
+        ST="$(beads_issue_status "$ISSUE")"; ST_RC=$?
+        [ "$ST_RC" -eq 0 ] && [ "$ST" = "in_progress" ] || break
+        beads_as "$ACTOR" heartbeat "$ISSUE" >/dev/null 2>&1 || break
+      done
+      rm -f "$PIDFILE"
+    ) >/dev/null 2>&1 &
+    printf '%s\n' "$!" > "$PIDFILE"
+    ;;
+  stop)
+    # Stopping something that is not running is success: the hub calls this
+    # on every lane it reaps, including ones whose sidecar already exited on
+    # its own.
+    [ -f "$PIDFILE" ] || exit 0
+    kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+    rm -f "$PIDFILE"
+    ;;
+  *) echo "heartbeat: unknown command $CMD" >&2; exit 2 ;;
+esac

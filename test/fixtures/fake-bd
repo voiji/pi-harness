@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Records every bd invocation so a test can count heartbeats, and answers
+# `show --json` from a file the test controls. Mirrors test/fixtures/fake-claude.
+#
+# FAKE_BD_LOG      - argv is appended here, one line per call
+# FAKE_BD_STATUS   - file holding the status `show --json` should report
+printf '%s\n' "$*" >> "${FAKE_BD_LOG:-/dev/null}"
+for a in "$@"; do
+  if [ "$a" = "show" ]; then
+    st="open"
+    [ -n "${FAKE_BD_STATUS:-}" ] && [ -f "$FAKE_BD_STATUS" ] && st="$(cat "$FAKE_BD_STATUS")"
+    printf '[{"id":"fake-1","status":%s}]\n' "\"$st\""
+    exit 0
+  fi
+done
+case "$*" in
+  *heartbeat*)
+    # A heartbeat fails when the lease is not ours, exactly as bd's does.
+    [ "${FAKE_BD_HEARTBEAT_FAILS:-0}" = "1" ] && {
+      echo "Error: heartbeat: issue already claimed by someone" >&2; exit 1; }
+    echo "✓ Heartbeat (lease refreshed)"; exit 0 ;;
+esac
+exit 0

@@ -65,7 +65,7 @@ link_symlink "$ROOT/policy/APPEND_SYSTEM.md" "$AGENT/APPEND_SYSTEM.md" "APPEND_S
 # docs/HUB.md's Dispatching procedure -- exited 127 and the documented
 # workflow did not run at all. Every command the docs name is linked here.
 # BIN_DIR is overridable so the suite can point it at a fixture.
-PI_HARNESS_COMMANDS='pi-acct lane board dispatch parked verdict'
+PI_HARNESS_COMMANDS='pi-acct lane board dispatch parked verdict heartbeat'
 BIN_DIR="${PI_HARNESS_BIN_DIR:-${HOME-}/.local/bin}"
 if [ -d "$BIN_DIR" ]; then
   for cmd in $PI_HARNESS_COMMANDS; do
