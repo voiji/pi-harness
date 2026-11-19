@@ -333,4 +333,166 @@ assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'round 6 of 5')" "1" \
 
 unset PI_HARNESS_BEADS_DIR PI_HARNESS_SKIP_HEARTBEAT
 
+# ===== the gate, end to end =====
+# Spec section 5. Sub-project 2 shipped this gate NOT implemented, with
+# docs/HUB.md saying GREEN was self-certified. These assertions are the
+# difference. Nothing below invokes bin/dispatch, so PI_HARNESS_SKIP_HEARTBEAT
+# stays unset from the line above without risking a real sidecar.
+export PI_HARNESS_BEADS_DIR="$DRIG"
+mkdir -p "$DRIG/.beads/formulas"
+cp "$ROOT/.beads/formulas/lane.formula.toml" "$DRIG/.beads/formulas/"
+
+POUR="$(beads_hub mol pour lane --var lane=gated --json 2>/dev/null)"
+G_ROOT="$(printf '%s' "$POUR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["new_epic_id"])')"
+G_MAP() { printf '%s' "$POUR" | python3 -c "import json,sys;print(json.load(sys.stdin)['id_mapping'].get('$1',''))"; }
+G_BUILD="$(G_MAP lane.build)"; G_VERIFY="$(G_MAP lane.verify)"
+G_AUDIT="$(G_MAP lane.audit)"; G_GATE="$(G_MAP lane.gate-audit)"
+
+# Goes red when: pour stops yielding an addressable gate bead -- at which
+# point the hub would have to find it by matching titles, which is fragile.
+assert_eq "$([ -n "$G_GATE" ] && echo addressable || echo missing)" "addressable" \
+  "pour --json exposes the gate bead as lane.gate-audit (fact 28)"
+
+# --- the gate BLOCKS, and that refusal is mechanical ---
+# Goes red when: the audit step stops being blocked by the gate -- i.e. the
+# gate becomes advisory. Fact 8 is what gives it teeth: closing a blocked
+# issue is refused, so a builder cannot self-certify past it.
+beads_hub update "$G_BUILD" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$G_BUILD" GREEN "10 of 10" >/dev/null 2>&1
+beads_hub update "$G_VERIFY" --status in_progress --assignee gated >/dev/null
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/verdict" gated "$G_VERIFY" GREEN "38 of 38" >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$G_VERIFY")" "closed" "build and verify close in dependency order"
+
+beads_hub close "$G_AUDIT" >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$G_AUDIT")" "open" \
+  "the audit step CANNOT be closed while the gate is open (fact 8)"
+
+# Goes red when: bin/lanes gated fails or doesn't exist and nobody notices,
+# because a nonexistent board also greps to a count of 0 -- an absence-pass
+# for exactly this assertion, caught in review. Capture the command's own
+# exit status FIRST, so the "0" below is a measured zero, not an absent one.
+GATED_BEFORE_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated)"; GATED_BEFORE_RC=$?
+assert_status 0 "$GATED_BEFORE_RC" "bin/lanes gated answers while the gate is open (so the zero below is measured)"
+GATED_BEFORE="$(printf '%s' "$GATED_BEFORE_OUT" | grep -c "$G_ROOT")"
+assert_eq "$GATED_BEFORE" "0" \
+  "with the gate open, the lane is NOT gate-ready"
+
+# --- RULING 17: the hub assigns the gate to the auditor BEFORE the audit is
+# dispatched. This is the MECHANICAL layer: once the gate carries an
+# assignee, bd's own ownership check -- not this script, not a prompt -- is
+# what refuses a close by anyone else. Without this step the gate bead pour
+# created is UNASSIGNED, and bd's ownership check does nothing for an
+# unassigned issue (measured: any actor can close one, rc=0) -- auditor
+# independence would then rest entirely on everyone going through
+# `bin/lanes audit` politely.
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit-assign "$G_GATE" auditor >/dev/null 2>&1
+assert_status 0 $? "hub assigns the gate to the auditor before dispatch (mechanical layer)"
+assert_eq "$(beads_hub show "$G_GATE" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(r.get("assignee",""))')" "auditor" \
+  "the gate now carries the auditor as its bd assignee"
+
+# Goes red when: audit-assign's own CLI surface grows an actor argument. It
+# does not have one -- a 3rd positional arg is a usage error -- but that by
+# itself does NOT stop a caller with raw `bd` access from assigning the
+# gate directly; see the reassignment check right below, which is the real
+# measurement for that.
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit-assign "$G_GATE" auditor auditor >/dev/null 2>&1
+assert_status 2 $? "audit-assign's own CLI takes exactly <gate> <auditor> -- no actor parameter on THIS command"
+
+# Goes red when: audit-assign merely ASSIGNS rather than CLAIMS the gate.
+# `bd assign --help` refuses to overwrite only another actor's LIVE
+# in_progress claim -- an assigned-but-still-open gate can be reassigned by
+# anyone (measured separately: rc=0). This is the actual mechanical guard:
+# the builder, with nothing but raw `bd`, tries to steal the gate back for
+# itself and is refused because audit-assign put it in_progress, not merely
+# assigned it.
+bd -C "$DRIG" --actor gated assign "$G_GATE" gated >/dev/null 2>&1
+assert_status 1 $? "the builder cannot reassign the gate to itself once audit-assign has CLAIMED it (not merely assigned it)"
+assert_eq "$(beads_hub show "$G_GATE" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(r.get("assignee",""))')" "auditor" \
+  "...and the gate still carries auditor as its assignee, unchanged by the attempt"
+
+# --- an independent auditor closes the gate ---
+# Goes red when: the auditor is allowed to be the builder. A model auditing
+# its own work is the main way a green goes unearned. This is the ADVISORY
+# second layer (bin/lanes audit's own builder lookup) catching it BEFORE any
+# bd call is made.
+AUD_SAME="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit "$G_GATE" gated "APPROVED" "38 of 38" 2>&1)"; AUD_RC=$?
+assert_status 2 "$AUD_RC" "bin/lanes audit REFUSES an auditor that is the lane's own builder (advisory layer)"
+assert_eq "$(beads_issue_status "$G_GATE")" "in_progress" "...and the gate is UNCLOSED, still claimed by the auditor (in_progress, not open, since audit-assign claims rather than merely assigns)"
+
+# --- MECHANICAL layer alone, independent of the advisory check: an
+# unrelated THIRD actor -- not the builder, so the advisory check above
+# would wave it through -- is still refused, because the gate is already
+# assigned to the auditor and bd's own ownership check is what blocks it.
+# The exact exit code is bd's own and not pinned here (brittle against a bd
+# upgrade); the refusal TEXT and the unchanged status are what's asserted.
+AUD_THIRD="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit "$G_GATE" randomlane "APPROVED" "38 of 38" 2>&1)"; AUD_THIRD_RC=$?
+assert_eq "$([ "$AUD_THIRD_RC" -ne 0 ] && echo refused || echo allowed)" "refused" \
+  "bin/lanes audit REFUSES an unrelated third actor once the gate is assigned (mechanical layer, bd's own ownership check)"
+assert_eq "$(printf '%s' "$AUD_THIRD" | grep -c 'assignee is "auditor"')" "1" \
+  "...and the refusal is bd's own ownership error naming the real assignee, not a guess"
+assert_eq "$(beads_issue_status "$G_GATE")" "in_progress" "...and the gate is UNCLOSED, still claimed by the auditor (in_progress, not open, since audit-assign claims rather than merely assigns)"
+
+PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" audit "$G_GATE" auditor "APPROVED" "38 of 38" >/dev/null 2>&1
+assert_status 0 $? "an independent auditor closes the gate"
+assert_eq "$(beads_hub show "$G_GATE" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(r.get("close_reason",""))')" "APPROVED 38 of 38" \
+  "the gate carries the audit's own counts verdict (fact 21)"
+
+# --- and now the lane is gate-ready, exactly once ---
+GATED_AFTER="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated | grep -c "$G_ROOT")"
+assert_eq "$GATED_AFTER" "1" "closing the gate makes the lane gate-ready"
+
+# THE DEDUPE. Fact 12: bd does NOT drop a molecule whose ready step is
+# claimed, so without beads_gate_ready's filter the hub re-dispatches this
+# audit on every poll, forever. Same absence-pass risk as GATED_BEFORE
+# above: capture bin/lanes' own exit status before trusting a "0" count.
+beads_hub update "$G_AUDIT" --status in_progress --assignee auditor >/dev/null
+GATED_CLAIMED_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" gated)"; GATED_CLAIMED_RC=$?
+assert_status 0 "$GATED_CLAIMED_RC" "bin/lanes gated answers after the audit step is claimed (so the zero below is measured)"
+GATED_CLAIMED="$(printf '%s' "$GATED_CLAIMED_OUT" | grep -c "$G_ROOT")"
+assert_eq "$GATED_CLAIMED" "0" \
+  "a gate-ready lane whose step is already claimed is NOT listed again (fact 12)"
+
+# --- stale: a claim whose lease never advanced ---
+# Goes red when: bin/lanes stops distinguishing a claimed-but-dead step from
+# healthy work. That state is what a spawn failing after the claim leaves
+# behind, and an LLM hub cannot be relied on to notice its own tool failure.
+assert_eq "$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" stale | grep -c "$G_AUDIT")" "1" \
+  "a claimed step with no live lease is reported STALE"
+
+# --- the auditor is always the other tier ---
+assert_eq "$(dispatch_audit_model "$DISPATCH_HAIKU")" "$DISPATCH_SONNET" \
+  "a haiku builder is audited by sonnet"
+assert_eq "$(dispatch_audit_model "$DISPATCH_SONNET")" "$DISPATCH_HAIKU" \
+  "a sonnet builder is audited by haiku"
+unset PI_HARNESS_BEADS_DIR
+
+# --- bin/lanes fails CLOSED: it must never print a board it could not
+# compute (the exact bug the old bin/board shipped with -- it lost
+# status_dir and still printed a confident "0 lanes: 0 green, 0 red, ..."
+# summary, an empty board that reads as a real one). Point it at a
+# database that cannot possibly exist and check BOTH halves: stdout empty
+# AND the exit code says failure -- a version that swallowed the failure
+# (e.g. `beads_dispatchable || true`) would still print nothing here but
+# silently report success, which is the half a plain output-emptiness
+# check would miss.
+# A nonexistent path under $DRIG rather than a fresh mktemp -d: $DRIG is
+# already tracked by this suite's own cleanup trap, so this adds no new
+# directory to leak.
+UNREACHABLE="$DRIG/does-not-exist-$$"
+for sub in ready gated stale; do
+  LANES_OUT="$(PI_HARNESS_BEADS_DIR="$UNREACHABLE" bash "$ROOT/bin/lanes" "$sub" 2>/dev/null)"; LANES_RC=$?
+  assert_eq "$LANES_OUT" "" "bin/lanes $sub prints NOTHING against an unreachable database"
+  assert_eq "$([ "$LANES_RC" -ne 0 ] && echo failed || echo succeeded)" "failed" \
+    "bin/lanes $sub exits nonzero against an unreachable database (never a silent 0-row success)"
+done
+
 assert_summary

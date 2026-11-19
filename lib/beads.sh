@@ -191,19 +191,31 @@ except Exception:
   fi
 }
 
-# THE load-bearing filter is `status!="open"`. Fact 12: `bd mol ready
-# --gated` does NOT exclude a molecule whose ready step is already claimed,
-# despite its help text promising it skips molecules no agent has "hooked"
-# -- measured: claiming a gate-ready step leaves the --gated count at 1
-# while the step's status flips to in_progress, so the status check is what
-# removes it from this list. Without it the hub would dispatch the same
-# audit on every poll. The `assignee` check below is kept for the same
-# reason as beads_dispatchable's (ruling 11): measured, `ready_step` carries
-# no `assignee` field either, so this line is inert, never the guard. (This
-# filter's own regression monitor belongs in beads-compose.test.sh, Task 10,
-# for the same reason beads_dispatchable's lives in this file's test: a
-# filter and the assertion watching for bd regressing out from under it
-# cannot be the same assertion.)
+# Fact 12: `bd mol ready --gated` does NOT exclude a molecule whose ready
+# step is already claimed, despite its help text promising it skips
+# molecules no agent has "hooked" -- measured: claiming a gate-ready step
+# leaves the --gated count at 1 unless something here filters it back out.
+# Without a filter the hub would dispatch the same audit on every poll.
+#
+# CORRECTION (Task 8, measured against disk, not assumed from this file's
+# own earlier comment): the `assignee` check below is NOT inert on bd 1.3.4
+# the way beads_dispatchable's analogous check is (ruling 11 is about a
+# DIFFERENT call, `bd ready --json`, whose rows never carry an `assignee`
+# key at all because a claimed row never reaches that list in the first
+# place). `mol ready --gated`'s `ready_step`, by contrast, is exactly the
+# object fact 12 says bd does NOT drop once claimed -- and once claimed,
+# its `assignee` IS populated (measured: `{"ready_step":{"assignee":
+# "auditor1", "status":"in_progress", ...}}`). So on this build EITHER
+# line alone already suppresses a claimed step from this function's
+# output; removing only `status!="open"` or only `assignee` leaves the
+# dedupe working, and only removing BOTH together reproduces fact 12's
+# regression (verified: test/unit/dispatch.test.sh's "gate-ready lane
+# whose step is already claimed is NOT listed again" assertion stays green
+# under either single-line strip and goes red only when both are gone).
+# Keep both anyway: which of bd's two fields a future version actually
+# honors is not this kit's call to make, and belt-and-suspenders here costs
+# nothing. Task 10's monitor for this filter (beads-compose.test.sh) should
+# read this note before assuming either line is the sole guard.
 beads_gate_ready() { # -> <molecule>\t<step>\t<gate>\t<close_reason> | 0 ok | 2 parse failure | 3 bd failure
   local out rc
   out="$(beads_hub mol ready --gated --json 2>/dev/null)"; rc=$?

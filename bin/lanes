@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+set -uo pipefail
+# The hub's view of the run, and the replacement for bin/board.
+#
+# Nothing here reads work product. Every row is a pointer or a verdict, which
+# is the hub-and-spoke rule: control flows through the orchestrator, data does
+# not, and the orchestrator's context is the bottleneck.
+#
+# `--expect` is gone with the board. It existed so a lane that never wrote a
+# status file showed up as MISSING instead of silently not appearing -- and a
+# missing row is now impossible, because the issue exists in the database
+# whether or not a builder ever ran. MISSING and MALFORMED cease to be states.
+#
+# THE GATE. Spec section 5, and the piece the prior sub-project shipped NOT
+# implemented (docs/HUB.md said so in plain words: "GREEN was self-certified").
+# A model auditing its own work is the main way a green goes unearned, so this
+# file enforces independence mechanically rather than asking for it in a
+# prompt, in two layers (see the `audit-assign` and `audit` arms below for
+# which is which):
+#   1. MECHANICAL -- `bin/lanes audit-assign` CLAIMS the gate bead for the
+#      auditor (status in_progress, not merely an assignee) before the audit
+#      is ever dispatched. Once a bd issue carries an assignee, bd's own
+#      ownership check refuses a `close` by any other actor outright
+#      (measured: rc=1, "cannot close X: assignee is A, actor is B"). That
+#      refusal is bd's enforcement, not this script's, and it is what makes
+#      independence real rather than conventional: `bd mol pour` creates the
+#      gate bead UNASSIGNED, and bd's ownership check does nothing for an
+#      unassigned issue -- measured, any actor can close one (`bd --actor
+#      randomlane close <unassigned>` -> rc=0). Skip audit-assign and the
+#      gate is wide open no matter what `audit` below checks.
+#
+#      CLAIMING, not merely assigning, is itself load-bearing: `bd assign`
+#      "refuses to overwrite another actor's live in_progress claim" (its
+#      own --help), which means an open issue that is merely ASSIGNED, not
+#      claimed, can still be reassigned by anyone -- measured, on a gate
+#      assigned-but-still-`open`, `bd --actor gated assign <gate> gated`
+#      succeeds (rc=0), which would let a builder steal the gate and then
+#      close it in two commands, bypassing this whole mechanism without
+#      ever touching bin/lanes. Once audit-assign puts the gate in_progress,
+#      the same reassign attempt (by `assign`, `update --assignee`, or
+#      `unclaim`) is refused (measured: rc=1, "held by ... (in_progress);
+#      coordinate with the holder"). One side effect of this: a gate that
+#      has been assigned but not yet closed is `in_progress` with no lease
+#      (gates are never heartbeated the way a dispatched build/verify/audit
+#      task is), so `bin/lanes stale` will list it until the auditor closes
+#      it. That is intended, not a false alarm -- an audit nobody has gotten
+#      to yet is exactly the kind of thing this view should surface.
+#   2. ADVISORY -- the builder-lookup check inside `audit`, kept as a second,
+#      redundant layer in case the hub ever dispatches `audit` for a gate it
+#      forgot to assign first. It is advisory, not mechanical, because
+#      nothing stops a caller from going around bin/lanes and calling `bd
+#      close` directly with whatever actor name it likes; only layer 1 is
+#      unbypassable that way.
+#
+# KNOWN GAP, same class as the --force sentence below: `bd gate resolve
+# <id>` is a SEPARATE code path from `bd close` and does NOT run the
+# ownership check at all -- measured, the builder actor closes an
+# auditor-claimed gate via `bd gate resolve` with rc=0, no refusal, no
+# different text, nothing. Layer 1 above stops `close`/`assign`/`update
+# --assignee`/`unclaim`; it does not stop `gate resolve`. This is bd's own
+# recovery surface, not something to engineer around in this script --
+# named here as a condition, not fixed, per task-8-report.md. (`bd
+# reclaim`, by contrast, measured SAFE: it only touches issues with an
+# actually-expired lease, and a claimed gate never has one at all --
+# `bd reclaim --id <gate>` and the no-arg sweep form both report "No stale
+# leases to reclaim" and leave the gate's assignee/status untouched.)
+#
+# Resolve this script's real location so it works when symlinked onto PATH
+# by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not
+# exist. Measured through a symlink before this fix: bin/lane and
+# bin/dispatch printed "No such file or directory" for every lib they
+# source, and bin/board was worse -- it lost status_dir and still printed
+# a confident "0 lanes: 0 green, 0 red, ..." summary, an empty board that
+# reads as a real one. This block is a copy of pi-acct's; it cannot move
+# to lib/ because it is what finds lib/. test/unit/pi-acct.test.sh asserts
+# every copy stays identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+. "$HERE/../lib/beads.sh"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: lanes ready                      what is dispatchable now
+       lanes gated                      lanes whose audit gate has closed
+       lanes stale                      claimed steps whose lease is dead
+       lanes progress <molecule>        where one lane stands
+       lanes audit-assign <gate> <auditor>
+                                        hub claims the gate bead for the
+                                        auditor, before audit is dispatched
+                                        (the MECHANICAL layer; run as the
+                                        hub only -- see header comment)
+       lanes audit <gate> <actor> <verdict-word> <counts>
+                                        close an audit gate as an independent
+                                        auditor (the ADVISORY second layer)
+USAGE
+  exit 2
+}
+
+case "${1-}" in
+  ready)    beads_dispatchable ;;
+  gated)    beads_gate_ready ;;
+  stale)    beads_stale ;;
+  progress)
+    [ -n "${2-}" ] || usage
+    beads_hub mol progress "$2" ;;
+  audit-assign)
+    # Deliberately takes NO actor argument: this always runs through
+    # beads_hub, which hardcodes the hub actor (PI_HARNESS_HUB_ACTOR,
+    # default "hub"). There is therefore no parameter through which THIS
+    # COMMAND could make the assignment happen as the auditor itself -- the
+    # one shape that would make the whole guarantee circular. That alone
+    # does not stop a caller with raw `bd` access from assigning the gate
+    # directly, which is exactly why the claim below, not the missing
+    # argument, is the real mechanical guard (see the header comment).
+    [ $# -eq 3 ] || usage
+    GATE="$2"; AUDITOR="$3"
+    [ -n "$GATE" ] && [ -n "$AUDITOR" ] || usage
+    # --status in_progress, not a plain `assign`: see the header comment --
+    # an assigned-but-open gate can still be reassigned by anyone, and only
+    # a live claim is refused.
+    beads_hub update "$GATE" --status in_progress --assignee "$AUDITOR" >/dev/null
+    rc=$?
+    [ "$rc" -eq 0 ] || exit "$rc"
+    ;;
+  audit)
+    # See the header comment: this is the ADVISORY second layer. The
+    # mechanical layer is `audit-assign`, run by the hub before this is
+    # ever dispatched; bd's own ownership check is what actually refuses a
+    # close by the wrong actor once the gate carries an assignee.
+    [ $# -eq 5 ] || usage
+    GATE="$2"; ACTOR="$3"; WORD="$4"; COUNTS="$5"
+    beads_valid_counts "$COUNTS" || {
+      printf 'lanes audit: counts must be "N of N", got %q\n' "$COUNTS" >&2; exit 2; }
+    # Who built the lane? Measured on bd 1.3.4: `bd show <gate> --json`
+    # carries NO `blocks`, `dependents` or `blocking` key at all -- a gate's
+    # dependents are exposed only as a COUNT (`dependent_count`), never a
+    # list -- so the lookup this task's brief drafted against those key
+    # names is empirically dead on this bd build; see task-8-report.md.
+    # The fallback instead works: a gate's own `parent` field always names
+    # its lane's epic, and `bd children <epic> --json` lists that epic's
+    # steps with their assignees. The step whose title starts with "Build "
+    # -- the formula's own fixed title, ".beads/formulas/lane.formula.toml:
+    # title = \"Build lane {{lane}}\"" -- is the lane's builder step, and
+    # its assignee is the builder. This is the ADVISORY check; a lookup
+    # that finds nothing (BUILDER empty) does not block anything here --
+    # layer 1 above is what still holds in that case.
+    EPIC="$(beads_hub show "$GATE" --json 2>/dev/null | python3 -c '
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+r=d[0] if isinstance(d,list) else d
+print(r.get("parent") or "")
+')"
+    BUILDER=""
+    if [ -n "$EPIC" ]; then
+      BUILDER="$(beads_hub children "$EPIC" --json 2>/dev/null | python3 -c '
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+rows = d if isinstance(d,list) else d.get("issues",[])
+for r in rows:
+    if str(r.get("title","")).startswith("Build ") and r.get("assignee"):
+        print(r["assignee"]); break
+')"
+    fi
+    if [ -n "$BUILDER" ] && [ "$BUILDER" = "$ACTOR" ]; then
+      printf 'lanes audit: %s built this lane; an auditor must be a different actor (advisory check)\n' "$ACTOR" >&2
+      exit 2
+    fi
+    beads_as "$ACTOR" close "$GATE" --reason "$WORD $COUNTS" >/dev/null
+    rc=$?
+    [ "$rc" -eq 0 ] || exit "$rc"
+    ;;
+  *) usage ;;
+esac

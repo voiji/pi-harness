@@ -25,13 +25,15 @@ dispatch_model_for_tier() { # <tier> -> model | 2
 # A model auditing its own work is the main way a green goes unearned, so the
 # auditor is always the OTHER tier. Deterministic, so a rerun audits the same way.
 #
-# NOT YET WIRED. This is the intended auditor-selection primitive for the
-# verify+audit gate of spec §4, and it has no production callers: the gate
-# itself is not implemented in this kit (see "The verify+audit gate is not
-# implemented" in docs/HUB.md). It is kept rather than deleted because it is
-# the one piece of that gate whose behaviour is settled and tested -- the
-# auditor is always the other tier -- so wiring the gate later does not have
-# to re-decide it. Do not read its presence as evidence that an auditor runs.
+# WIRED. `bin/lanes audit-assign` (mechanical: bd's own ownership check
+# refuses close/reassign by anyone but the holder once the gate bead is
+# CLAIMED -- in_progress -- for the auditor; a merely-assigned-but-open
+# gate is NOT enough, it can be reassigned by anyone, see bin/lanes's
+# header comment) and `bin/lanes audit`'s builder-lookup check (advisory, a
+# second layer) together enforce that the auditor is a different ACTOR
+# from the builder; this function is how the hub additionally picks a
+# different MODEL for that auditor. Both halves matter: a different actor
+# on the same model is still a model reviewing its own kind of mistake.
 dispatch_audit_model() { # <builder-model> -> a different model
   case "${1-}" in
     "$DISPATCH_HAIKU") printf '%s\n' "$DISPATCH_SONNET" ;;
