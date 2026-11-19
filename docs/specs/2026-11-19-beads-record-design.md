@@ -51,7 +51,7 @@ or schema surface was read but the behaviour was not exercised.
 | 11 | **`bd mol ready`'s output tells you to run `bd sling <agent> --mol <id>`. `bd sling` does not exist in 1.3.4** (`unknown command "sling"`) | measured |
 | 12 | Claiming the ready step (`--status in_progress --assignee auditor`) does **not** remove the molecule from `mol ready --gated` — count stayed 1 — despite the help text claiming it excludes molecules "no agent currently has hooked" | measured |
 | 13 | 3 concurrent builders heartbeating as themselves (25 tight-loop writes each) plus a hub polling `bd ready --json` 25×: **100 operations, 0 non-zero exits, empty stderr**, 25 `lease refreshed` lines each, distinct per-owner lease timestamps. Embedded dolt needs no `bd serve` at 3 builders | measured |
-| 14 | Only the owner may heartbeat: `bd --actor b1 heartbeat <b2's issue>` → `issue already claimed by b2`, exit 1 | measured (negative control) |
+| 14 | Only the **assignee** may heartbeat: `bd --actor b1 heartbeat <b2's issue>` → `issue already claimed by b2`, exit 1. Refined by fact 23 — the constraint is assignee, not claimant | measured (negative control) |
 | 15 | `bd -C <abs path>` works from an unrelated cwd: `bd -C <rig> count` → 15, `bd -C <rig> ready --json` → 1 issue | measured |
 | 16 | `bd mol pour <absolute file path>` is **refused** (`not found as formula or proto ID`) — pour takes a formula name or proto ID, never a path | measured |
 | 17 | `bd cook <abs file> --persist` installs a proto into a repo whose own formula search paths are empty, after which `bd mol pour <name>` works there | measured |
@@ -60,6 +60,11 @@ or schema surface was read but the behaviour was not exercised.
 | 20 | A claimed (`in_progress`) step leaves `bd ready`; `bd unclaim` returns it to ready, and a `bd note` written before the unclaim survives. This is the RED fix-round loop | measured |
 | 21 | Closing a **gate** bead accepts `--reason` and round-trips it: `AUDIT PASS 38 of 38` → `close_reason` | measured |
 | 22 | `bd reclaim --older-than <duration>` **defaults to a 10m grace window**, and also takes `--assignee`, `--id`, `--label`/`--label-any`, `--exclude-label`, and `--any-replica` (documented unsafe unless the other replica is gone) | read from source |
+| 23 | **Ownership is by assignee, not by the actor that claimed.** `bd --actor hub update X --status in_progress --assignee lane1` succeeds, then `bd --actor lane1 heartbeat X` succeeds, while `bd --actor lane2 heartbeat X` fails with `already claimed by lane1`. The hub can claim *on behalf of* a builder | measured (with negative control) |
+| 24 | **The lease TTL is 300s.** A heartbeat at epoch `T` set `lease_expires_at` to `T + 300` exactly | measured |
+| 25 | `bd export` emits JSONL (one `{"_type":"issue",…}` per line) — a git-committable record. `bd hooks install` provides chained `pre-commit`, `post-merge`, `pre-push`, `post-checkout` and `prepare-commit-msg` (agent identity trailers) | measured / read from source |
+| 26 | `.beads/.gitignore` excludes `embeddeddolt/`, `dolt/`, `ephemeral.sqlite3*` (wisps), `backup/` and every runtime lock; `metadata.json` and `config.yaml` are tracked by default. **Issue data is therefore not in git** | measured |
+| 27 | A formula's `phase = "liquid"` key parses and `bd formula show` renders the formula with its 3 steps and dependency arrows | measured |
 
 ### Correction to the record
 
@@ -83,10 +88,26 @@ than something this kit hand-builds.
 
 ### 2.1 One database, in pi-harness
 
-pi-harness gets its own `.beads` (`bd init`, embedded dolt), committed to the
-repo. **All harness state lives there, including lane state for lanes that
-build other repositories.** A lane cutting a worktree of pdfleap records its
-molecule in pi-harness's database, not pdfleap's.
+pi-harness gets its own `.beads` (`bd init`, embedded dolt). **All harness
+state lives there, including lane state for lanes that build other
+repositories.** A lane cutting a worktree of pdfleap records its molecule in
+pi-harness's database, not pdfleap's.
+
+**What is and is not in git.** `bd init`'s own `.gitignore` excludes
+`embeddeddolt/`, so the issue *data* is not committed; `metadata.json`,
+`config.yaml` and `.beads/formulas/` are (fact 26). This cuts against the
+motivation in §0: the 14 markdown rows this spec deletes *were* in git
+history, and moving them into dolt makes the record less durable unless
+something replaces that. So one thing does:
+
+- `bd export` emits git-committable JSONL (fact 25). A `pre-commit` hook
+  from `bd hooks install` writes `.beads/export.jsonl`, and that file is
+  committed. The record then lives in git history exactly as the markdown
+  tables did, while remaining queryable in dolt.
+- This is a hard requirement of §1, not a nicety. Until the export is
+  committed, beads is a *less* durable home for the record than the
+  markdown it replaces, and the ledger loss of §2.4 is a standing
+  demonstration of what that costs.
 
 Reasons, in order of weight:
 
@@ -124,7 +145,7 @@ The `--actor <lane>` in the `BD` line above is therefore load-bearing, not
 cosmetic. The brief template must carry it, and the composition test must
 redden if it is dropped.
 
-### 2.3 The 14 deferred rows
+### 2.3 The deferred rows: 14 in tables, 4 orphaned
 
 The two specs carry 7 deferred rows each. Two are byte-identical in both
 files ("Headroom for pi"; "Whether limit-handling rewrites tier-1 pins"), and
@@ -134,7 +155,22 @@ load average and wall time leave headroom." That is one decision with two
 different reopening conditions in two files: the duplicate-derivation failure
 `one-fact-one-place` exists to catch, and the argument for this section.
 
-14 rows → **11 distinct issues**, each created with:
+**Four more items exist nowhere on disk.** The residual findings from
+sub-project 2's final review — `compose.test.sh` not actually reading
+`docs/HUB.md`; `bin/board` keying rows by field 1 while `--expect` keys by
+filename; `test/lib/env.sh`'s tmp-dir leak coverage; `lane pin` eating a
+trailing comment and its duplicate-`LANE_ACCOUNT` behaviour — were parked in
+the SDD ledger that was deleted. A search of `docs/`, `test/` and
+`git log --grep` finds no parked record of any of them. They survive only in
+this session's handover, which is the loss of §2.4 happening a second time
+while this spec is being written. They are therefore in scope.
+
+(The third may be partly addressed already: `test/smoke.sh` item 11 asserts
+a suite leaks no `python3` wrapdir, and its header says the leak was fixed.
+The residual was about `env.sh`'s *coverage* specifically. That ambiguity
+goes in the issue's condition rather than being resolved by guesswork here.)
+
+14 table rows + 4 residuals → **15 distinct issues**, each created with:
 
 - the condition in the description, prefixed `CONDITION: `, verbatim from
   whichever table states it (for the drifted pair, both conditions are
@@ -170,7 +206,7 @@ skill's cleanup step.
 
 ### 2.5 Acceptance criteria — §1
 
-1. `bd -C <pi-harness> count` returns ≥ 11 and `bin/parked` lists 11 deferred
+1. `bd -C <pi-harness> count` returns ≥ 15 and `bin/parked` lists 15 deferred
    issues, each with a `CONDITION:` line.
 2. `bin/parked` exits non-zero when a deferred issue's description has no
    `CONDITION:` line (asserted by mutating a fixture, not by inspection).
@@ -178,6 +214,8 @@ skill's cleanup step.
    text exists in two places.
 4. One ruling, one provenance record and one `bd remember` key exist and are
    readable via `bd recall`.
+5. `.beads/export.jsonl` is committed and a `pre-commit` hook refreshes it;
+   asserted by mutating an issue and checking the export changes (fact 25).
 
 ---
 
@@ -200,8 +238,11 @@ session still knows the project's measured facts.
 
 ### Acceptance criteria — §2
 
-1. A fresh `pi` session with the kit's append-system prompt can answer a
-   question whose only source is a `bd remember` key, with no file reads.
+1. **Offline:** the composed append-system payload provably carries the
+   `bd prime` output, asserted by matching a `bd remember` key's text in the
+   composed prompt. The live variant -- a fresh `pi` session answering from
+   that key alone -- is a billed subscription call and belongs in the live
+   half of `test/smoke.sh`, which is not run here.
 2. The hub's priming cost is asserted against a recorded `bd kv` baseline, so
    a growth in `bd prime` output is visible rather than silent.
 3. A builder's brief contains no `bd prime` instruction (asserted in the
@@ -269,7 +310,7 @@ verbatim and fact 10 carries it in the pointer payload at no extra read.
 | `GREEN <n> of <m>` | `bd close <step> --reason "GREEN <n> of <m>"` |
 | `RED <n> of <m>` | `bd note` with the report path + `bd unclaim` — the step returns to `bd ready` and is re-dispatched. This *is* the fix-round loop (fact 20) |
 | `PARKED-LIMIT` | `bd note` + `bd defer <step>`. The hub reports to the owner and **does not flip accounts** — detect, park, ask, per the owner's instruction |
-| `LOST` | no heartbeat. `bd reclaim --older-than <d>` reverts stale `in_progress` → ready. The supervisor passes `--older-than` **explicitly** rather than inheriting the 10m default (fact 22), and `--exclude-label parked` so a deferred lane is never reclaimed out of its parked state |
+| `LOST` | the lease expired. `bd reclaim --older-than <d> --exclude-label parked` reverts stale `in_progress` → ready. The supervisor passes `--older-than` **explicitly** rather than inheriting the 10m default (fact 22), and excludes parked lanes so a deferred lane is never reclaimed out of its parked state |
 | `MISSING` / `MALFORMED` | **cease to exist.** There is no line to omit or malform; the database is the contract |
 
 `status_write`'s validation at the write boundary does not disappear, it
@@ -291,14 +332,72 @@ not landed.
 - `bd mol ready --gated --json` — lanes whose gate has closed (§5).
 - `bd mol stale` — complete-but-unclosed molecules.
 
-**The hub must dedupe its own dispatch.** Fact 12: claiming the ready step
-does not remove the molecule from `mol ready --gated`, so a hub that
-dispatches on every poll double-dispatches. The filter is free because
-`ready_step.status` and `ready_step.assignee` are already in the payload: the
-hub dispatches only where `ready_step.status == "open"` and no assignee is
-set. This is recorded as a defect in 1.3.4's help text — it promises an
-exclusion it does not perform — not as a beads bug worth working around
-further.
+**The hub claims at dispatch, before spawning.** Fact 12 says claiming the
+ready step does not remove the molecule from `mol ready --gated`, so the hub
+must filter on `ready_step.status`/`ready_step.assignee`, which are already
+in the payload and cost no extra read. But filtering alone does not close the
+race: if the *builder* claims, then between spawn and that claim sit pi
+startup, `claude` startup and the model reading its brief — tens of seconds
+during which the hub keeps polling and re-dispatching the same step. The same
+race applies to plain `bd ready` on first dispatch.
+
+So the claim moves one step earlier, and fact 23 is what makes it possible:
+ownership is by assignee, not by claimant. `bin/dispatch` runs
+
+```sh
+bd -C <abs pi-harness> --actor hub update <step> --status in_progress --assignee <lane>
+```
+
+*before* spawning, and the builder — running as `--actor <lane>` — can still
+heartbeat and close the step it was assigned. A step that is already
+`in_progress` with an assignee is never dispatched again. This is the
+sub-project 2 rule ("the hub computes, the brief carries") applied to
+ownership rather than to paths.
+
+### 4.3.1 Heartbeats are a dispatcher concern, not a model's
+
+The lease TTL is 300s (fact 24) and a builder is a language model: it
+heartbeats only when it chooses to run the command, and it will not do so
+during a ten-minute `bun test`. A TTL of 300s against a silent step that
+long means `LOST` fires on healthy work — the failure mode that killed five
+of six pdfleap agents in a different costume.
+
+Therefore the heartbeat is **owned by `bin/dispatch`, not by the builder's
+prompt**: a sidecar tied to the builder *process* lifetime refreshes the
+lease every 120s (well inside 300s) and stops when the process exits. The
+builder's brief contains no heartbeat instruction at all.
+
+This gives `LOST` a precise and useful meaning: **the builder process died.**
+Under the alternative — a model remembering to heartbeat — `LOST` would mean
+"the model was busy or forgot", which is indistinguishable from progress and
+therefore worthless as a signal.
+
+### 4.3.2 The RED loop has a breaker
+
+RED → note → unclaim → ready → re-dispatch (§4.2) is a loop, and the owner's
+brief says "no endless loops." It is bounded the way the SDD process that
+built this repo bounds it — five rounds, with model escalation at round 4 —
+and the counter lives where the hub already writes: the hub stamps
+`bd update <step> --set-metadata round=<n>` at dispatch, in the same call
+that claims the step (§4.3), so the count cannot drift from the dispatch
+that caused it.
+
+| Round | Action |
+|---|---|
+| 1–3 | re-dispatch the same builder tier |
+| 4–5 | re-dispatch one tier up (the escalation the orchestrator's tiering table already defines) |
+| at 5 | stop. `bd note` the final verdict, `bd defer` the step, and report to the owner |
+
+At the cap the lane parks rather than burning the account — which is the same
+disposition as `PARKED-LIMIT`, and for the same reason: the owner asked to be
+asked.
+
+**Who writes `PARKED-LIMIT`.** Not the builder: when a usage limit hits, the
+builder is the thing that failed, and a process that cannot talk to the API
+cannot be relied on to write its own epitaph. `bin/dispatch` owns it — it
+already matches limit text through `lib/limits.sh`, so it writes the note and
+the `bd defer`, exactly as it owns the heartbeat sidecar for the symmetric
+reason (§4.3.1). The builder's brief asks it to do neither.
 
 Concurrency is measured, not hoped: fact 13 ran 3 builders plus a poller
 through 100 operations with zero failures. That matches the existing
@@ -312,14 +411,21 @@ reason that number moves only on measurement.
 
 1. `bd mol pour lane --var lane=<x>` creates a lane whose steps carry
    absolute brief and report paths in metadata.
-2. A builder running only the brief's `BD` line can claim its step,
-   heartbeat as itself, and close with a verdict.
-3. A second actor cannot heartbeat or close another lane's step (fact 14,
+2. The hub claims and assigns a step before spawning, and a builder running
+   only the brief's `BD` line can close the step it was assigned (fact 23).
+3. A step already `in_progress` with an assignee is never dispatched twice —
+   asserted by polling twice without the builder having acted, which is the
+   window the race actually opens in.
+4. The heartbeat sidecar refreshes a lease across an interval longer than
+   300s (fact 24) with no builder action, and stops when the process exits.
+5. A step re-dispatched after RED carries an incremented `round`, and at
+   round 5 the lane is deferred rather than re-dispatched.
+6. A third actor cannot heartbeat or close another lane's step (fact 14,
    asserted as a negative control).
-4. `bin/verdict` refuses `GREEN` without a denominator.
-5. The hub's dedupe filter is asserted by a test that reddens when the
+7. `bin/verdict` refuses `GREEN` without a denominator.
+8. The dedupe filter is asserted by a test that reddens when the
    `ready_step.status` filter is removed.
-6. `lib/status.sh` and `bin/board` are deleted, and no caller references
+9. `lib/status.sh` and `bin/board` are deleted, and no caller references
    them.
 
 ---
@@ -368,7 +474,7 @@ the last gate became self-certified.
 4. `docs/HUB.md`'s section stating the gate is not implemented is replaced by
    the gate's actual contract — and the replacement is asserted, because the
    previous iteration's `compose.test.sh` did not actually read
-   `docs/HUB.md` (itself a parked item).
+   `docs/HUB.md` — one of the four residuals now brought into scope (§2.3).
 
 ---
 
@@ -379,14 +485,17 @@ missed, by walking the documented procedure offline with the real binaries.
 Its successor is specified here as a deliverable, not an afterthought:
 `test/unit/beads.test.sh` walks
 
-> `bd init` on a rig → pour → stamp metadata → claim → heartbeat as self →
+> `bd init` on a rig → pour → stamp metadata → **hub claims and assigns** →
+> sidecar refreshes the lease past 300s →
 > RED (note + unclaim) → step returns to ready → GREEN close with counts →
 > gate blocks audit → `mol ready --gated` count 0 → auditor closes gate →
 > count 1 → dedupe filter applied
 
 against a `mktemp` rig database, and must redden for each of: a dropped
 `--actor`, a removed gate, a missing denominator, a removed dedupe filter, a
-cross-actor heartbeat, and a close attempted out of dependency order.
+cross-actor heartbeat, a close attempted out of dependency order, a claim
+that happens after the spawn instead of before it, and a round counter that
+does not stop at 5.
 
 Hard constraints carried forward: never write under the real `~/.pi`,
 `~/.claude`, `~/.beads`, or pdfleap's `.beads`; never run `install.sh`
@@ -415,7 +524,7 @@ that reddened.
 | Formula `expand` / `bond` composition | a second lane shape exists that shares steps with `lane` |
 | `waits_for = "all-children"` fanout gates | the hub needs to block on N dynamic builders rather than a fixed step list |
 | Migrating pdfleap's 135 issues or `~/.beads` | explicitly out of scope; reopens only on the owner's request |
-| The 11 ported rows | each carries its own condition in its description — that is the point of §2.3 |
+| The 15 ported rows | each carries its own condition in its description — that is the point of §2.3 |
 
 Everything above names a condition, not a plan.
 
@@ -441,12 +550,19 @@ state-keeping concerns.
 1. **The record moves into a database the owner cannot read with `cat`.**
    Mitigated by `bd list`/`show`/`bin/parked` and by dolt being a git-like
    store with real history; `bd export` produces JSONL.
-2. **`bd`'s help text over-promises** — facts 11 and 12 are both the tool
-   describing behaviour it does not have. Every behaviour this spec depends
+2. **`bd`'s help text over-promises** — fact 11 is the tool naming a verb it
+   does not ship, and fact 12 is a promised exclusion that `--assignee` does
+   not satisfy. Whatever "hooked" means in 1.3.4, assigning the step is not
+   it; the spec does not claim the mechanism is absent, only that it cannot
+   be relied on for dedupe. Every behaviour this spec depends
    on is measured in §1, and the composition test re-measures the
    load-bearing ones on every run, so a `bd` upgrade that changes them is
    caught by a red test rather than by a silently double-dispatching hub.
 3. **Embedded dolt beyond 3 writers is unmeasured.** Parked with a condition
    and a baseline rather than assumed safe.
-4. **One more substrate to learn.** Offset by deleting two bespoke ones
+4. **The record leaves git unless the export is committed** (fact 26). This
+   is the one way this design could be *worse* than the markdown it
+   replaces, so §2.1 makes the JSONL export a requirement rather than an
+   optional nicety, and §1's criterion 5 asserts it.
+5. **One more substrate to learn.** Offset by deleting two bespoke ones
    (`status.sh`, `board`) and the markdown tables.
