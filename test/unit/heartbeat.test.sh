@@ -107,6 +107,32 @@ sleep 3
 assert_eq "$(kill -0 "$HB2_PID" 2>/dev/null && echo alive || echo exited)" \
   "exited" "the sidecar exits on its own once the issue leaves in_progress"
 
+# --- THE WATCHDOG BOUND: it exits at HEARTBEAT_MAX even though the issue
+# stays in_progress and bd keeps answering normally throughout ---
+# Goes red when: the elapsed-time bound is removed or weakened. This is
+# bound 2 from this file's own header, and it guards a DIFFERENT failure
+# than bound 1 above: a builder that HANGS while its step's status never
+# changes. Bound 1 cannot see this case at all, by design -- nothing here
+# ever leaves in_progress -- which is exactly the production shape the
+# pdfleap incident measured (a lane whose step silently ran long under
+# load, with no status change for anything to catch). The status file is
+# set once here and never touched again in this section, so a failure
+# here can only be the timer, never a status flip.
+echo in_progress > "$FAKE_BD_STATUS"
+PI_HARNESS_HEARTBEAT_MAX=4 bash "$ROOT/bin/heartbeat" start hb-4 lane4 >/dev/null 2>&1
+P4="$FIX/run/hb-4.pid"
+HB4_PID="$(cat "$P4" 2>/dev/null)"; HB_PIDS="$HB_PIDS $HB4_PID"
+sleep 1.5
+assert_eq "$(kill -0 "$HB4_PID" 2>/dev/null && echo alive || echo dead)" "alive" \
+  "the watchdog sidecar is still alive well before MAX, issue still in_progress"
+sleep 4.5   # ~6s total since start; HEARTBEAT_MAX=4 with INTERVAL=1 should
+            # have ended it by ~4s -- margin without waiting so long that
+            # an unrelated early death would also pass this row
+assert_eq "$(kill -0 "$HB4_PID" 2>/dev/null && echo alive || echo exited)" \
+  "exited" "the sidecar exits at HEARTBEAT_MAX even though the issue stayed in_progress throughout"
+assert_eq "$(cat "$FAKE_BD_STATUS")" "in_progress" \
+  "the status never changed during the watchdog window -- confirms MAX, not the status check, ended it"
+
 # --- a refused first heartbeat is a hard failure ---
 # Goes red when: start() swallows the refusal. Only the assignee may
 # heartbeat (fact 14), so a refusal means this actor does not hold the lease
@@ -128,6 +154,8 @@ assert_eq "$(kill -0 "$HB1_PID" 2>/dev/null && echo alive || echo dead)" "dead" 
   "hb-1's sidecar process is not running by suite end"
 assert_eq "$(kill -0 "$HB2_PID" 2>/dev/null && echo alive || echo dead)" "dead" \
   "hb-2's sidecar process is not running by suite end"
+assert_eq "$(kill -0 "$HB4_PID" 2>/dev/null && echo alive || echo dead)" "dead" \
+  "hb-4's watchdog-bound sidecar is not running by suite end"
 assert_eq "$(ls "$FIX/run"/*.pid 2>/dev/null | wc -l | tr -d ' ')" "0" \
   "no heartbeat pidfile remains in the run dir"
 
