@@ -92,8 +92,28 @@ if [ -d "$ROOT/.beads" ] && [ -z "${PI_HARNESS_SKIP_BEADS_HOOKS:-}" ]; then
     # loud: bd's own error text is no longer redirected away, and on
     # failure a warning naming the file is printed to stderr before the
     # commit is let through.
-    printf '\n# pi-harness export refresh\nbd --actor hub export > "%s/.beads/export.jsonl" && git add "%s/.beads/export.jsonl" || echo "warning: pi-harness export refresh failed; %s/.beads/export.jsonl may be stale" >&2\n' \
-      "$ROOT" "$ROOT" "$ROOT" >> "$HOOK"
+    #
+    # Important 5 (round 2): `bd export > "$F"` truncates $F before bd
+    # even runs, so a missing/erroring bd destroyed the committed record
+    # it exists to protect -- strictly worse than lib/status.sh (the file
+    # this plan deletes in Task 9), which always wrote through a
+    # temp-plus-mv so a failed write could never destroy the previous
+    # value. Write to a temp path in the SAME directory first; move it
+    # into place only once bd has actually exited 0; on failure remove
+    # the temp file and leave the existing export byte-for-byte untouched.
+    cat <<HOOKEOF >> "$HOOK"
+
+# pi-harness export refresh
+F="$ROOT/.beads/export.jsonl"
+TMP="\$F.tmp.\$\$"
+if bd --actor hub export > "\$TMP"; then
+  mv "\$TMP" "\$F" && git add "\$F" || echo "warning: pi-harness export refresh: could not update \$F" >&2
+else
+  RC=\$?
+  rm -f "\$TMP"
+  echo "warning: pi-harness export refresh failed (bd exited \$RC); \$F left unchanged" >&2
+fi
+HOOKEOF
     echo "pre-commit export refresh installed"
   fi
 fi
