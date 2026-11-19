@@ -26,15 +26,32 @@ State what you did not do, and why, in the same breath as what you did.
 ## Issues and memory
 
 This project's record is a beads database at the repo root, not a markdown
-table. Reach it with `bd`:
+table. Reach it with `bd`. This section is delivered to every session,
+orchestrator and builder alike, so which part applies depends on which one
+you are — determine that from how you were started, not from a flag:
+
+**If you were handed a brief, you are a builder.** Your brief is your
+context; that is the whole point of a bounded lane. Do **not** run `bd
+prime`, do **not** poll `bd ready` / `bin/lanes` for other work, and do
+**not** `bd defer` anything — that is the orchestrator's job, and doing it
+yourself means reading context you were never scoped to carry.
+
+**If you are orchestrating (no brief — you are the one dispatching
+lanes),** this is for you:
 
 - `bd prime` — the workflow context. Run it **once** at the start of a
   session, never per task.
 - `bd ready` — what is dispatchable now. `bin/lanes` is the orchestrator's
   view; `bin/parked` is the deferred board.
-- `bd remember --key <k> <text>` / `bd recall <k>` — measured facts that must
-  survive a new session or an account rotation. A fact you measured belongs
-  here, not only in a reply.
+- A deferral names a **condition**, never a plan. `bd defer` an issue whose
+  description carries a `CONDITION:` line; `bin/parked` fails on one
+  without.
+
+**Both roles:**
+
+- `bd remember --key <k> <text>` / `bd recall <k>` — measured facts that
+  must survive a new session or an account rotation. A fact you measured
+  belongs here, not only in a reply.
 - `bd note <issue> <text>` — a ruling, with its reason. Rulings written on
   the issue they rule on cannot be lost when a scratch directory is cleaned
   up; 31 of them were, once.
@@ -42,6 +59,3 @@ table. Reach it with `bd`:
 Every call needs `--actor <who you are>`: ownership of a claimed issue is by
 assignee, and a call without an actor silently inherits someone else's
 identity.
-
-A deferral names a **condition**, never a plan. `bd defer` an issue whose
-description carries a `CONDITION:` line; `bin/parked` fails on one without.

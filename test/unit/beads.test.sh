@@ -295,6 +295,25 @@ for verb in "bd prime" "bd remember" "bin/parked"; do
     "APPEND_SYSTEM.md names '$verb' at least once"
 done
 
+# --- the section is delivered to every session, so it must self-select ---
+# install.sh symlinks APPEND_SYSTEM.md into the account-level agent dir, so
+# it reaches every pi session via --append-system-prompt -- orchestrator
+# and builder alike -- with no delivery-side flag distinguishing them. If
+# the text said only "run bd prime once at the start of a session" with no
+# role condition, a builder reading it has no signal the line does not
+# apply to it; that is exactly the unbounded-context failure the hub/
+# builder split exists to prevent.
+#
+# Goes red when: the role condition is dropped from either side -- the
+# text stops naming the brief-holder (builder) case, or stops naming the
+# orchestrator case it is conditioned against. A mention of "bd prime"
+# alone is not this claim; this checks the section actually distinguishes
+# who may act on it.
+BUILDER_NAMED="$(grep -ciF 'handed a brief' "$APPEND")"
+ORCH_NAMED="$(grep -ciF 'orchestrating' "$APPEND")"
+assert_eq "$([ "$BUILDER_NAMED" -ge 1 ] && [ "$ORCH_NAMED" -ge 1 ] && echo named-both || echo "missing(builder=$BUILDER_NAMED,orch=$ORCH_NAMED)")" \
+  "named-both" "APPEND_SYSTEM.md names the brief-holder case alongside the orchestrator case"
+
 # Goes red when: a builder's brief starts telling builders to prime. A
 # builder that reads the project's whole memory is a builder whose context
 # is no longer bounded -- the hub primes once per session, builders never do.
