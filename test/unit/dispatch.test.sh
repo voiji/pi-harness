@@ -293,6 +293,44 @@ assert_status 2 "$TRACER_RC" "dispatch refuses a brief whose tier fails after br
 assert_eq "$(beads_issue_status "$TI")" "open" \
   "a brief that fails after validate leaves NO phantom claim (the step is still open)"
 
+# ===== the round-CAP boundary, through the REAL bin/dispatch =====
+# Off-by-one here breaks in opposite, equally bad directions: one side of
+# the boundary loops a lane past the cap forever, the other parks it a
+# round early. Both sides are bound through the derivation
+# (max(stored, RED-note-count)+1) rather than the stored field directly --
+# the RED-note count is the input tampering cannot lower, so it is the one
+# worth exercising here. Both issues below are FRESH (stored round absent,
+# reads as 0), so the RED-note count alone decides the effective round.
+#
+# Case 1: exactly AT the cap (BEADS_ROUND_CAP=5) must still dispatch.
+# 4 RED notes -> max(0,4)+1 = 5 = CAP.
+CAPOK="$(beads_hub q "cap boundary: at the cap")"
+for i in 1 2 3 4; do beads_hub note "$CAPOK" "RED $i of 9" >/dev/null; done
+CAPOK_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$CAPOK" 2>&1)"; CAPOK_RC=$?
+assert_status 0 "$CAPOK_RC" \
+  "a step whose derived round lands AT the cap (4 RED notes -> round 5) still dispatches"
+assert_eq "$(printf '%s' "$CAPOK_OUT" | grep -c 'mechanical\|claude-sdk')" "1" \
+  "...and prints real spawn args, not a refusal"
+assert_eq "$(beads_issue_status "$CAPOK")" "in_progress" \
+  "...and the step really is claimed"
+assert_eq "$(beads_round "$CAPOK")" "5" "...stamped at exactly the cap (round=5)"
+
+# Case 2: one ROUND past the cap must be refused, not merely re-dispatched
+# with a warning. 5 RED notes -> max(0,5)+1 = 6 > CAP.
+CAPOVER="$(beads_hub q "cap boundary: one past the cap")"
+for i in 1 2 3 4 5; do beads_hub note "$CAPOVER" "RED $i of 9" >/dev/null; done
+CAPOVER_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$CAPOVER" 2>&1)"; CAPOVER_RC=$?
+assert_status 2 "$CAPOVER_RC" \
+  "a step one ROUND past the cap (5 RED notes -> round 6) is REFUSED, not dispatched"
+assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'mechanical\|claude-sdk')" "0" \
+  "...prints no spawn args"
+assert_eq "$(beads_issue_status "$CAPOVER")" "open" \
+  "...and the step is left UNCLAIMED, not phantom-claimed"
+assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'round 6 of 5')" "1" \
+  "...the park message names the cap (6 of 5) on stderr"
+
 unset PI_HARNESS_BEADS_DIR PI_HARNESS_SKIP_HEARTBEAT
 
 assert_summary
