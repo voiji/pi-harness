@@ -265,4 +265,16 @@ BEADS_DEFERRED_BAD_RC=$?
 assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
   "beads_deferred itself returns nonzero when bd cannot reach the database, not empty-and-0"
 
+# ===== kit's own parked board =====
+# Goes red when: the kit's database holds fewer than 15 ported deferred
+# items, or any one of them lacks its CONDITION line. 14 rows across the
+# two markdown tables collapsed to 11 distinct items (two were
+# byte-identical across both specs; the maxSpawns pair had already
+# drifted into two different conditions), plus 4 residual findings that
+# exist nowhere on disk -- see spec 2.3. 11 + 4 = 15.
+KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
+assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
+assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "15" \
+  "the kit holds exactly 15 ported deferred items"
+
 assert_summary

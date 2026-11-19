@@ -323,15 +323,12 @@ Checks 1–5 need no API calls, so they gate every change.
 
 ## Deferred, each with a condition
 
-| Deferred | Condition that reopens it |
-|---|---|
-| Headroom for pi | a measured pi session where >25% of input tokens are tool results over 2000 tokens |
-| Usage-limit **detection** | `pi-verified-goal`'s usage-limit signal is confirmed structured, not string-matched on provider text — claude-sdk's error shape may differ |
-| Whether limit-handling rewrites tier-1 pins | the first multi-lane run in which a pinned lane hits a limit |
-| `maxSpawns` value | first multi-lane run measured; 1 builder = 1 pi process = ≥1 `claude` process, and pdfleap's 2026-10-09 session killed 5 of 6 agents under contention |
-| Project-level (not lane-level) account preference | a second project wants a standing account different from the pointer |
-| Two pi processes sharing one cwd forking the same transcript (`provider.ts:220` guards only same-process busy sessions; `anchors.jsonl` is global) | sub-project 2 enables `fork:true` without a distinct `cwd` |
-| Promoting the kit to a `git:` pi package | the shim and `pi-acct` go two weeks without a breaking change |
+These rows now live in the kit's own database — one fact in one place. Two
+of them were byte-identical to rows in the orchestrator spec's table and the
+`maxSpawns` pair had already drifted into two different reopening
+conditions, which is what moved them here.
+
+See `bin/parked`, or `docs/specs/2026-11-19-beads-record-design.md` §2.3.
 
 ## Success criteria
 

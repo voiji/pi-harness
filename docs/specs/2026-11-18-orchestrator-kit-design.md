@@ -257,15 +257,15 @@ been observed is not evidence, and `N of N` is not sufficient on its own.
 
 ## Deferred, each with a condition
 
-| Deferred | Condition that reopens it |
-|---|---|
-| Headroom for pi | a measured pi session where >25% of input tokens are tool results over 2000 tokens |
-| Mechanical truncation of the 16K push | a measured run where a builder's pushed answer exceeds the brief's cap despite the contract |
-| Whether limit-handling rewrites tier-1 pins | the first multi-lane run in which a pinned lane hits a limit |
-| Raising `maxSpawns` above 3 | a measured 3-lane run whose load average and wall time leave headroom |
-| `pane: true` builders (herdr/tmux) | the owner wants to watch a lane live; note fact 7 — panes lose `CLAUDE_CONFIG_DIR`, and only the cwd-derived shim makes that safe |
-| Per-repo lane setup beyond the hook | a second repo needs something the hook cannot express |
-| **The verify+audit gate of §4** (success criteria 2 and 3) | the end-to-end loop runs -- a hub dispatching real builders into real lanes and reading their rows -- and the owner wants verdicts they did not have to trust. Until the loop runs there is nothing for a gate to gate; once it does, self-certified greens are the next thing in the way. |
+These rows now live in the kit's own database — one fact in one place. Two
+of them were byte-identical to rows in the baseline spec's table and the
+`maxSpawns` pair had already drifted into two different reopening
+conditions, which is what moved them here.
+
+The verify+audit gate row is gone because the gate is now built: see
+`docs/specs/2026-11-19-beads-record-design.md` §5 and `docs/HUB.md`.
+
+See `bin/parked`, or `docs/specs/2026-11-19-beads-record-design.md` §2.3.
 
 ## Success criteria
 
