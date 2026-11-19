@@ -208,6 +208,46 @@ assert_status 0 $? "staleactor's heartbeat call itself succeeds (else the next l
 assert_eq "$(beads_stale | awk -F'\t' -v id="$NOLEASE" '$1==id{print "listed"}')" "" \
   "the same step is no longer stale once its holder has heartbeated"
 
+# --- round 2: an unparseable lease_expires_at must read as stale, not healthy ---
+# Goes red when: beads_stale's per-row parse-failure branch reverts to
+# `continue` (skip the row) instead of warning and reporting it stale.
+# Real bd's lease_expires_at format always parses today (measured:
+# `2026-11-19T17:39:18Z`-shaped), so this cannot be exercised against real
+# bd -- a stub `bd` is placed first on PATH for this one call, returning a
+# single in_progress row with a deliberately garbage lease_expires_at, and
+# falling through to the real `bd` binary for every other invocation.
+# Same technique test/unit/heartbeat.test.sh will later use with
+# test/fixtures/fake-bd; chosen here over, e.g., writing directly into the
+# rig's dolt tables because it exercises beads_stale's actual code path
+# (a real bd JSON response) rather than the storage layer underneath it.
+REALBD="$(command -v bd)"
+STUBBIN="$FIX/stubbin"; mkdir -p "$STUBBIN"
+cat > "$STUBBIN/bd" <<STUB
+#!/usr/bin/env bash
+case " \$* " in
+  *" list --status in_progress --json "*)
+    cat <<'JSON'
+[{"id":"badlease-1","assignee":"someone","status":"in_progress","lease_expires_at":"not-a-timestamp"}]
+JSON
+    ;;
+  *) exec "$REALBD" "\$@" ;;
+esac
+STUB
+chmod +x "$STUBBIN/bd"
+
+OLDPATH="$PATH"; export PATH="$STUBBIN:$PATH"
+BADLEASE_OUT="$(beads_stale 2>"$FIX/badlease.err")"
+BADLEASE_RC=$?
+export PATH="$OLDPATH"
+BADLEASE_ERR="$(cat "$FIX/badlease.err")"
+
+assert_status 0 "$BADLEASE_RC" \
+  "beads_stale still exits 0 for a per-row anomaly (bd answered; this is not a bd failure)"
+assert_eq "$(printf '%s\n' "$BADLEASE_OUT" | awk -F'\t' '$1=="badlease-1"{print "listed"}')" "listed" \
+  "a row whose lease_expires_at cannot be parsed is reported stale, not silently healthy"
+assert_eq "$(printf '%s' "$BADLEASE_ERR" | grep -c 'unparseable')" "1" \
+  "beads_stale warns on stderr naming the issue and the unparseable value"
+
 # --- Critical 2: a helper must distinguish "nothing" from "bd didn't answer" ---
 # Goes red when: bin/parked (or beads_deferred) goes back to reading an
 # unreachable database as an empty, successful result -- the bin/board bug

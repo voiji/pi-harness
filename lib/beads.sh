@@ -209,8 +209,27 @@ except Exception:
 # false negative this design has, since making a failed spawn visible is
 # this function's entire reason to exist. It gets the same fail-closed
 # treatment as every other query here: bd's own exit code is captured
-# before any python runs, and a parse failure is an error (exit 2), never
-# silence.
+# before any python runs, and a whole-response parse failure is an error
+# (exit 2), never silence.
+#
+# Round 2: a PER-ROW lease_expires_at that fails to parse gets the same
+# direction of safety, one level down, inside an otherwise-successful bd
+# call. The earlier `except Exception: continue` (skip the row) is the
+# same bug class as Critical 2 with a timestamp-format change as its
+# trigger: if bd ever changed that format, EVERY row would fail to parse,
+# this function would report nothing, and the kit would claim "no stuck
+# steps" forever while the suite stayed green. A false STALE is noisy and
+# visible; a false healthy is silent and is exactly what this function
+# exists to prevent -- the same logic as ruling 10 (a row with no usable
+# lease is a row where nothing demonstrably holds it), one level lower. A
+# per-row skip was also rejected for a second reason: it would let one
+# malformed row hide every OTHER stale row this call could otherwise
+# report. So an unparseable value is reported stale, with a diagnostic
+# naming the issue id and the value, and the exit convention is
+# unchanged -- bd answered, so this is not a 3; it is an anomaly that must
+# surface in the output, not the exit code. Unreachable with bd's current
+# format (measured: lease_expires_at is `2026-11-19T17:39:18Z`-shaped and
+# always parses); exercised in the test suite with a stub `bd`.
 beads_stale() { # -> <id>\t<assignee> per in_progress step with no live lease | 0 ok | 2 parse failure | 3 bd failure
   local out rc
   out="$(beads_hub list --status in_progress --json 2>/dev/null)"; rc=$?
@@ -230,10 +249,17 @@ try:
         if not l:
             stale = True
         else:
-            try: exp = datetime.datetime.fromisoformat(str(l).replace("Z","+00:00"))
-            except Exception: exp = None
-            if exp is not None and exp < now:
+            try:
+                exp = datetime.datetime.fromisoformat(str(l).replace("Z","+00:00"))
+            except Exception:
+                sys.stderr.write(
+                    "beads_stale: issue %s has an unparseable lease_expires_at %r; reporting stale\n"
+                    % (r.get("id",""), l)
+                )
                 stale = True
+            else:
+                if exp < now:
+                    stale = True
         if stale:
             print("%s\t%s" % (r.get("id",""), r.get("assignee","")))
 except Exception:
