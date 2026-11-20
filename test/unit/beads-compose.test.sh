@@ -41,10 +41,28 @@ cleanup() {
 trap cleanup EXIT
 
 # --- the kit's own database must never be touched by this file ---
-KIT_OPEN_BEFORE="$(bd -C "$ROOT" --actor hub list --status open --json 2>/dev/null | python3 -c 'import json,sys
-d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null)"
-KIT_DEFERRED_BEFORE="$(bd -C "$ROOT" --actor hub list --status deferred --json 2>/dev/null | python3 -c 'import json,sys
-d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null)"
+# Both the BEFORE and the AFTER (near assert_summary, below) captures are
+# GROUNDED before being trusted: an unreadable database prints nothing on
+# both ends of this pipeline (set -o pipefail makes the capture's own exit
+# status the rightmost failure), and an untrusted "" compared to another
+# untrusted "" with assert_eq passes -- a guard against the kit's database
+# being touched that would go quietly green precisely when it cannot read
+# the kit's database at all. Measured against the kit's own known contents
+# (10 open, 15 deferred as of this task) rather than merely "non-empty".
+kit_count() { # <status> -> count | nonzero rc on any failure, never ""
+  bd -C "$ROOT" --actor hub list --status "$1" --json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null
+}
+kit_count_grounded() { # <label> <count> <minimum> -> prints "measurable" or "unmeasurable(<value>)"
+  [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge "$3" ] && echo measurable || echo "unmeasurable($2)"
+}
+
+KIT_OPEN_BEFORE="$(kit_count open)"; KIT_OPEN_BEFORE_RC=$?
+KIT_DEFERRED_BEFORE="$(kit_count deferred)"; KIT_DEFERRED_BEFORE_RC=$?
+assert_eq "$([ "$KIT_OPEN_BEFORE_RC" -eq 0 ] && kit_count_grounded open "$KIT_OPEN_BEFORE" 10 || echo "unmeasurable(rc=$KIT_OPEN_BEFORE_RC)")" "measurable" \
+  "the kit's own open-issue count is measurable before this suite starts (>= 10, not a guess against an unreadable database)"
+assert_eq "$([ "$KIT_DEFERRED_BEFORE_RC" -eq 0 ] && kit_count_grounded deferred "$KIT_DEFERRED_BEFORE" 15 || echo "unmeasurable(rc=$KIT_DEFERRED_BEFORE_RC)")" "measurable" \
+  "the kit's own deferred-issue count is measurable before this suite starts (>= 15, not a guess against an unreadable database)"
 
 RIG="$FIX/rig"; mkdir -p "$RIG"
 ( cd "$RIG" && git init -q . && git config user.email c@e.com && git config user.name c \
@@ -299,10 +317,19 @@ assert_eq "$(grep -c "$PROBE_ROOT" "$FIX/gated.err")" "1" \
 # the committed export the same way test/unit/beads.test.sh does -- content,
 # not a row count, so an edit-in-place to an existing issue (which leaves
 # the count unchanged) still goes red here.
-KIT_OPEN_AFTER="$(bd -C "$ROOT" --actor hub list --status open --json 2>/dev/null | python3 -c 'import json,sys
-d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null)"
-KIT_DEFERRED_AFTER="$(bd -C "$ROOT" --actor hub list --status deferred --json 2>/dev/null | python3 -c 'import json,sys
-d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null)"
+#
+# The AFTER values are grounded the same way the BEFORE values are (same
+# kit_count/kit_count_grounded helpers, same >=10/>=15 floor): an unreadable
+# database here must fail LOUDLY, not compare "" equal to an equally-
+# unreadable BEFORE and pass. Grounding both ends is what makes this an
+# assertion about the database being reachable AND unchanged, rather than
+# just "whatever came back twice matched."
+KIT_OPEN_AFTER="$(kit_count open)"; KIT_OPEN_AFTER_RC=$?
+KIT_DEFERRED_AFTER="$(kit_count deferred)"; KIT_DEFERRED_AFTER_RC=$?
+assert_eq "$([ "$KIT_OPEN_AFTER_RC" -eq 0 ] && kit_count_grounded open "$KIT_OPEN_AFTER" 10 || echo "unmeasurable(rc=$KIT_OPEN_AFTER_RC)")" "measurable" \
+  "the kit's own open-issue count is still measurable after this suite (>= 10, not a silent-empty pass)"
+assert_eq "$([ "$KIT_DEFERRED_AFTER_RC" -eq 0 ] && kit_count_grounded deferred "$KIT_DEFERRED_AFTER" 15 || echo "unmeasurable(rc=$KIT_DEFERRED_AFTER_RC)")" "measurable" \
+  "the kit's own deferred-issue count is still measurable after this suite (>= 15, not a silent-empty pass)"
 assert_eq "$KIT_OPEN_AFTER" "$KIT_OPEN_BEFORE" \
   "the kit's own open-issue count is unchanged by this suite"
 assert_eq "$KIT_DEFERRED_AFTER" "$KIT_DEFERRED_BEFORE" \
