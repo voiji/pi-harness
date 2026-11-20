@@ -93,6 +93,18 @@ building.
    starting `RED `, so that count can never go down. Tampering with the
    stored field can therefore only push the effective round **up** (parking
    the lane sooner), never down (looping it forever).
+   It prints five tab-separated fields: `name`, `model`, `thinking`, `cwd`,
+   `task`. The model and thinking level come from the brief's `Tier:`, via
+   the one routing table in `policy/spawn-tiers.tsv`:
+
+   | `Tier:` | model | thinking |
+   |---|---|---|
+   | `mechanical` | `claude-haiku-5-5` | `low` |
+   | `feature` | `claude-sonnet-5-5` | `medium` |
+   | `deep` | `claude-opus-5-5` | `high` -- refused without a `- Tier reason:` line |
+   | `tracer` | not delegated | you plan it yourself |
+
+   Pick the cheapest tier the lane fits. No tier puts a lane on Fable.
 5. `spawn` with exactly those arguments, verbatim. Never inline a brief's
    text into a task, and never edit the task string -- the absolute paths in
    it are the only ones the builder gets.
@@ -156,7 +168,8 @@ The builder never calls `bin/heartbeat` itself.
    from `bd gate list`, which does show it, open or claimed -- never from
    `bd list`/`bin/lanes stale`.
 4. Dispatch the auditor on the **other** model tier
-   (`dispatch_audit_model`), as a **different actor**. They close the gate:
+   (`dispatch_audit_model`: Haiku's work is audited by Sonnet, Sonnet's by
+   Haiku, Opus's by Sonnet) at `thinking: high`, as a **different actor**. They close the gate:
 
    ```
    bin/lanes audit <gate id> <auditor actor> APPROVED "<n> of <m>"
@@ -234,6 +247,19 @@ Start at most **3 concurrent builders**. Raising that needs a measured run:
 six lanes each running the global gate once drove a test row from 115s to
 662s. Three concurrent builders plus the poller were measured clean against
 the embedded database; anything above three is unmeasured and parked.
+
+## Spawns outside a lane
+
+Anything you spawn that is not a lane -- a scout, a reviewer, a one-off --
+still names `model` and `thinking`, from the Spawning table in
+`policy/APPEND_SYSTEM.md` (the same `policy/spawn-tiers.tsv` rows, plus
+`review` and `frontier`, which are not lane tiers). This is enforced, not
+requested: `extensions/spawn-guard.ts`, linked into the agent dir by
+`install.sh`, blocks a `spawn` call that lacks either or names a
+non-`claude-sdk/` model, in every session and every child. Before it
+existed, a spawn with no model started its child on pi's startup default
+(measured: `google/gemini-4-argon`, which errored), and the hub then redid
+the work on its own model.
 
 ## Rules you do not break
 

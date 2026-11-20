@@ -1,0 +1,71 @@
+// Refuses a `spawn` that does not name its own model and thinking level.
+//
+// pi-actors passes --model to a child only when the spawn call carries one;
+// without it the child starts on pi's startup default, whatever that happens
+// to be (measured: google/gemini-4-argon, which errored, after which the
+// parent re-ran the work on its own, most expensive, model). A request in the
+// policy text does not stop that; this does. The table it prints is
+// policy/spawn-tiers.tsv, the same one lib/dispatch.sh routes lanes by.
+//
+// PI_HARNESS_SPAWN_GUARD=off disables it.
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const PROVIDER = "claude-sdk/";
+export const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+export type Tier = { tier: string; model: string; thinking: string; when: string };
+
+export function parseTiers(tsv: string): Tier[] {
+	return tsv
+		.split("\n")
+		.filter((l) => l.trim() && !l.startsWith("#"))
+		.map((l) => l.split("\t"))
+		.filter((f) => f.length >= 5)
+		.map(([tier, model, thinking, , when]) => ({ tier, model, thinking, when }));
+}
+
+export function loadTiers(): Tier[] {
+	try {
+		// Installed as a symlink into the agent dir: resolve it to find the kit.
+		const here = dirname(realpathSync(fileURLToPath(import.meta.url)));
+		return parseTiers(readFileSync(join(here, "..", "policy", "spawn-tiers.tsv"), "utf8"));
+	} catch {
+		return [];
+	}
+}
+
+/** The refusal text for a spawn input, or undefined when it may run. */
+export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?: unknown }, tiers: Tier[]): string | undefined {
+	// A resumed child restarts with the model its session already recorded.
+	if (typeof input.resume === "string" && input.resume) return undefined;
+	const problems: string[] = [];
+	let model = typeof input.model === "string" ? input.model.trim() : "";
+	let thinking = typeof input.thinking === "string" ? input.thinking.trim() : "";
+	// pi also accepts the level as a `provider/id:level` suffix.
+	const colon = model.lastIndexOf(":");
+	if (colon > 0 && LEVELS.includes(model.slice(colon + 1))) {
+		if (!thinking) thinking = model.slice(colon + 1);
+		model = model.slice(0, colon);
+	}
+	if (!model) problems.push("no `model`: the child would start on pi's startup default, not on a model chosen for its task");
+	else if (!model.startsWith(PROVIDER) || model.length === PROVIDER.length) problems.push(`model "${model}" is not a ${PROVIDER}* model`);
+	if (!thinking) problems.push("no `thinking` level");
+	else if (!LEVELS.includes(thinking)) problems.push(`thinking "${thinking}" is not one of ${LEVELS.join(", ")}`);
+	if (!problems.length) return undefined;
+	const table = tiers.length
+		? tiers.map((t) => `  ${t.model}  thinking=${t.thinking}  -- ${t.when}`).join("\n")
+		: "  (policy/spawn-tiers.tsv could not be read; see the Spawning section of your instructions)";
+	return `spawn refused: ${problems.join("; ")}. Pass both, chosen for the CHILD's task (not copied from your own model). Use the cheapest row that fits:\n${table}`;
+}
+
+export default function (pi: { on: (event: string, handler: (event: any) => unknown) => void }) {
+	if (process.env.PI_HARNESS_SPAWN_GUARD === "off") return;
+	const tiers = loadTiers();
+	pi.on("tool_call", (event) => {
+		if (event.toolName !== "spawn") return undefined;
+		const reason = checkSpawn(event.input ?? {}, tiers);
+		return reason ? { block: true, reason } : undefined;
+	});
+}

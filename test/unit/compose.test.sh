@@ -162,14 +162,17 @@ rm -f "$REPO/lanes/relrep.brief.md"
 # ===== step 3: dispatch emits a brief path readable FROM THE LANE'S CWD =====
 ARGS="$(cd "$REPO" && dispatch lanes/auth.brief.md "$LANE_DIR" "$CISSUE" 2>&1)"
 assert_status 0 $? "3. dispatch exits 0 on a valid brief"
-assert_eq "$(awk -F'\t' 'NR==1{print NF}' <<<"$ARGS")" "4" \
-  "3. dispatch emits four tab-separated spawn fields"
+assert_eq "$(awk -F'\t' 'NR==1{print NF}' <<<"$ARGS")" "5" \
+  "3. dispatch emits five tab-separated spawn fields"
 SP_LANE="$(cut -f1 <<<"$ARGS")"; SP_MODEL="$(cut -f2 <<<"$ARGS")"
-SP_CWD="$(cut -f3 <<<"$ARGS")";  SP_TASK="$(cut -f4 <<<"$ARGS")"
+SP_THINK="$(cut -f3 <<<"$ARGS")"
+SP_CWD="$(cut -f4 <<<"$ARGS")";  SP_TASK="$(cut -f5 <<<"$ARGS")"
 assert_eq "$SP_LANE" "auth" "3. the spawn args name the lane"
 assert_eq "$SP_CWD" "$LANE_DIR" "3. the spawn cwd is the lane dir lane new printed"
-assert_eq "$(printf '%s' "$SP_MODEL" | grep -cE '^claude-sdk/claude-(haiku|sonnet)-5-5$')" "1" \
+assert_eq "$(printf '%s' "$SP_MODEL" | grep -cE '^claude-sdk/claude-(haiku|sonnet|opus)-5-5$')" "1" \
   "3. the spawn model is a real tiered builder model"
+assert_eq "$(printf '%s' "$SP_THINK" | grep -cE '^(low|medium|high)$')" "1" \
+  "3. the spawn carries a thinking level alongside the model"
 
 TASK_BRIEF="$(sed -E 's/^Read (.*) and execute it\..*$/\1/' <<<"$SP_TASK")"
 assert_eq "$(printf '%s' "$TASK_BRIEF" | cut -c1)" "/" \

@@ -3,7 +3,7 @@
 # the owner's docs/lanes/2026-10-10-lane-rules.md, which already encodes the
 # expensive lessons -- notably "Files in scope" (bounds the lane, makes its
 # diff reviewable) and "Do not run" (lanes never run the global gate).
-BRIEF_TIERS='mechanical feature tracer'
+BRIEF_TIERS='mechanical feature deep tracer'
 
 # `Issue` holds the beads issue id for this lane's step (the hub reads it
 # from `bd mol pour --json`'s id_mapping). It is required because it is the

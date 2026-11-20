@@ -128,7 +128,7 @@ assert_eq "$(L ready | awk -F'\t' -v i="$BUILD" '$1==i{print "listed"}')" "" \
 # the builder learns everything it needs from the task string alone, and
 # nothing it must NOT have (status_write is gone; the builder never gets a
 # heartbeat instruction -- the lease is the kit's job, not the builder's)
-TASK="$(printf '%s' "$SPAWN" | cut -f4)"
+TASK="$(printf '%s' "$SPAWN" | cut -f5)"
 assert_eq "$(printf '%s' "$TASK" | grep -c "$FIX/auth.brief.md")" "1" \
   "3. the task names the brief by absolute path"
 assert_eq "$(printf '%s' "$TASK" | grep -c "bd -C $ROOT")" "1" \

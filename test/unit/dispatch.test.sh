@@ -9,6 +9,21 @@ FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 
 assert_eq "$(dispatch_model_for_tier mechanical)" "claude-sdk/claude-haiku-5-5" "mechanical -> haiku"
 assert_eq "$(dispatch_model_for_tier feature)"    "claude-sdk/claude-sonnet-5-5" "feature -> sonnet"
+assert_eq "$(dispatch_model_for_tier deep)"       "claude-sdk/claude-opus-5-5" "deep -> opus"
+# A model without a thinking level is half a routing decision: the child
+# would reason at whatever its startup default is. Goes red when a lane tier
+# loses its level, or all tiers collapse onto one level.
+assert_eq "$(dispatch_thinking_for_tier mechanical)" "low"    "mechanical thinks low"
+assert_eq "$(dispatch_thinking_for_tier feature)"    "medium" "feature thinks medium"
+assert_eq "$(dispatch_thinking_for_tier deep)"       "high"   "deep thinks high"
+# review and frontier are rows of the same table but NOT lane tiers: a
+# brief cannot route a lane to them (frontier is Fable).
+for t in review frontier; do
+  dispatch_model_for_tier "$t" >/dev/null 2>&1
+  assert_status 2 $? "table row '$t' is not a lane tier"
+done
+dispatch_thinking_for_tier tracer >/dev/null 2>&1
+assert_status 2 $? "tracer has no thinking level either"
 dispatch_model_for_tier tracer >/dev/null 2>&1
 assert_status 2 $? "tracer does not get a builder -- the hub plans it itself"
 dispatch_model_for_tier medium >/dev/null 2>&1
@@ -25,6 +40,24 @@ for t in mechanical feature; do
   assert_eq "$(printf '%s' "$model" | grep -cE 'fable|opus')" "0" \
     "tier $t never routes a builder to fable/opus"
 done
+# ...and NO lane tier at all, deep included, reaches Fable. Read off the
+# table itself so a new lane row is covered without editing this loop; the
+# row count is asserted first so an unreadable table cannot pass on nothing.
+LANE_MODELS="$(awk -F'\t' '!/^#/ && $4=="lane"{print $2}' "$ROOT/policy/spawn-tiers.tsv")"
+assert_eq "$(printf '%s\n' "$LANE_MODELS" | grep -c .)" "3" "the table carries exactly three lane tiers"
+assert_eq "$(printf '%s\n' "$LANE_MODELS" | grep -c fable)" "0" "no lane tier routes a builder to fable"
+
+# The policy every session receives restates the table. Goes red when a row
+# is re-routed in the table and the prose is left telling agents the old
+# model/level pair (or the reverse).
+ROWS=0
+while IFS=$'\t' read -r t_tier t_model t_think t_lane t_when; do
+  case "$t_tier" in '#'*|'') continue ;; esac
+  ROWS=$((ROWS+1))
+  assert_eq "$(grep -cF "| \`$t_model\` | \`$t_think\` |" "$ROOT/policy/APPEND_SYSTEM.md")" "1" \
+    "APPEND_SYSTEM.md restates table row '$t_tier' ($t_model, $t_think) exactly once"
+done < "$ROOT/policy/spawn-tiers.tsv"
+assert_eq "$ROWS" "5" "the routing table has five rows (so the loop above ran)"
 
 # the auditor is never the builder's own model. Each property is asserted
 # separately and all require non-emptiness: a function returning '' would
@@ -32,12 +65,12 @@ done
 # and "deterministic" pass trivially (empty equals empty).
 dispatch_test_is_known_model() { # <value> -> 0 if one of the two known models
   local v="${1-}" k
-  for k in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5; do
+  for k in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5 claude-sdk/claude-opus-5-5; do
     [ "$v" = "$k" ] && return 0
   done
   return 1
 }
-for m in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5; do
+for m in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5 claude-sdk/claude-opus-5-5; do
   first="$(dispatch_audit_model "$m")"
   second="$(dispatch_audit_model "$m")"
 
@@ -51,7 +84,7 @@ for m in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5; do
   assert_status 0 $? "the auditor's model differs from the builder's ($m)"
 
   dispatch_test_is_known_model "$first"
-  assert_status 0 $? "the auditor's model is one of the two known models ($m)"
+  assert_status 0 $? "the auditor's model is one of the known models ($m)"
 done
 
 brief="$FIX/auth.brief.md"
@@ -76,19 +109,20 @@ assert_eq "$([ -n "$ARGS" ] && echo yes || echo no)" "yes" \
   "spawn args line is non-empty"
 assert_eq "$(awk 'END{print NR}' <<<"$ARGS")" "1" \
   "spawn args is exactly one line"
-assert_eq "$(awk -F'\t' 'NR==1{print NF}' <<<"$ARGS")" "4" \
-  "spawn args line has exactly four tab-separated fields"
+assert_eq "$(awk -F'\t' 'NR==1{print NF}' <<<"$ARGS")" "5" \
+  "spawn args line has exactly five tab-separated fields"
 assert_eq "$(cut -f1 <<<"$ARGS")" "auth" "spawn args carry the lane name"
 assert_eq "$(cut -f2 <<<"$ARGS")" "claude-sdk/claude-sonnet-5-5" "spawn args carry the tiered model"
-assert_eq "$(cut -f3 <<<"$ARGS")" "$FIX/proj-auth" "spawn args carry the lane cwd"
-assert_eq "$(cut -f4 <<<"$ARGS" | grep -c 'auth.brief.md')" "1" \
+assert_eq "$(cut -f3 <<<"$ARGS")" "medium" "spawn args carry the tier's thinking level"
+assert_eq "$(cut -f4 <<<"$ARGS")" "$FIX/proj-auth" "spawn args carry the lane cwd"
+assert_eq "$(cut -f5 <<<"$ARGS" | grep -c 'auth.brief.md')" "1" \
   "the task points the builder at its brief rather than inlining it"
 
 # --- Critical 1a: the brief path in the task string must be ABSOLUTE ---
 # Measured before this fix: the path was interpolated verbatim, docs/HUB.md
 # prescribed the relative `lanes/<name>.brief.md`, and the builder's cwd is
 # the sibling lane worktree -- so "brief readable from the lane" was NO.
-TASK="$(cut -f4 <<<"$ARGS")"
+TASK="$(cut -f5 <<<"$ARGS")"
 BRIEF_IN_TASK="$(sed -E 's/^Read (.*) and execute it\..*$/\1/' <<<"$TASK")"
 assert_eq "$([ -n "$BRIEF_IN_TASK" ] && [ "$BRIEF_IN_TASK" != "$TASK" ] && echo yes || echo no)" "yes" \
   "the brief path can be extracted from the task string (the Read <path> shape holds)"
@@ -107,7 +141,7 @@ assert_eq "$( (cd "$OTHERCWD" && grep -c '^- Tier: feature' "$BRIEF_IN_TASK" 2>/
 # A RELATIVE brief argument must still yield an absolute path in the task:
 # the hub typing `lanes/auth.brief.md` is exactly how this shipped broken.
 REL_ARGS="$( cd "$FIX" && dispatch_spawn_args "auth.brief.md" "$FIX/proj-auth" "$ISSUE" )"
-REL_TASK_PATH="$(cut -f4 <<<"$REL_ARGS" | sed -E 's/^Read (.*) and execute it\..*$/\1/')"
+REL_TASK_PATH="$(cut -f5 <<<"$REL_ARGS" | sed -E 's/^Read (.*) and execute it\..*$/\1/')"
 assert_eq "$(printf '%s' "$REL_TASK_PATH" | cut -c1)" "/" \
   "a RELATIVE brief argument is resolved to absolute before interpolation"
 assert_eq "$( (cd "$OTHERCWD" && [ -r "$REL_TASK_PATH" ] && echo readable || echo unreadable) )" "readable" \
@@ -129,6 +163,21 @@ assert_eq "$(grep -c 'bin/verdict' <<<"$TASK")" "1" \
   "the task names bin/verdict by name, so the builder cannot invent its own close mechanism"
 assert_eq "$(grep -c 'status_write' <<<"$TASK")" "0" \
   "the task no longer names status_write"
+
+# --- the deep tier: Opus, and only with a written reason ---
+# "No builder on Opus without an explicit note in the brief" was a spec rule
+# with no code behind it. Goes red when a deep brief dispatches without the
+# note, or with the template's placeholder still standing in for one.
+sed 's/^- Tier: feature$/- Tier: deep/' "$brief" > "$FIX/deep.brief.md"
+dispatch_spawn_args "$FIX/deep.brief.md" "$FIX/proj-auth" "$ISSUE" >/dev/null 2>&1
+assert_status 2 $? "a deep brief with no Tier reason produces no spawn args"
+printf '%s\n' '- Tier reason: <only for deep>' >> "$FIX/deep.brief.md"
+dispatch_spawn_args "$FIX/deep.brief.md" "$FIX/proj-auth" "$ISSUE" >/dev/null 2>&1
+assert_status 2 $? "a deep brief whose Tier reason is still a placeholder produces no spawn args"
+sed -i.bak 's/^- Tier reason:.*/- Tier reason: failed twice on feature; the parser and the session store change together/' "$FIX/deep.brief.md"
+DEEP_ARGS="$(dispatch_spawn_args "$FIX/deep.brief.md" "$FIX/proj-auth" "$ISSUE")"
+assert_eq "$(cut -f2,3 <<<"$DEEP_ARGS" | tr '\t' ' ')" "claude-sdk/claude-opus-5-5 high" \
+  "a deep brief WITH a reason dispatches on opus at high"
 
 # an invalid brief never produces spawn args
 sed '/^- Verify:/d' "$brief" > "$FIX/bad.brief.md"
@@ -571,6 +620,8 @@ assert_eq "$(dispatch_audit_model "$DISPATCH_HAIKU")" "$DISPATCH_SONNET" \
   "a haiku builder is audited by sonnet"
 assert_eq "$(dispatch_audit_model "$DISPATCH_SONNET")" "$DISPATCH_HAIKU" \
   "a sonnet builder is audited by haiku"
+assert_eq "$(dispatch_audit_model "$DISPATCH_OPUS")" "$DISPATCH_SONNET" \
+  "an opus builder is audited by sonnet, not by the cheapest model"
 unset PI_HARNESS_BEADS_DIR
 
 # --- bin/lanes fails CLOSED: it must never print a board it could not

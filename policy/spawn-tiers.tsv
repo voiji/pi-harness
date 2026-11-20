@@ -1,0 +1,8 @@
+# tier	model	thinking	lane	use when
+# The one routing table. lib/dispatch.sh reads the rows marked "lane"; extensions/spawn-guard.ts
+# prints it when it refuses a spawn; policy/APPEND_SYSTEM.md restates it (dispatch.test.sh checks they agree).
+mechanical	claude-sdk/claude-haiku-5-5	low	lane	lookup, search, summarise, or a fully specified edit in one file
+feature	claude-sdk/claude-sonnet-5-5	medium	lane	ordinary implementation across a few files, tests, a bug with a known cause
+review	claude-sdk/claude-sonnet-5-5	high	adhoc	reviewing or auditing a diff, debugging when the cause is unknown
+deep	claude-sdk/claude-opus-5-5	high	lane	design, cross-cutting change, a hard root cause, or work that failed on feature/review
+frontier	claude-sdk/claude-fable-5-2	high	adhoc	only after deep failed at it, or the owner asked; say which in the task

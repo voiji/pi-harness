@@ -34,6 +34,37 @@ assert_eq "$([ -L "$PI_HARNESS_TEST_AGENT_DIR/APPEND_SYSTEM.md" ] && echo yes ||
 assert_eq "$(readlink "$PI_HARNESS_TEST_AGENT_DIR/APPEND_SYSTEM.md")" "$ROOT/policy/APPEND_SYSTEM.md" \
   "APPEND_SYSTEM.md symlink points at the policy file"
 
+# --- the startup model ---
+# Goes red when: install stops giving pi a startup model. With none, pi
+# selects "automatically" -- measured as google/gemini-4-argon on a machine
+# with a GEMINI_API_KEY -- for the session AND for every child spawned
+# without a model.
+SETTINGS="$PI_HARNESS_TEST_AGENT_DIR/settings.json"
+setting() { python3 -c "import json;print(json.load(open('$SETTINGS')).get('$1','ABSENT'))"; }
+assert_eq "$(setting defaultProvider)/$(setting defaultModel)" "claude-sdk/claude-opus-5-5" \
+  "install gives a settings.json with no startup model a claude-sdk one"
+# Goes red when: the guard stops being installed where pi auto-loads it.
+assert_eq "$(readlink "$PI_HARNESS_TEST_AGENT_DIR/extensions/pi-harness-spawn-guard.ts")" \
+  "$ROOT/extensions/spawn-guard.ts" "install links the spawn guard into the agent dir's extensions"
+
+# An owner's own choice survives, along with every other key. The values
+# differ from what install would write, so survival is not a coincidence.
+OWN_AGENT="$FIXHOME/own-agent"; mkdir -p "$OWN_AGENT"
+printf '{"defaultProvider":"claude-sdk","defaultModel":"claude-sonnet-5-5","packages":["npm:x"]}\n' > "$OWN_AGENT/settings.json"
+PI_HARNESS_TEST_AGENT_DIR="$OWN_AGENT" bash "$ROOT/install.sh" >/dev/null
+assert_eq "$(python3 -c "import json;c=json.load(open('$OWN_AGENT/settings.json'));print(c['defaultProvider'],c['defaultModel'],c['packages'])")" \
+  "claude-sdk claude-sonnet-5-5 ['npm:x']" "install never overwrites a startup model the owner already chose"
+# A settings.json holding other keys but no default gains one and loses nothing.
+printf '{"packages":["npm:y"]}\n' > "$OWN_AGENT/settings.json"
+PI_HARNESS_TEST_AGENT_DIR="$OWN_AGENT" PI_HARNESS_DEFAULT_MODEL=claude-sdk/claude-haiku-5-5 bash "$ROOT/install.sh" >/dev/null
+assert_eq "$(python3 -c "import json;c=json.load(open('$OWN_AGENT/settings.json'));print(c['defaultProvider'],c['defaultModel'],c['packages'])")" \
+  "claude-sdk claude-haiku-5-5 ['npm:y']" "install adds the (overridable) startup model beside existing keys"
+# Unparseable settings stop the install untouched, as claude-sdk.json does.
+printf '{not json\n' > "$OWN_AGENT/settings.json"
+PI_HARNESS_TEST_AGENT_DIR="$OWN_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$([ $? -ne 0 ] && echo stopped || echo continued)" "stopped" "install stops on an unparseable settings.json"
+assert_eq "$(cat "$OWN_AGENT/settings.json")" "{not json" "...and leaves that file untouched"
+
 # Capture state after first run
 CHECKSUM_AFTER_FIRST=$(python3 -c "import hashlib; print(hashlib.md5(open('$PI_HARNESS_TEST_AGENT_DIR/claude-sdk.json', 'rb').read()).hexdigest())")
 SYMLINK_TARGET_FIRST=$(readlink "$PI_HARNESS_TEST_AGENT_DIR/skills/graphify")

@@ -27,6 +27,42 @@ json.dump(cfg, open(tmp, "w"), indent=2); os.replace(tmp, path)
 print(f"claude-sdk.json -> {shim}")
 PY
 
+# The startup model. With no default in settings.json pi picks one
+# "automatically", and with a GEMINI_API_KEY in the environment that is a
+# Google model: measured, every session opened on google/gemini-4-argon and
+# errored, and every child spawned without a model did the same before its
+# parent redid the work itself. Only an absent default is filled in -- one
+# the owner chose (pi's own Ctrl+S saves here) is never overwritten.
+#
+# The default must be a model in pi's BUNDLED catalog. Measured: a newer id
+# that the claude-sdk extension only learns at runtime (claude-fable-5-2)
+# is accepted by --model but, as a settings default, silently falls back to
+# automatic selection -- i.e. straight back to Gemini.
+DEFAULT_MODEL="${PI_HARNESS_DEFAULT_MODEL:-claude-sdk/claude-opus-5-5}"
+python3 - "$AGENT/settings.json" "$DEFAULT_MODEL" <<'PY'
+import json, os, sys
+path, model = sys.argv[1], sys.argv[2]
+provider, _, model_id = model.partition("/")
+if not provider or not model_id:
+    sys.exit(f"install: PI_HARNESS_DEFAULT_MODEL must be provider/model, got {model!r}. Nothing was changed.")
+cfg = {}
+if os.path.exists(path):
+    try:
+        with open(path) as f: cfg = json.load(f)
+    except Exception as e:
+        sys.exit(f"install: {path} is not valid JSON ({e}); fix or move it, then re-run. Nothing was changed.")
+    if not isinstance(cfg, dict):
+        sys.exit(f"install: {path} is valid JSON but not an object; fix or move it, then re-run. Nothing was changed.")
+if "defaultProvider" in cfg or "defaultModel" in cfg:
+    print(f"settings.json keeps its startup model ({cfg.get('defaultProvider')}/{cfg.get('defaultModel')})")
+else:
+    cfg["defaultProvider"], cfg["defaultModel"] = provider, model_id
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+    os.replace(tmp, path)
+    print(f"settings.json startup model -> {model}")
+PY
+
 # Item 5: `[ ! -e dest ]` follows symlinks, so a DANGLING link (the kit
 # itself moved or was renamed, e.g.) reads as absent -- `ln -s` then
 # fails "File exists" under `set -e` and this script aborts, silently
@@ -56,6 +92,12 @@ if [ -z "${PI_HARNESS_SKIP_MCP:-}" ]; then
 fi
 
 link_symlink "$ROOT/policy/APPEND_SYSTEM.md" "$AGENT/APPEND_SYSTEM.md" "APPEND_SYSTEM.md"
+
+# The spawn guard: pi auto-loads extensions from the agent dir, in every
+# session and every child, so a spawn with no model or thinking level is
+# refused wherever it is attempted. See extensions/spawn-guard.ts.
+mkdir -p "$AGENT/extensions"
+link_symlink "$ROOT/extensions/spawn-guard.ts" "$AGENT/extensions/pi-harness-spawn-guard.ts" "spawn guard extension"
 
 # Put the commands on PATH. Without this, install.sh's own closing line tells
 # the operator to run a command that does not exist -- flagged in review and

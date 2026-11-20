@@ -61,6 +61,9 @@ run_unit "     brief contract"                       "$ROOT/test/unit/brief.test
 run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.test.sh"
 run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh"
 run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh"
+# Goes red when: the spawn guard lets through a spawn with no model, no
+# thinking level, or a non-claude-sdk model -- or refuses a well-formed one.
+run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guard.test.sh"
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --

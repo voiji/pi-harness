@@ -22,11 +22,18 @@ Built in three sub-projects:
    `docs/HUB.md`, which this sub-project rewrote).
    Spec: [`docs/specs/2026-11-19-beads-record-design.md`](docs/specs/2026-11-19-beads-record-design.md)
 
+5. **Model routing** — one table, `policy/spawn-tiers.tsv`, maps a task's
+   shape to a model and a thinking level. `bin/dispatch` routes lanes by it,
+   every session's policy restates it, and `extensions/spawn-guard.ts`
+   refuses a `spawn` that names neither. `install.sh` also gives pi a Claude
+   startup model (`PI_HARNESS_DEFAULT_MODEL`, default
+   `claude-sdk/claude-opus-5-5`) where settings have none.
+
 Measured groundwork: [`docs/2026-11-12-spike-findings.md`](docs/2026-11-12-spike-findings.md).
 
 ## Verifying
 
-- `bash test/smoke.sh --offline` — 14 checks, no API calls, gates every change. One of
+- `bash test/smoke.sh --offline` — 16 checks, no API calls, gates every change. One of
   them, `test/unit/compose.test.sh`, walks `docs/HUB.md`'s whole Dispatching procedure
   end to end against the real binaries with a stub in place of `pi`/`claude`; it is the
   check that fails if the pieces stop fitting together.

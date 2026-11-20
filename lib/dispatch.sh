@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Tier -> model, and the guardrails that are enforced rather than requested.
+# Tier -> model and thinking level, and the guardrails that are enforced
+# rather than requested.
 # Pure: this file never spawns anything. bin/dispatch prints what the hub runs.
 DISPATCH_HAIKU='claude-sdk/claude-haiku-5-5'
 DISPATCH_SONNET='claude-sdk/claude-sonnet-5-5'
+DISPATCH_OPUS='claude-sdk/claude-opus-5-5'
 
 # This kit's own absolute root, resolved from this file rather than from the
 # caller's cwd. The task string has to name bin/verdict by absolute path:
@@ -11,16 +13,28 @@ DISPATCH_SONNET='claude-sdk/claude-sonnet-5-5'
 # environment variable.
 DISPATCH_KIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
-dispatch_model_for_tier() { # <tier> -> model | 2
+# The routing table is DATA, shared with the spawn guard extension and the
+# policy text, so the three cannot drift apart silently: only rows marked
+# "lane" in column 4 are tiers a brief may carry. A model with no thinking
+# level is half a decision -- an unset level means "whatever the child's
+# startup default is", which is how a mechanical lane ends up reasoning at
+# the hub's effort -- so both come from the same row or neither does.
+DISPATCH_TIERS_FILE="$DISPATCH_KIT_ROOT/policy/spawn-tiers.tsv"
+
+dispatch_tier_field() { # <tier> <column-number> -> value | 2
+  local v
   case "${1-}" in
-    mechanical) printf '%s\n' "$DISPATCH_HAIKU" ;;
-    feature)    printf '%s\n' "$DISPATCH_SONNET" ;;
     # A tracer lane is ambiguous or cross-cutting: the hub plans it itself
     # rather than handing a cheap model a question it cannot scope.
-    tracer)     printf 'dispatch: tier "tracer" is not delegated; the hub plans it\n' >&2; return 2 ;;
-    *)          printf 'dispatch: unknown tier %q\n' "${1-}" >&2; return 2 ;;
+    tracer) printf 'dispatch: tier "tracer" is not delegated; the hub plans it\n' >&2; return 2 ;;
   esac
+  v="$(awk -F'\t' -v t="${1-}" -v c="${2-}" \
+        '!/^#/ && $1==t && $4=="lane" {print $c; exit}' "$DISPATCH_TIERS_FILE" 2>/dev/null)"
+  [ -n "$v" ] || { printf 'dispatch: unknown tier %q\n' "${1-}" >&2; return 2; }
+  printf '%s\n' "$v"
 }
+dispatch_model_for_tier()    { dispatch_tier_field "${1-}" 2; } # <tier> -> model | 2
+dispatch_thinking_for_tier() { dispatch_tier_field "${1-}" 3; } # <tier> -> thinking level | 2
 
 # A model auditing its own work is the main way a green goes unearned, so the
 # auditor is always the OTHER tier. Deterministic, so a rerun audits the same way.
@@ -37,16 +51,28 @@ dispatch_model_for_tier() { # <tier> -> model | 2
 dispatch_audit_model() { # <builder-model> -> a different model
   case "${1-}" in
     "$DISPATCH_HAIKU") printf '%s\n' "$DISPATCH_SONNET" ;;
+    # An Opus lane is audited by Sonnet, not Haiku: the work was routed to
+    # the deep tier because it is hard, and the cheapest model is the wrong
+    # judge of that.
+    "$DISPATCH_OPUS")  printf '%s\n' "$DISPATCH_SONNET" ;;
     *)                 printf '%s\n' "$DISPATCH_HAIKU" ;;
   esac
 }
 
-dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>cwd<TAB>task | 2
-  local brief="${1-}" dir="${2-}" issue="${3-}" tier model lane absbrief report
+dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>thinking<TAB>cwd<TAB>task | 2
+  local brief="${1-}" dir="${2-}" issue="${3-}" tier model thinking lane absbrief report why
   brief_validate "$brief" || return 2
   [ -n "$issue" ] || { printf 'dispatch: no issue id given\n' >&2; return 2; }
   tier="$(brief_tier "$brief")" || return 2
   model="$(dispatch_model_for_tier "$tier")" || return 2
+  thinking="$(dispatch_thinking_for_tier "$tier")" || return 2
+  # "No builder on Opus without an explicit note in the brief" was a rule in
+  # the spec and nothing in the code. The deep tier is the only way a lane
+  # reaches Opus, so the note is required here, where it cannot be skipped.
+  if [ "$tier" = deep ]; then
+    why="$(brief_field "$brief" 'Tier reason')" && ! brief_is_placeholder "$why" || {
+      printf 'dispatch: tier "deep" needs a filled-in "- Tier reason:" line in the brief\n' >&2; return 2; }
+  fi
   lane="$(basename "$brief" .brief.md)"
   report="$(brief_field "$brief" Report)" || return 2
   # The brief path is made ABSOLUTE here, and this is the whole fix for the
@@ -63,7 +89,7 @@ dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>cwd<T
   # issue is its, how to reach the database (absolute, because the lane
   # worktree holds no copy of this kit), and which actor it is. `spawn` has no
   # `env` argument, so none of these can arrive any other way.
-  printf '%s\t%s\t%s\tRead %s and execute it. Your issue is %s. Talk to the tracker only through: BD="bd -C %s --actor %s". When done run: %s/bin/verdict %s %s GREEN "<n> of <m>" %q -- or RED with the same counts form. Counts must carry a denominator. Your answer to me is that one verdict line and nothing else.\n' \
-    "$lane" "$model" "$dir" "$absbrief" "$issue" \
+  printf '%s\t%s\t%s\t%s\tRead %s and execute it. Your issue is %s. Talk to the tracker only through: BD="bd -C %s --actor %s". When done run: %s/bin/verdict %s %s GREEN "<n> of <m>" %q -- or RED with the same counts form. Counts must carry a denominator. Your answer to me is that one verdict line and nothing else.\n' \
+    "$lane" "$model" "$thinking" "$dir" "$absbrief" "$issue" \
     "$DISPATCH_KIT_ROOT" "$lane" "$DISPATCH_KIT_ROOT" "$lane" "$issue" "$report"
 }

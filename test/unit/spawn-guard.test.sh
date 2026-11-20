@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# extensions/spawn-guard.ts: the decision function, run under node's own
+# TypeScript stripping. The live half (pi really calls the handler and really
+# blocks) cannot be exercised offline; this pins the decision it makes.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+. "$ROOT/test/lib/assert.sh"
+. "$ROOT/test/lib/env.sh"
+FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
+
+cat > "$FIX/probe.ts" <<PROBE
+import guard, { checkSpawn, loadTiers } from "$ROOT/extensions/spawn-guard.ts";
+const tiers = loadTiers();
+const verdict = (i: object) => (checkSpawn(i, tiers) === undefined ? "allowed" : "refused");
+const out: Record<string, string> = {
+  tiers: String(tiers.length),
+  good: verdict({ task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "low" }),
+  suffix: verdict({ task: "t", model: "claude-sdk/claude-sonnet-5-5:high" }),
+  resume: verdict({ task: "t", resume: "abc123" }),
+  bare: verdict({ task: "t" }),
+  nomodel: verdict({ task: "t", thinking: "high" }),
+  nothinking: verdict({ task: "t", model: "claude-sdk/claude-opus-5-5" }),
+  google: verdict({ task: "t", model: "google/gemini-4-argon", thinking: "low" }),
+  noprovider: verdict({ task: "t", model: "claude-haiku-5-5", thinking: "low" }),
+  badlevel: verdict({ task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "ultra" }),
+  empty: verdict({ task: "t", model: "", thinking: "" }),
+  reasonNamesTable: String((checkSpawn({ task: "t" }, tiers) ?? "").includes("claude-sdk/claude-haiku-5-5  thinking=low")),
+};
+// The handler as pi sees it: registered on tool_call, blocks spawn only.
+let handler: ((e: any) => any) | undefined;
+guard({ on: (name, h) => { if (name === "tool_call") handler = h; } });
+out.hookBlocks = String(handler?.({ toolName: "spawn", input: { task: "t" } })?.block === true);
+out.hookPasses = String(handler?.({ toolName: "spawn", input: { task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "low" } }) === undefined);
+out.hookIgnoresOthers = String(handler?.({ toolName: "bash", input: { command: "ls" } }) === undefined);
+for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
+PROBE
+
+OUT="$(PI_HARNESS_SPAWN_GUARD= node "$FIX/probe.ts" 2>&1)"; RC=$?
+assert_status 0 "$RC" "the guard module loads and the probe runs under node"
+got() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
+
+assert_eq "$(got tiers)" "5" "the guard reads all five rows of policy/spawn-tiers.tsv"
+assert_eq "$(got good)" "allowed" "a claude-sdk model with a thinking level is allowed"
+assert_eq "$(got suffix)" "allowed" "pi's provider/id:level form counts as naming the level"
+assert_eq "$(got resume)" "allowed" "a resume needs no model: the session already recorded one"
+assert_eq "$(got bare)" "refused" "a spawn with neither model nor thinking is refused"
+assert_eq "$(got nomodel)" "refused" "a spawn with no model is refused"
+assert_eq "$(got nothinking)" "refused" "a spawn with no thinking level is refused"
+assert_eq "$(got google)" "refused" "a non-claude-sdk model is refused"
+assert_eq "$(got noprovider)" "refused" "a model with no provider prefix is refused"
+assert_eq "$(got badlevel)" "refused" "an unknown thinking level is refused"
+assert_eq "$(got empty)" "refused" "empty strings are not a model and a level"
+assert_eq "$(got reasonNamesTable)" "true" "the refusal carries the routing table, so the retry can choose"
+assert_eq "$(got hookBlocks)" "true" "the tool_call handler blocks a bare spawn"
+assert_eq "$(got hookPasses)" "true" "the tool_call handler passes a well-formed spawn"
+assert_eq "$(got hookIgnoresOthers)" "true" "the tool_call handler leaves other tools alone"
+
+# The off switch really registers nothing.
+cat > "$FIX/off.ts" <<PROBE
+import guard from "$ROOT/extensions/spawn-guard.ts";
+let n = 0; guard({ on: () => { n++; } }); console.log(n);
+PROBE
+assert_eq "$(PI_HARNESS_SPAWN_GUARD=off node "$FIX/off.ts" 2>&1)" "0" "PI_HARNESS_SPAWN_GUARD=off registers no handler"
+assert_eq "$(PI_HARNESS_SPAWN_GUARD= node "$FIX/off.ts" 2>&1)" "1" "...and without it exactly one is registered"
+
+assert_summary
