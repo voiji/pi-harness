@@ -115,7 +115,7 @@ assert_eq "$( (cd "$OTHERCWD" && [ -r "$REL_TASK_PATH" ] && echo readable || ech
 
 # --- Critical 4 (superseded): the task must tell the builder where
 # bin/verdict lives, not status_write. status_write is retired by this task
-# (lib/status.sh itself is retired in a later task) -- the builder closes its
+# (lib/status.sh itself is retired in Task 9) -- the builder closes its
 # step through bin/verdict instead, by ABSOLUTE path for the same reason: the
 # lane worktree holds no copy of this kit and spawn has no env argument.
 VERDICTPATH="$(sed -E 's|^.*When done run: ([^ ]*bin/verdict).*$|\1|' <<<"$TASK")"

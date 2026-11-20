@@ -2,141 +2,261 @@
 
 You are the orchestrator. You plan, dispatch, judge and merge. You do not build.
 
-## A GREEN row means "the builder said so"
+## GREEN means the gate let it through
 
-**The verify+audit gate is not implemented.** Read the section of that name
-below before you trust any row on this board. Builders self-certify.
+A lane's audit gate **blocks its audit step**. `bd` refuses to close a
+blocked issue, so a builder cannot close the audit step while the gate is
+open -- the gate is mechanical, not advisory. That is a real improvement
+over the previous sub-project, where `docs/HUB.md` said in plain words
+"GREEN means the builder said so" and there was no gate at all.
+
+**But read "The gate is not a security boundary" below before you trust
+that mechanism more than it has earned.** The gate stops a cooperating
+builder from closing its own audit. It does not stop an actor with direct
+`bd` access from forging the whole thing in one command, untraceably. Know
+which threat you are actually defended against.
 
 ## What you read
 
-- `bin/board` — one row per lane. **This is your view of the run.**
-- A lane's report file — **only** when its row is RED, MISMATCH or MALFORMED.
+- `bin/lanes ready` -- steps dispatchable now.
+- `bin/lanes gated` -- lanes whose audit gate has closed with a valid
+  verdict, ready to resume.
+- `bin/lanes stale` -- claimed steps whose lease has stopped advancing. A
+  spawn that failed after the claim landed shows up here; it is not
+  healthy work.
+- `bin/lanes progress <molecule>` -- where one lane stands.
+- A lane's report file -- **only** when its verdict is RED.
 
-For a routine lane you never read a report for a GREEN lane: the row is the
-result. But the verify+audit gate is not implemented (see the section of
-that name below), so a GREEN row is the builder's own claim, not a verified
-one — when a lane's result matters, spot-check it anyway.
+There is no MISSING and no MALFORMED. A lane's state is its row in the
+database, and that row exists whether or not a builder ever ran -- so a
+lane cannot fail to appear, and its state cannot be torn, the way a status
+file could be.
 
 ## What you write
 
-One brief per lane, from `policy/BRIEF-TEMPLATE.md`. Every field is required,
-and `brief_validate` refuses any field still holding a `<...>` placeholder —
-so the template as shipped does not validate, on purpose. "Files in scope"
-bounds the lane; "Do not run" names the global gate.
+One brief per lane, from `policy/BRIEF-TEMPLATE.md`. Every field is
+required, and `brief_validate` refuses any field still holding a `<...>`
+placeholder -- so the template as shipped does not validate, on purpose.
+"Files in scope" bounds the lane; "Do not run" names the global gate.
 
 ## The one path rule
 
-**Every path that crosses the hub↔builder boundary is absolute, and you
-compute it.** Not a convention — a constraint. `pi-actors`' `spawn` has no
+**Every path that crosses the hub<->builder boundary is absolute, and you
+compute it.** Not a convention -- a constraint. `pi-actors`' `spawn` has no
 `env` argument, so you cannot hand a builder an environment variable; every
-path it needs has to arrive as text, in the brief or in the task string. And
-a builder's cwd is its lane worktree, a **sibling** of this repo, so a
+path it needs has to arrive as text, in the brief or in the task string.
+And a builder's cwd is its lane worktree, a **sibling** of this repo, so a
 relative path means something different at each end.
 
-You run every command below **from the repo root**, because `bin/board` reads
-`$PWD/lanes`. `bin/lane new` adds `lanes/` to this repo's
-`.git/info/exclude`, so the briefs and status files you write there do not
-show up as untracked dirt.
+This is also why the task string carries `bd -C <absolute kit root>`:
+without it a builder-side `bd` would discover a database by walking up from
+its own cwd and could write this harness's state into the project it is
+building.
 
 ## Dispatching
 
-Run from the repo root. `bin/lane`, `bin/board` and `bin/dispatch` are on
-`PATH` after `install.sh`; the forms below work either way.
-
-1. `bin/lane new <name> <account>` — creates the worktree and pins the
+1. `bin/lane new <name> <account>` -- creates the worktree and pins the
    account. **Keep the `dir` it prints**: that absolute path is the lane's
-   cwd, and step 3 needs it.
-2. Write `lanes/<name>.brief.md`, filling in every placeholder. The two path
-   fields are absolute, computed like this:
+   cwd, and step 4 needs it.
+2. Pour the lane and keep its ids. Your own cwd is the **orchestrated**
+   repo, not this kit -- every `bd` call you make, same as every one a
+   builder makes, needs `-C <absolute kit root>` or it walks up from where
+   you stand and pours the lane into the project's own database instead of
+   this kit's:
 
    ```
-   - Report: $(pwd)/docs/lanes/<date>-<name>-report.md
-   - Status: $(pwd)/lanes/<name>.status
+   bd -C <absolute kit root> --actor hub mol pour lane --var lane=<name> --json
    ```
 
-   Write those **expanded**: the brief holds the literal `/…` path, never the
-   text `$(pwd)`. `brief_validate` refuses a `Report:` or `Status:` that does
-   not begin with `/`, so an unexpanded formula is rejected rather than
-   dispatched — correct, but you will have to go back and fix it.
+   The `id_mapping` gives you `lane.build`, `lane.verify`, `lane.audit` and
+   `lane.gate-audit`. Stamp the paths you computed onto the step you are
+   about to dispatch:
 
-   `Status:` is where the builder writes its status line, and `$(pwd)/lanes`
-   is exactly the directory `bin/board` reads. `Report:` is what the board
-   cross-checks: a status line naming a report that is not on disk is
-   reported MISMATCH, never as a trusted green.
-3. `bin/dispatch lanes/<name>.brief.md <the absolute dir from step 1>` —
-   prints the spawn arguments. It resolves the brief path to absolute for you
-   and names `lib/status.sh` so the builder can source `status_write`.
-4. `spawn` with exactly those arguments, verbatim. Never inline a brief's
-   text into a task, and never edit the task string — the absolute paths in
+   ```
+   bd -C <absolute kit root> --actor hub update <step> --set-metadata report=<abs> --set-metadata brief=<abs>
+   ```
+
+   Metadata is **not** `{{var}}`-substituted at pour time, which is why you
+   stamp it rather than putting it in the formula.
+3. Write `lanes/<name>.brief.md`, filling in every placeholder. `Report:` is
+   absolute; `Issue:` is the step id from step 2.
+4. `bin/dispatch lanes/<name>.brief.md <the absolute dir from step 1> <the step id>`
+   -- **claims the step, stamps the round, takes the lease**, then prints
+   the spawn arguments. If it refuses, do not spawn: a refusal means the
+   step already has a builder.
+
+   The round it stamps is **derived, not stored**: `max(stored round, count
+   of RED notes already on the issue) + 1`, capped at 5. `bd update
+   --set-metadata` has no ownership check, so a builder could lower the
+   stored round field to dodge the cap -- but `bd note` only ever appends,
+   and every RED verdict (via `bin/verdict`, below) leaves exactly one note
+   starting `RED `, so that count can never go down. Tampering with the
+   stored field can therefore only push the effective round **up** (parking
+   the lane sooner), never down (looping it forever).
+5. `spawn` with exactly those arguments, verbatim. Never inline a brief's
+   text into a task, and never edit the task string -- the absolute paths in
    it are the only ones the builder gets.
-5. End your turn. Reports arrive on their own; `pi-actors` wakes you.
-6. `bin/board --expect <name>,<name>` — read the rows. Name every lane you
-   dispatched, so a builder that never wrote a status line shows up as
-   MISSING instead of simply not appearing.
+6. End your turn. Reports arrive on their own; `pi-actors` wakes you.
+7. When the lane reports, `bin/heartbeat stop <step>`.
 
-The builder's side of this contract is in `policy/BRIEF-TEMPLATE.md`: it ends
-by calling `status_write` with the brief's `Status:` path, and its whole reply
-to you is that one line. `status_write` refuses `43/43` at the write boundary
-(exit 2) and writes nothing, so a lane whose builder got the counts wrong this
-way shows up as **MISSING**, not MALFORMED — MALFORMED is only reachable by
-writing the status file by hand, which the template forbids. A builder must
-check `status_write`'s exit code rather than assume the row exists.
+The builder's side of this contract is in `policy/BRIEF-TEMPLATE.md`: it
+ends by closing through
 
-Before you trust a GREEN row, see "The verify+audit gate is not implemented"
-below: the gate is not built, so GREEN means the builder self-certified.
+```
+bin/verdict <actor> <issue> <GREEN|RED|PARKED-LIMIT|LOST> <counts> [report]
+```
 
-## The verify+audit gate is not implemented
+-- the **only** sanctioned way a step closes. It exits 0 on a sanctioned
+verdict; 2 if the verdict word or the counts are refused before anything is
+written (a bare count with no denominator, an unrecognized word); 3 when a
+RED verdict's derived round has reached the cap and the lane is parked for
+you instead of re-dispatched. A builder never heartbeats.
 
-Spec §4 describes a gate: the builder's exact `Verify` command must exit 0,
-then an independent auditor on a **different model** reads the brief, the
-diff and the verify output and must end `VERDICT: APPROVED`, with three
-rejections blocking the lane for the owner.
+Once dispatched, the step is `in_progress` and assigned to the lane, so it
+drops out of `bin/lanes ready` entirely -- a running builder is **absent**
+from that list, not present and falsely green. It surfaces in `bin/lanes
+stale` only if its lease stops advancing, which is the thing to watch for
+instead: a step whose builder is still healthily working never appears
+there; one whose spawn failed after the claim landed does.
 
-**None of that exists in this kit.** There is no verify step, no auditor, and
-no rejection counter. Nothing reads the brief's `Verify` field;
-`dispatch_audit_model` has no callers. So:
+**You do not ask a builder to heartbeat.** `bin/dispatch` takes the lease
+and a sidecar holds it; the lease TTL is 300s and a model will not refresh
+it during a long test run. The hub calls `bin/dispatch` (which takes the
+lease automatically) and, once a report arrives, `bin/heartbeat stop <issue>`.
+The builder never calls `bin/heartbeat` itself.
 
-- **Builders self-certify.** A `GREEN` row means *the builder said GREEN*. It
-  does not mean its verify command ran, and it does not mean anything
-  independent checked the work against the brief.
-- The row's counts are the builder's own report of its own run.
-- The board's own checks still hold, and they are the only mechanical ones
-  you have: a missing status is MISSING, a torn one MALFORMED, and a green
-  whose named report is absent is MISMATCH.
+## The audit gate
 
-Treat a GREEN row as a claim to spot-check, not a verdict. When a lane's
-result matters, read its report and run its `Verify` command yourself — you
-run the global gate anyway.
+1. The builder closes `build`, then `verify`, each through `bin/verdict`.
+   Dependency order is enforced by `bd`, not by trust.
+2. The gate still blocks `audit`, so the lane does not appear in
+   `bin/lanes gated` yet.
+3. **Before dispatching the auditor, claim the gate for them:**
 
-Spec success criteria 2 and 3 are **unmet and deferred**; the condition that
-reopens them is recorded in the spec's deferred table.
+   ```
+   bin/lanes audit-assign <gate id> <auditor actor>
+   ```
 
-Start with at most **3 concurrent builders**. Raising that needs a measured run:
-six lanes each running the global gate once drove a test row from 115 s to 662 s
-at load average 72.89, and the 600 s watchdog killed five of six agents.
+   This is a required step, not a formality. `bd mol pour` creates the gate
+   bead *unassigned*, and `bd`'s ownership check does nothing to an
+   unassigned, still-open issue -- any actor can close it. `audit-assign`
+   claims the gate (`--status in_progress --assignee <auditor>`), and only
+   once it carries a live claim does `bd` itself refuse a close by anyone
+   else. Skip this step and the gate is open to anyone, including the lane's
+   own builder.
+
+   One side effect: a gate is never heartbeated the way a build/verify/audit
+   step is, so once `audit-assign` claims it, it sits `in_progress` with no
+   lease. `bin/lanes stale` will list it from the moment you claim it until
+   the auditor actually closes it -- that is intended, not a failed spawn.
+   Expect to see your own just-claimed gates there while an audit is
+   pending; do not read every row in `stale` as broken work.
+4. Dispatch the auditor on the **other** model tier
+   (`dispatch_audit_model`), as a **different actor**. They close the gate:
+
+   ```
+   bin/lanes audit <gate id> <auditor actor> APPROVED "<n> of <m>"
+   ```
+
+   `bin/lanes audit` additionally refuses an auditor who is the lane's own
+   builder -- an advisory second layer, redundant with step 3's mechanical
+   one, in case a gate ever reaches `audit` unassigned.
+5. **A lane surfaces in `bin/lanes gated` only if the gate's `close_reason`
+   ends in a valid `N of M` verdict.** A gate closed by `bd`'s own
+   gate-settling verb, or by a bare `close` with no reason, writes a
+   `close_reason` that does not satisfy that pattern -- `bin/lanes gated`
+   withholds the molecule, with a diagnostic naming the gate and its actual
+   close_reason on **stderr**, and nothing on stdout. A hub polling
+   `bin/lanes gated` sees the diagnostic; it does not see a false row.
+
+(The round cap belongs to `bin/dispatch`, not to this gate -- see
+Dispatching step 4 above. It is listed there because the hub stamps it at
+dispatch time, before any gate exists for the lane.)
+
+## The gate is not a security boundary
+
+Say this plainly, because the previous sub-project's `docs/HUB.md` claimed a
+gate it did not have, and an undocumented gap is exactly how a
+self-certified GREEN ships a second time if nobody writes down what the
+mechanism actually covers.
+
+**What `bd` itself enforces:** ownership, on an unforced `close`, `assign`,
+`update --assignee`, or `unclaim`, once the issue is *claimed*
+(in_progress), not merely assigned. That is `audit-assign`'s mechanical
+layer, above.
+
+**What this kit enforces on top of that:** the builder-lookup check inside
+`bin/lanes audit` (advisory), and the `close_reason` filter inside
+`bin/lanes gated` (defeats two specific bypasses: `bd`'s gate-settling verb,
+which leaves `close_reason` absent entirely, and a bare `close` with no
+reason, which leaves `bd`'s own default literal string `"Closed"`). Neither
+bypass gets its lane surfaced.
+
+**What defeats all of it in one step:** `bd close` carrying its own
+force-override flag, with a forged `--reason` ending in a conforming
+`N of M`, run by an actor the gate was never assigned to. Measured: this
+succeeds (rc=0), the forged reason persists verbatim, it satisfies
+`bin/lanes gated`'s filter, and the lane surfaces exactly as if a real
+auditor had closed it. This defeats `bd`'s own ownership check and this
+kit's verdict check in the same command. It is also untraceable afterward
+-- `bd history` records `Author: beads` on every entry regardless of
+`--actor` -- and unfixable afterward even by a real auditor, because
+`bd close`/`bd update --reason` on an already-closed issue returns rc=0 but
+silently no-ops the reason field.
+
+**The threat model this actually defends against:** a *cooperating*
+builder improvising past its brief. A builder never receives a gate's id at
+all -- the task string it is given names only `bin/verdict`, never a gate,
+never `bd close` or any of the bypasses above. Against that model, every
+layer above holds. Against an actor with direct `bd` or shell access, none
+of it does, and none of it can: such an actor could equally rewrite this
+script or edit the dolt database underneath it. This file is workflow
+control for a cooperating model, not a security boundary against an
+adversarial one. A guarantee this document states accurately is worth more
+than one stated strongly that fails silently -- which is exactly how the
+gate shipped self-certified the first time.
+
+Treat a GREEN row as earned only through the mechanism above, and read a
+withheld `gated` row's stderr diagnostic before assuming a lane is simply
+not ready yet.
+
+Start at most **3 concurrent builders**. Raising that needs a measured run:
+six lanes each running the global gate once drove a test row from 115s to
+662s. Three concurrent builders plus the poller were measured clean against
+the embedded database; anything above three is unmeasured and parked.
 
 ## Rules you do not break
 
 - **You run the global gate and the formatter. Lanes never do.**
-- **Never `pi -p`.** The parent's exit says nothing about the tree — measured: the
-  root disconnected 3 seconds before its child reported.
-- **A verdict is counts with a denominator, over assertions whose red state has
-  been observed.** Not an exit code. Not a notification. `N of N` alone is not
-  enough — the predecessor of this kit produced `10 of 10`, `12/12`, `14/14` and
-  `16/16` while a guard under test was provably inert.
-- **A missing row is missing.** Not green, not failed. Ask, or re-dispatch.
-- **Escalate a model only once per lane, with the reason written into the brief.**
+- **Never `pi -p`.** The parent's exit says nothing about the tree --
+  measured: the root disconnected 3 seconds before its child reported.
+- **A verdict is counts with a denominator, over assertions whose red state
+  has been observed.** Not an exit code. Not a notification. `N of N` alone
+  is not enough -- the predecessor of this kit produced `10 of 10`,
+  `12/12`, `14/14` and `16/16` while a guard under test was provably inert.
+  `bin/verdict` refuses a verdict with no denominator at the write boundary
+  (exit 2) -- that refusal is the one piece of the retired `lib/status.sh`
+  that had to survive the move to beads.
+- **Escalate a model only once per lane, with the reason written into the
+  brief.**
+- **A deferral names a condition, never a plan.** `bin/parked` fails on a
+  parked item with no `CONDITION:` line.
 
 ## `lib/limits.sh`'s input contract
 
-`limit_match` is phrase-based with no provider scoping: a reviewer found it hits
-9 of 10 other SaaS providers' genuine rate-limit phrasing (Slack, Stripe, Heroku,
-Twilio, MongoDB Atlas, Sentry, Discord, Zendesk, Redis) as readily as it hits a
-real Claude usage limit. The input contract is the only guard against treating
-one of those as grounds to park a lane — so feed it precisely, every time:
+`limit_match` is phrase-based with no provider scoping: a reviewer found it
+hits 9 of 10 other SaaS providers' genuine rate-limit phrasing (Slack,
+Stripe, Heroku, Twilio, MongoDB Atlas, Sentry, Discord, Zendesk, Redis) as
+readily as it hits a real Claude usage limit. The input contract is the
+only guard against treating one of those as grounds to park a lane -- so
+feed it precisely, every time:
 
-`limit_match` takes **the Anthropic API's own error object** — the HTTP-level
-error, or the `error.type` field returned by the messages call. Never the
-assistant's generated text content, and never text relayed from tool results,
-sub-processes, or other services, even when quoted inside the model's turn.
-Another provider's rate-limit message is not a Claude usage limit.
+`limit_match` takes **the Anthropic API's own error object** -- the
+HTTP-level error, or the `error.type` field returned by the messages call.
+Never the assistant's generated text content, and never text relayed from
+tool results, sub-processes, or other services, even when quoted inside the
+model's turn. Another provider's rate-limit message is not a Claude usage
+limit.
+
+If it matches, the verdict is `PARKED-LIMIT` and the lane is deferred.
+**You do not flip accounts.** Tell the owner; they choose.

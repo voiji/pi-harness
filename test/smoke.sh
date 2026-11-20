@@ -57,13 +57,28 @@ run_unit "4-5  allowlist env and fail-closed"       "$ROOT/test/unit/shim.test.s
 run_unit "     account enumeration"                 "$ROOT/test/unit/accounts.test.sh"
 run_unit "     pi-acct behaviour"                   "$ROOT/test/unit/pi-acct.test.sh"
 run_unit "     install idempotence"                 "$ROOT/test/unit/install.test.sh"
-run_unit "     status-line contract"                "$ROOT/test/unit/status.test.sh"
 run_unit "     brief contract"                       "$ROOT/test/unit/brief.test.sh"
 run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.test.sh"
 run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh"
-run_unit "     board collation"                      "$ROOT/test/unit/board.test.sh"
 run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh"
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh"
+
+# beads record: a lane's state is a database row now, not a status file --
+# bd init costs ~5s (spec fact 29), so each of these three carries that cost.
+# Goes red when: any assertion inside beads.test.sh fails -- the kit's own
+# .beads database or its committed export.jsonl no longer agree, or a
+# rig-based assertion (round derivation, gate filtering, etc.) breaks.
+run_unit "     beads record contract"                "$ROOT/test/unit/beads.test.sh"
+# Goes red when: the heartbeat sidecar fails to take the lease, fails to
+# refresh it, does not stop on `heartbeat stop`, or does not stop on its own
+# once the issue it is leasing leaves in_progress underneath it.
+run_unit "     heartbeat sidecar"                    "$ROOT/test/unit/heartbeat.test.sh"
+# Goes red when: the documented hub loop -- lane new, dispatch's claim and
+# round derivation, bin/verdict's write boundary, audit-assign's claim,
+# bin/lanes gated's close_reason filter -- breaks at any seam, or this
+# suite's own after-run checks find the kit's committed export/open/deferred
+# counts disturbed by running it.
+run_unit "     beads record composition (HUB.md loop)" "$ROOT/test/unit/beads-compose.test.sh"
 
 # Item 11: a suite must not leak its python3 wrapdir. test/lib/env.sh made
 # one with mktemp -d and nothing ever removed it -- measured at one per suite
@@ -82,11 +97,17 @@ run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.s
 # leak nothing, and measuring that configuration is an assertion that cannot
 # fail. Measured: with the variable inherited, deleting the cleanup outright
 # left this row green. Unset, the child must make its own and clean it up.
+#
+# The child moved from status.test.sh (retired in Task 9) to brief.test.sh:
+# both source test/lib/env.sh with the matching trap, but brief.test.sh does
+# not pay bd init's ~5s, so this row measures wrapdir cleanup, not beads --
+# and it remains the only assertion in this repo that exercises env.sh's
+# cleanup through a subprocess.
 smoke_wrapdirs() { find "${TMPDIR:-/tmp}" -maxdepth 2 -name python3 -type l 2>/dev/null | wc -l | tr -d ' '; }
 WRAP_BEFORE="$(smoke_wrapdirs)"
 (
   unset PI_HARNESS_PY_WRAPDIR PI_HARNESS_PY_WRAPDIR_OWNER
-  bash "$ROOT/test/unit/status.test.sh"
+  bash "$ROOT/test/unit/brief.test.sh"
 ) >/dev/null 2>&1
 WRAP_AFTER="$(smoke_wrapdirs)"
 assert_eq "$([ -n "$WRAP_BEFORE" ] && [ "$WRAP_BEFORE" -ge 1 ] && echo countable || echo uncountable)" \
@@ -231,27 +252,43 @@ fi
 # so this is expected to be red on an uninstalled machine; see report.
 assert_eq "$(pi mcp list 2>/dev/null | grep -c jcodemunch || true)" "1" "10 jcodemunch registered"
 
-# Live: two lanes, two accounts, each resolving its own pinned account.
-# Asserts the MECHANISM (routing + board), never a model's answer.
+# Live: two lanes, two accounts, each resolving its own pinned account, and
+# each lane's step dispatchable through the real bd mechanism. bin/board is
+# retired (Task 9); its replacement read surface is bin/lanes.
 #
-# Goes red when: given two valid GREEN status files, each with its report
-# file present, under an isolated PI_HARNESS_LANES_DIR, `bin/board --expect
-# l0,l1` prints anything other than exactly two rows starting "l0 " / "l1 "
-# -- i.e. the dir override, --expect handling, or the row format broke.
+# Asserts the MECHANISM (account pinning + bd's own dispatchable-step
+# record), never a model's answer.
+#
+# Goes red when: `bin/lane new` for two different real accounts does not
+# pin EACH lane's .lane-env to its own account, OR two issues poured into an
+# isolated rig database (never the kit's own .beads) do not both appear in
+# `bin/lanes ready` -- i.e. lane new's pinning, or bd ready's own routing
+# as bin/lanes reads it, broke.
 if [ "${#ACCTS[@]}" -lt 2 ]; then
   assert_skip "11 two-lane dispatch" "need 2 logged-in accounts, found ${#ACCTS[@]}"
 else
   LTMP="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$LTMP"' EXIT
-  ok=1
+  LREPO="$LTMP/repo"; mkdir -p "$LREPO"
+  git -C "$LREPO" init -q
+  git -C "$LREPO" config user.email l@l; git -C "$LREPO" config user.name l
+  echo one > "$LREPO/f.txt"; git -C "$LREPO" add f.txt; git -C "$LREPO" commit -qm one
+
+  pin_ok=1
   for i in 0 1; do
     a="${ACCTS[$i]}"
-    printf 'l%s\tGREEN\t1 of 1\t%s/r%s.md\tmodel\t%s\n' "$i" "$LTMP" "$i" "$a" \
-      > "$LTMP/l$i.status"
-    : > "$LTMP/r$i.md"
+    out="$(cd "$LREPO" && bash "$ROOT/bin/lane" new "l$i" "$a" 2>&1)" || pin_ok=0
+    ldir="$(printf '%s\n' "$out" | sed -nE 's/^[[:space:]]*dir[[:space:]]+(.*)$/\1/p')"
+    [ -n "$ldir" ] && [ -f "$ldir/.lane-env" ] && grep -qxF "export LANE_ACCOUNT=$a" "$ldir/.lane-env" || pin_ok=0
   done
-  rows="$(PI_HARNESS_LANES_DIR="$LTMP" bash "$ROOT/bin/board" --expect l0,l1 | grep -c '^l[01][[:space:]]')"
-  [ "$rows" = "2" ] || ok=0
-  assert_eq "$ok" "1" "11 board collates two lanes on two different accounts"
+  assert_eq "$pin_ok" "1" "11 lane new pins each of two lanes to its own real account"
+
+  RIG="$LTMP/rig"; mkdir -p "$RIG"
+  ( cd "$RIG" && git init -q . && git config user.email r@r.com && git config user.name r \
+      && bd init --prefix smokerig >/dev/null 2>&1 )
+  I0="$(bd -C "$RIG" --actor hub q "l0 dispatchable" 2>/dev/null)"
+  I1="$(bd -C "$RIG" --actor hub q "l1 dispatchable" 2>/dev/null)"
+  rows="$(PI_HARNESS_BEADS_DIR="$RIG" bash "$ROOT/bin/lanes" ready 2>/dev/null | grep -cE "^($I0|$I1)[[:space:]]")"
+  assert_eq "$rows" "2" "11 bin/lanes ready lists both issues poured into the rig"
 fi
 
 assert_summary
