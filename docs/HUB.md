@@ -173,6 +173,12 @@ The builder never calls `bin/heartbeat` itself.
    close_reason on **stderr**, and nothing on stdout. A hub polling
    `bin/lanes gated` sees the diagnostic; it does not see a false row.
 
+   The verdict word itself (`APPROVED`, `REJECTED`, ...) is not checked --
+   a gate closed with `REJECTED "<n> of <m>"` surfaces in `bin/lanes gated`
+   exactly as `APPROVED` does. The gate's *closure* with a conforming count
+   is what means "the audit happened"; the word is informational only, by
+   decision, not an oversight.
+
 (The round cap belongs to `bin/dispatch`, not to this gate -- see
 Dispatching step 4 above. It is listed there because the hub stamps it at
 dispatch time, before any gate exists for the lane.)

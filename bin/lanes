@@ -40,11 +40,16 @@ set -uo pipefail
 #      the same reassign attempt (by `assign`, `update --assignee`, or
 #      `unclaim`) is refused (measured: rc=1, "held by ... (in_progress);
 #      coordinate with the holder"). One side effect of this: a gate that
-#      has been assigned but not yet closed is `in_progress` with no lease
-#      (gates are never heartbeated the way a dispatched build/verify/audit
-#      task is), so `bin/lanes stale` will list it until the auditor closes
-#      it. That is intended, not a false alarm -- an audit nobody has gotten
-#      to yet is exactly the kind of thing this view should surface.
+#      has been assigned but not yet closed is `in_progress` with no
+#      lease (gates are never heartbeated the way a dispatched
+#      build/verify/audit task is) -- exactly the shape `stale` otherwise
+#      flags. But `bd list` filters gate-type issues out entirely (zero
+#      gate rows under `--all` and under `--status in_progress`), so
+#      `bin/lanes stale`, which reads `bd list`, can never report a gate,
+#      claimed or not. Measured, not assumed; corrected here to match
+#      docs/HUB.md. Learn a gate's id from `bd mol pour --json`'s
+#      `id_mapping`, or from `bd gate list`, never from `bd list` or
+#      `bin/lanes stale`.
 #   2. ADVISORY -- the builder-lookup check inside `audit`, kept as a second,
 #      redundant layer in case the hub ever dispatches `audit` for a gate it
 #      forgot to assign first. It is advisory, not mechanical, because

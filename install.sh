@@ -77,45 +77,28 @@ fi
 
 # The record must stay in git. bd's own .gitignore excludes embeddeddolt/
 # (spec fact 26), so the database is NOT committed -- and the 14 markdown
-# rows this kit deletes WERE. Without this export the move to beads makes
-# the record less durable than the markdown it replaces, which is the one
-# way this design could be a regression. `bd hooks install` chains a
-# pre-commit hook; the export refresh rides on it.
+# rows this kit deletes WERE. `bd hooks install` chains a pre-commit hook,
+# and the export refresh that keeps the committed record current lives
+# INSIDE that tracked hook file (.beads/hooks/pre-commit, outside bd's own
+# BEGIN/END markers), not appended here at install time. Appending it here
+# used to target $ROOT/.git/hooks/pre-commit, which `bd init` never
+# populates -- core.hooksPath points git at .beads/hooks/ instead (git
+# stopped reading .git/hooks/ as of 54c08e3) -- so that append silently
+# never ran, and install.sh printed nothing to say so. This call now only
+# installs/upgrades bd's own chained hooks; the refresh block survives
+# every run because it sits outside bd's markers (verified: bd hooks
+# install preserves non-bd content outside them).
+#
+# --beads is required, not cosmetic: core.hooksPath is LOCAL git config,
+# never cloned. .beads/config.yaml and .beads/metadata.json ARE committed,
+# so a fresh clone already has "an active beads workspace" but an UNSET
+# core.hooksPath. Measured on a fresh clone of an already-`bd init`ed repo:
+# `bd hooks install` with no flag defaults to .git/hooks/, leaves
+# core.hooksPath unset, and the committed .beads/hooks/pre-commit (this
+# fix's own refresh block) stays inactive -- the exact failure this fix
+# exists to close, reproduced on every clone without --beads.
 if [ -d "$ROOT/.beads" ] && [ -z "${PI_HARNESS_SKIP_BEADS_HOOKS:-}" ]; then
-  ( cd "$ROOT" && bd --actor hub hooks install >/dev/null 2>&1 ) || true
-  HOOK="$ROOT/.git/hooks/pre-commit"
-  if [ -f "$HOOK" ] && ! grep -q 'pi-harness export refresh' "$HOOK"; then
-    # Review finding (Important 4): swallowing bd's own stderr and falling
-    # back to `|| true` let a missing/erroring bd through with a stale
-    # export and NO signal. This must stay non-blocking (a repo that
-    # cannot be committed without bd installed is worse), but it must be
-    # loud: bd's own error text is no longer redirected away, and on
-    # failure a warning naming the file is printed to stderr before the
-    # commit is let through.
-    #
-    # Important 5 (round 2): `bd export > "$F"` truncates $F before bd
-    # even runs, so a missing/erroring bd destroyed the committed record
-    # it exists to protect -- strictly worse than lib/status.sh (the file
-    # this plan deletes in Task 9), which always wrote through a
-    # temp-plus-mv so a failed write could never destroy the previous
-    # value. Write to a temp path in the SAME directory first; move it
-    # into place only once bd has actually exited 0; on failure remove
-    # the temp file and leave the existing export byte-for-byte untouched.
-    cat <<HOOKEOF >> "$HOOK"
-
-# pi-harness export refresh
-F="$ROOT/.beads/export.jsonl"
-TMP="\$F.tmp.\$\$"
-if bd --actor hub export > "\$TMP"; then
-  mv "\$TMP" "\$F" && git add "\$F" || echo "warning: pi-harness export refresh: could not update \$F" >&2
-else
-  RC=\$?
-  rm -f "\$TMP"
-  echo "warning: pi-harness export refresh failed (bd exited \$RC); \$F left unchanged" >&2
-fi
-HOOKEOF
-    echo "pre-commit export refresh installed"
-  fi
+  ( cd "$ROOT" && bd --actor hub hooks install --beads >/dev/null 2>&1 ) || true
 fi
 
 if [ -L "$BIN_DIR/pi-acct" ]; then

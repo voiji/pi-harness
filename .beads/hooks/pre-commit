@@ -57,3 +57,31 @@ if command -v bd >/dev/null 2>&1; then
   if [ "$_bd_exit" -ne 0 ]; then exit "$_bd_exit"; fi
 fi
 # --- END BEADS INTEGRATION v1.3.4 ---
+
+# --- pi-harness export refresh (outside the BEADS INTEGRATION markers above --
+# `bd hooks install`'s own help states user content outside the markers is
+# preserved across installs and upgrades; verified by running bd hooks
+# install --beads against a rig with content planted here and confirming
+# it survived). This keeps .beads/export.jsonl current on every commit, so
+# the issue record travels with the repo in git -- bd's own .gitignore
+# excludes the embedded Dolt database, so without this export the move to
+# beads would make the record LESS durable than the markdown it replaced.
+# Must stay non-blocking: a commit must still succeed with bd missing or
+# erroring -- a repo that cannot be committed to without bd installed would
+# be worse than the record this kit replaced. Atomic: bd export writes to
+# a temp file in the SAME directory first; only a successful bd exit moves
+# it into place, so a failing/missing bd never truncates or corrupts the
+# last-good export, and bd's own stderr is not swallowed -- a failure is
+# loud on stderr, not silent.
+pi_harness_root="$(git rev-parse --show-toplevel 2>/dev/null)" || pi_harness_root="$PWD"
+pi_harness_export="$pi_harness_root/.beads/export.jsonl"
+pi_harness_tmp="$pi_harness_export.tmp.$$"
+if bd --actor hub export > "$pi_harness_tmp"; then
+  mv "$pi_harness_tmp" "$pi_harness_export" && git add "$pi_harness_export" \
+    || echo "warning: pi-harness export refresh: could not update $pi_harness_export" >&2
+else
+  pi_harness_export_rc=$?
+  rm -f "$pi_harness_tmp"
+  echo "warning: pi-harness export refresh failed (bd exited $pi_harness_export_rc); $pi_harness_export left unchanged" >&2
+fi
+unset pi_harness_root pi_harness_export pi_harness_tmp pi_harness_export_rc

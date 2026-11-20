@@ -80,6 +80,60 @@ assert_eq "$([ -n "$DB_N" ] && [ "$DB_N" -ge 1 ] && echo countable || echo "unco
 assert_eq "$(cd "$ROOT" && bd --actor hub export 2>/dev/null | diff -q - .beads/export.jsonl >/dev/null && echo identical || echo stale)" \
   "identical" "the committed export is byte-identical to the live database"
 
+# --- Critical fix (whole-branch review): the refresh line must live on
+# the hooks path git ACTUALLY reads, not merely in a tracked file that
+# looks right. `bd init` points core.hooksPath at .beads/hooks/ (git
+# stopped reading .git/hooks/ as of 54c08e3) -- install.sh used to append
+# the refresh into $ROOT/.git/hooks/pre-commit, a file `bd init` never
+# creates, guarded by `[ -f "$HOOK" ]`, so the append silently never ran
+# and install.sh printed nothing. One assertion here would have caught
+# that with no install.sh run at all. Resolve the active path the way
+# git itself would: core.hooksPath, falling back to .git/hooks. Ground
+# it before trusting a grep on it -- an unset or unreadable path must
+# read as a failure, never a vacuous pass.
+HOOKS_PATH="$(cd "$ROOT" && git config --get core.hooksPath 2>/dev/null)"
+[ -n "$HOOKS_PATH" ] || HOOKS_PATH=".git/hooks"
+case "$HOOKS_PATH" in
+  /*) ACTIVE_HOOK="$HOOKS_PATH/pre-commit" ;;
+  *) ACTIVE_HOOK="$ROOT/$HOOKS_PATH/pre-commit" ;;
+esac
+# Goes red when: core.hooksPath stops resolving to a real file (e.g. the
+# hooks directory moves again without this assertion moving with it) --
+# an unreadable/absent path must not be mistaken for "nothing to check".
+assert_eq "$([ -n "$HOOKS_PATH" ] && [ -f "$ACTIVE_HOOK" ] && echo resolved || echo "unresolved($HOOKS_PATH)")" \
+  "resolved" "the active pre-commit hook path resolves to a real, readable file"
+
+# Goes red when: the export-refresh block is missing from the hook file
+# git actually runs on commit -- the exact way this bug shipped silently:
+# a correct-looking block existed, just not on the path git reads.
+REFRESH_HITS=0
+# Not `[ -f X ] && grep ... || echo 0`: grep -c already prints 0 on no
+# match AND exits 1, so that chain's `||` fires too and doubles the
+# output (measured: "0\n0"). Assign instead of chaining.
+[ -f "$ACTIVE_HOOK" ] && REFRESH_HITS="$(grep -cF 'pi-harness export refresh' "$ACTIVE_HOOK" 2>/dev/null)"
+assert_eq "$([ "$REFRESH_HITS" -ge 1 ] 2>/dev/null && echo present || echo "absent($REFRESH_HITS)")" \
+  "present" "the ACTIVE hook (not a stale .git/hooks/pre-commit) carries the export-refresh block"
+
+# --- Important fix (whole-branch review, I4): the branch built to stop
+# ruling-loss is proven on its own history, not just trusted. Spec 2.4's
+# whole motivation for this substrate is that 31 rulings were lost once
+# already when a scratch ledger was deleted; this branch had repeated it --
+# zero provenance events across 27 commits, zero notes on all 25 issues,
+# the 25 execution rulings living only in a gitignored progress.md. Fixed
+# by writing each ruling as a `bd note` on its task's tracking issue. Ground
+# it on the COMMITTED EXPORT, not the live database -- a note that landed
+# in bd but never made it into a regenerated, committed export.jsonl would
+# still be a lost ruling the next clone cannot see. A floor of 25 (not
+# >=1) means a near-empty export cannot pass as "some markers found".
+RULING_MARKERS="$(cd "$ROOT" && grep -o 'RULING [0-9]*' .beads/export.jsonl 2>/dev/null | sort -u | wc -l | tr -d ' ')"
+# Goes red when: the export is regenerated without the notes (ruling text
+# never reached bd), or committed without being regenerated after (notes
+# reached bd but not the file git actually carries).
+assert_eq "$([ -n "$RULING_MARKERS" ] && [ "$RULING_MARKERS" -ge 25 ] && echo sufficient || echo "insufficient($RULING_MARKERS)")" \
+  "sufficient" "the committed export carries at least 25 distinct ruling markers (all 25 execution rulings reached git)"
+
+
+
 # ===== lib/beads.sh =====
 . "$ROOT/lib/beads.sh"
 
@@ -111,6 +165,35 @@ cp "$ROOT/.beads/formulas/lane.formula.toml" "$RIG/.beads/formulas/"
 export PI_HARNESS_BEADS_DIR="$RIG"
 assert_eq "$(beads_hub count 2>/dev/null | tr -dc '0-9')" "0" \
   "the rig starts empty (so later counts measure this file's own writes)"
+
+# --- Critical fix (whole-branch review, caught post-hoc by the advisor):
+# install.sh's own `bd hooks install --beads` call is the OTHER half of
+# FIX 1. core.hooksPath is LOCAL git config -- never cloned -- while
+# .beads/config.yaml and .beads/metadata.json ARE committed, so a fresh
+# clone of an already-`bd init`ed repo has "an active beads workspace"
+# but an UNSET core.hooksPath. Measured: `bd hooks install` with NO flag
+# defaults to .git/hooks/ in that exact state, leaving core.hooksPath
+# unset and the committed .beads/hooks/pre-commit (this fix's own
+# refresh block) inactive on every fresh clone -- reproducing FIX 1's
+# original bug on clone #1. Proven here with a REAL `git clone` of the
+# rig, not an in-process assumption.
+RIG_CLONE="$FIX/rig-clone"
+( cd "$RIG" && git add -A && git commit -q -m "rig snapshot for clone test" >/dev/null 2>&1 ) || true
+git clone -q "$RIG" "$RIG_CLONE" >/dev/null 2>&1
+HOOKSPATH_BEFORE="$(cd "$RIG_CLONE" && git config --get core.hooksPath 2>/dev/null)"
+# Goes red when: a fresh clone somehow already carries a hooksPath --
+# the next assertion would then be proving nothing about the --beads fix.
+assert_eq "${HOOKSPATH_BEFORE:-unset}" "unset" \
+  "a fresh clone of the rig starts with core.hooksPath unset (grounds the next row)"
+
+( cd "$RIG_CLONE" && bd --actor hub hooks install --beads >/dev/null 2>&1 )
+HOOKSPATH_AFTER="$(cd "$RIG_CLONE" && git config --get core.hooksPath 2>/dev/null)"
+# Goes red when: install.sh's call regresses to bare `bd hooks install`
+# (no --beads) -- hooksPath would then stay unset/default to .git/hooks,
+# and the committed export-refresh block would go dark on clone #1 again.
+assert_eq "$([ "$HOOKSPATH_AFTER" = "$RIG_CLONE/.beads/hooks" ] && echo correct || echo "wrong($HOOKSPATH_AFTER)")" \
+  "correct" "install.sh's exact hooks-install call activates .beads/hooks on a fresh clone"
+
 
 # --- deferred rows, and the CONDITION lint ---
 WITH="$(beads_hub q "parked with a condition")"
@@ -272,10 +355,19 @@ assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
 # byte-identical across both specs; the maxSpawns pair had already
 # drifted into two different conditions), plus 4 residual findings that
 # exist nowhere on disk -- see spec 2.3. 11 + 4 = 15.
+#
+# Plus 2 more from the final whole-branch review's fix wave, each with a
+# real CONDITION, not a standing fact: the beads-compose.test.sh audit-leg
+# coverage gap (too large for one fix wave) and bin/parked's own lint gap
+# (checks a CONDITION: line exists, not that its content is a condition --
+# needs a second real occurrence before it earns a heuristic). 15 + 2 =
+# 17. Following ruling 24's precedent: this count is intentionally
+# hardcoded, not floored -- a future legitimate park/unpark SHOULD redden
+# this row as a signal to update it deliberately, not slide past silently.
 KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
 assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
-assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "15" \
-  "the kit holds exactly 15 ported deferred items"
+assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "17" \
+  "the kit holds exactly 17 parked items (15 ported + 2 from this fix wave's review)"
 
 # ===== the hub's context carries the record =====
 # The orchestrator's context is the bottleneck, so ~1.4k tokens of prime is a
