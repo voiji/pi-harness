@@ -126,7 +126,10 @@ assert_eq "$(printf '%s' "$TASK" | grep -c "heartbeat")" "0" \
   "3. the task carries no heartbeat instruction (the lease is the kit's job, not the builder's)"
 
 # ===== 4. the lease is held by the kit, not the builder =====
-sleep 2
+# No sleep here: bin/heartbeat writes its pidfile synchronously right after
+# backgrounding (the first beat runs before start() returns, and the pidfile
+# write follows immediately), so there is no race to wait out -- measured by
+# tracing bin/heartbeat, not assumed.
 PIDFILE="$FIX/run/$BUILD.pid"
 assert_eq "$([ -f "$PIDFILE" ] && echo held || echo absent)" "held" \
   "4. a sidecar holds the lease with no builder action"
@@ -288,9 +291,23 @@ assert_eq "$(grep -c "$PROBE_GATE" "$FIX/gated.err")" "1" \
 assert_eq "$(grep -c "$PROBE_ROOT" "$FIX/gated.err")" "1" \
   "8. ...naming the withheld molecule too"
 
-# ===== 9. claiming the ready step removes it from gated (already proven in
-# 7c for the main lane; re-confirm the whole-suite state is clean) =====
-assert_eq "$(L ready | awk -F'\t' -v i="$AUDIT" '$1==i{print "listed"}')" "" \
-  "9. the main lane's audit step is claimed, not re-offered"
+
+# ===== the kit's own database was not touched by any of the above =====
+# Every bd call above is pinned to $RIG via PI_HARNESS_BEADS_DIR; this is
+# the seam check that the pin actually held, not merely declared. Compares
+# against the BEFORE counts captured at the top of this file, and checks
+# the committed export the same way test/unit/beads.test.sh does -- content,
+# not a row count, so an edit-in-place to an existing issue (which leaves
+# the count unchanged) still goes red here.
+KIT_OPEN_AFTER="$(bd -C "$ROOT" --actor hub list --status open --json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null)"
+KIT_DEFERRED_AFTER="$(bd -C "$ROOT" --actor hub list --status deferred --json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null)"
+assert_eq "$KIT_OPEN_AFTER" "$KIT_OPEN_BEFORE" \
+  "the kit's own open-issue count is unchanged by this suite"
+assert_eq "$KIT_DEFERRED_AFTER" "$KIT_DEFERRED_BEFORE" \
+  "the kit's own deferred-issue count is unchanged by this suite"
+assert_eq "$(bd -C "$ROOT" --actor hub export 2>/dev/null | diff -q - "$ROOT/.beads/export.jsonl" >/dev/null 2>&1 && echo identical || echo stale)" \
+  "identical" "the kit's committed export is still byte-identical to its live database"
 
 assert_summary
