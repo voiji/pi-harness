@@ -145,7 +145,8 @@ assert_eq "$(kill -0 "$HB_PID" 2>/dev/null && echo alive || echo dead)" "alive" 
 # walk proceeds through the real build->verify order.
 beads_hub update "$VERIFY" --status in_progress --assignee auth >/dev/null
 VERIFY_CLAIM_RC=$?
-assert_status 0 "$VERIFY_CLAIM_RC" "4.5. bd permits claiming verify while build is still open"
+assert_status 0 "$VERIFY_CLAIM_RC" \
+  "4.5. precondition: bd lets a blocked step be claimed (so the refusal below is bd's close check, not its claim check)"
 V auth "$VERIFY" GREEN "1 of 1" >/dev/null 2>&1
 assert_status 2 $? "4.5. verdict refuses to close verify out of dependency order (build still open)"
 assert_eq "$(beads_issue_status "$VERIFY")" "in_progress" \
@@ -164,9 +165,11 @@ assert_eq "$(beads_round "$BUILD")" "1" "5. the round counter survived the RED"
 
 # the sidecar bin/dispatch started is bound by the issue's status (bound 1
 # of lib/heartbeat.sh), not by the builder choosing to stop it -- RED's
-# unclaim just made this true, and with INTERVAL=1 the sidecar's own next
-# tick should see it and exit on its own, dropping the lease as the seam
-# between bin/verdict and the heartbeat loop promises.
+# unclaim just made this true, and the sidecar's own next tick should see it
+# and exit on its own, dropping the lease as the seam between bin/verdict
+# and the heartbeat loop promises. Measured: a 2s margin against the 1s
+# INTERVAL flaked once under load (exited slightly late); widened to 4s and
+# reconfirmed stable across repeated runs.
 sleep 4
 assert_eq "$(kill -0 "$HB_PID" 2>/dev/null && echo alive || echo exited)" "exited" \
   "5. the sidecar started by dispatch exits on its own once RED unclaims the step"
