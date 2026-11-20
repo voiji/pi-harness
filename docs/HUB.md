@@ -145,12 +145,16 @@ The builder never calls `bin/heartbeat` itself.
    else. Skip this step and the gate is open to anyone, including the lane's
    own builder.
 
-   One side effect: a gate is never heartbeated the way a build/verify/audit
-   step is, so once `audit-assign` claims it, it sits `in_progress` with no
-   lease. `bin/lanes stale` will list it from the moment you claim it until
-   the auditor actually closes it -- that is intended, not a failed spawn.
-   Expect to see your own just-claimed gates there while an audit is
-   pending; do not read every row in `stale` as broken work.
+   Measured: a gate bead never appears in `bd list` output at all, claimed
+   or not -- `bd list --status in_progress` and `bd list --all` both show
+   zero gate rows, because `bd list` filters gate-type issues out
+   entirely. So you cannot discover a gate's id by listing issues, and
+   `bin/lanes stale` (which reads `bd list --status in_progress`) can
+   never report one, even though a claimed-but-unclosed gate has exactly
+   the shape `stale` otherwise flags (`in_progress`, no lease). Learn a
+   gate's id from `bd mol pour --json`'s `id_mapping` at pour time, or
+   from `bd gate list`, which does show it, open or claimed -- never from
+   `bd list`/`bin/lanes stale`.
 4. Dispatch the auditor on the **other** model tier
    (`dispatch_audit_model`), as a **different actor**. They close the gate:
 
