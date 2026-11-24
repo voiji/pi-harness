@@ -43,6 +43,7 @@ both is refused. Use the cheapest row that fits:
   its task. Do not redo a failed child's work yourself on your own model.
 - Only `claude-sdk/` models. Never `fast`.
 - A lane's model and thinking come from `bin/dispatch`; pass them verbatim.
+- The root orchestrator runs on Fable and the table governs children only.
 
 ## Issues and memory
 
