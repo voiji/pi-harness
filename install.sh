@@ -63,6 +63,54 @@ else:
     print(f"settings.json startup model -> {model}")
 PY
 
+# The provider must never drop the model's own replies. Measured 2026-11-24: a
+# message pi-lens adds to one request (it is not in pi's transcript) makes
+# pi-claude-subscription miss its newest resume point; it then resumed at an
+# older one and sent only the user messages after it, so the model answered
+# without having seen three of its own replies. Two settings close it, and both
+# are redone here because `pi update` rewrites the package:
+#   1. pi-lens re-sends its added messages unchanged (contextInjection.retain),
+#      so the newest resume point keeps matching. Only an absent key is set.
+#   2. the provider refuses an older resume point when assistant messages would
+#      be dropped. Upstream: docs/upstream/pi-claude-subscription-resume-drops-assistant.md
+# Remove step 2 once the upstream issue ships in a release.
+python3 - "${HOME-}/.pi-lens/config.json" "$AGENT/npm/node_modules/pi-claude-subscription/src/provider.ts" <<'PY'
+import json, os, sys
+cfg_path, provider = sys.argv[1], sys.argv[2]
+cfg = {}
+if os.path.exists(cfg_path):
+    try:
+        with open(cfg_path) as f: cfg = json.load(f)
+    except Exception as e:
+        sys.exit(f"install: {cfg_path} is not valid JSON ({e}); fix or move it, then re-run. Nothing was changed.")
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("contextInjection", {}), dict):
+        sys.exit(f"install: {cfg_path} has an unexpected shape; fix or move it, then re-run. Nothing was changed.")
+if "retain" not in cfg.get("contextInjection", {}):
+    cfg.setdefault("contextInjection", {})["retain"] = True
+    os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
+    tmp = cfg_path + ".tmp"
+    with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+    os.replace(tmp, cfg_path)
+    print("pi-lens contextInjection.retain -> true")
+
+if os.path.exists(provider):                      # absent package: nothing to guard
+    GUARD = 'if (t.messages.slice(k).some((m) => m.role === "assistant")) break;'
+    ANCHOR = 'if (t.messages[k - 1].role !== "assistant") continue;\n'
+    with open(provider) as f: src = f.read()
+    if GUARD in src:
+        pass
+    elif src.count(ANCHOR) == 1:
+        line = src[:src.index(ANCHOR)].rsplit("\n", 1)[-1] + ANCHOR      # the anchor with its indent
+        indent = line[:len(line) - len(line.lstrip())]
+        tmp = provider + ".tmp"
+        with open(tmp, "w") as f: f.write(src.replace(line, line + indent + "// pi-harness: an older resume point would drop these replies; replay the history.\n" + indent + GUARD + "\n"))
+        os.replace(tmp, provider)
+        print("pi-claude-subscription resume guard applied")
+    else:
+        # Not fatal: the package may have fixed it another way. Said out loud so it is checked.
+        print(f"WARNING: pi-claude-subscription resume guard NOT applied: {provider} changed shape. See docs/upstream/pi-claude-subscription-resume-drops-assistant.md", file=sys.stderr)
+PY
+
 # Item 5: `[ ! -e dest ]` follows symlinks, so a DANGLING link (the kit
 # itself moved or was renamed, e.g.) reads as absent -- `ln -s` then
 # fails "File exists" under `set -e` and this script aborts, silently

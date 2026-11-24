@@ -332,4 +332,27 @@ PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT2" bash "$ROOT/install.sh" >/dev/null 2>&1; 
 assert_status 0 "$RC" "install succeeds with no Claude settings at all"
 assert_eq "$([ -e "$DL_AGENT2/plugins" ] && echo yes || echo no)" "no" "...and creates no plugins dir"
 
+# --- the model's own replies are never dropped (pi-lens retain + provider resume guard) ---
+# Goes red when: install stops making pi-lens re-send its added messages, stops
+# guarding the provider's resume loop, overwrites an owner's own choice, or
+# applies the guard twice.
+RG_AGENT="$FIXHOME/rg-agent"; RG_SRC="$RG_AGENT/npm/node_modules/pi-claude-subscription/src"; mkdir -p "$RG_SRC"
+printf '\t\tfor (;;) {\n\t\t\tif (t.messages[k - 1].role !== "assistant") continue;\n\t\t\tconst a = this.registry.get(t.chain[k]);\n\t\t}\n' > "$RG_SRC/provider.ts"
+GUARD_RE='^			if (t.messages.slice(k).some((m) => m.role === "assistant")) break;$'
+lens_retain() { python3 -c "import json;print(json.load(open('$FIXHOME/.pi-lens/config.json'))['contextInjection']['retain'])"; }
+assert_eq "$(lens_retain)" "True" "install turns on pi-lens contextInjection.retain where it was unset"
+PI_HARNESS_TEST_AGENT_DIR="$RG_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$(grep -c "$GUARD_RE" "$RG_SRC/provider.ts")" "1" "install adds the resume guard to the provider, at the loop's indent"
+assert_eq "$(sed -n 2p "$RG_SRC/provider.ts" | grep -c 'continue;')$(sed -n 4p "$RG_SRC/provider.ts" | grep -c 'break;')$(sed -n 5p "$RG_SRC/provider.ts" | grep -c 'registry.get')" "111" "...between the role check and the anchor lookup"
+PI_HARNESS_TEST_AGENT_DIR="$RG_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$(grep -c "$GUARD_RE" "$RG_SRC/provider.ts")" "1" "a second install does not add the guard again"
+printf 'export const changed = 1;\n' > "$RG_SRC/provider.ts"
+RG_ERR="$(PI_HARNESS_TEST_AGENT_DIR="$RG_AGENT" bash "$ROOT/install.sh" 2>&1 >/dev/null)"; RC=$?
+assert_status 0 "$RC" "install still succeeds when the provider's loop is no longer recognised"
+assert_eq "$(printf '%s' "$RG_ERR" | grep -c 'resume guard NOT applied')" "1" "...and says the guard was not applied"
+assert_eq "$(cat "$RG_SRC/provider.ts")" "export const changed = 1;" "...leaving the file untouched"
+printf '{"contextInjection":{"retain":false},"lsp":{"enabled":false}}\n' > "$FIXHOME/.pi-lens/config.json"
+PI_HARNESS_TEST_AGENT_DIR="$RG_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$(lens_retain)$(python3 -c "import json;print(json.load(open('$FIXHOME/.pi-lens/config.json'))['lsp']['enabled'])")" "FalseFalse" "install keeps an owner's own retain choice and every other pi-lens key"
+
 assert_summary
