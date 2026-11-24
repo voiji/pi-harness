@@ -23,17 +23,91 @@ SENTINEL="${PI_HARNESS_SENTINEL_MODEL:-claude-haiku-4-5}"
 # touching the real headroom install. See task-6-report.md mutation #2.
 HRLOG="${PI_HARNESS_HEADROOM_LOG:-${HOME-}/.headroom/logs/proxy.log}"
 
-run_unit() { # <label> <file>
-  local log; log="$(mktemp)"
-  if bash "$2" >"$log" 2>&1; then
+# --- the parallel runner ---------------------------------------------------
+# run_unit REGISTERS a suite; smoke_run_units (called once, after the last
+# row) runs them concurrently and reports them in REGISTRATION order, so the
+# printed rows and the verdict do not depend on which suite finishes first.
+#
+#   run_unit <label> <file> [<weight> [<after-file>]]
+#     weight      start priority (larger starts first; roughly the seconds the
+#                 suite, or the chain it heads, takes alone). It never changes
+#                 what runs or what is reported.
+#     after-file  a suite that must have FINISHED before this one starts --
+#                 an ordering edge, used only where two suites really share
+#                 state (see the one edge below).
+#
+# A suite that exits nonzero, or dies, is reported exactly as before: a FAIL
+# row followed by its whole captured output. Nothing is left in a background
+# job unreported: the runner does not return until every started suite has
+# been collected, and an INT/TERM kills the lot.
+#
+# Concurrency is capped (PI_HARNESS_SMOKE_JOBS, default 8) because several
+# suites are timing-sensitive (heartbeat intervals, hook timeouts, lane
+# waits) and an unbounded stampede on a busy machine makes them flaky for
+# reasons that have nothing to do with the code under test.
+SMOKE_N=0; SMOKE_LABEL=(); SMOKE_FILE=(); SMOKE_WEIGHT=(); SMOKE_AFTER=()
+SMOKE_T0=(); SMOKE_PID=(); SMOKE_LOG=(); SMOKE_STATE=(); SMOKE_RC=()   # STATE: wait|run|done
+SMOKE_LOGDIR="$(mktemp -d)"
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$SMOKE_LOGDIR"; exit 130' INT TERM
+
+run_unit() { # <label> <file> [<weight> [<after-file>]]
+  SMOKE_LABEL[$SMOKE_N]="$1"; SMOKE_FILE[$SMOKE_N]="$2"
+  SMOKE_WEIGHT[$SMOKE_N]="${3:-1}"; SMOKE_AFTER[$SMOKE_N]="${4-}"
+  SMOKE_STATE[$SMOKE_N]=wait; SMOKE_LOG[$SMOKE_N]="$SMOKE_LOGDIR/$SMOKE_N.log"
+  SMOKE_N=$((SMOKE_N+1))
+}
+
+smoke_report_unit() { # <index> : the same accounting + output run_unit always did
+  local i="$1"
+  if [ "${SMOKE_RC[$i]}" = "0" ]; then
     ASSERT_PASS=$((ASSERT_PASS+1))
-    printf '  ok   %s (%s)\n' "$1" "$(tail -1 "$log")"
+    printf '  ok   %s (%s)\n' "${SMOKE_LABEL[$i]}" "$(tail -1 "${SMOKE_LOG[$i]}")"
   else
     ASSERT_FAIL=$((ASSERT_FAIL+1))
-    printf '  FAIL %s\n' "$1"
-    sed 's/^/       /' "$log"
+    printf '  FAIL %s\n' "${SMOKE_LABEL[$i]}"
+    sed 's/^/       /' "${SMOKE_LOG[$i]}"
   fi
-  rm -f "$log"
+}
+
+smoke_run_units() {
+  local max="${PI_HARNESS_SMOKE_JOBS:-8}" running=0 finished=0 printed=0 SMOKE_EPOCH=$SECONDS
+  local i j best bestw dep ready
+  while [ "$finished" -lt "$SMOKE_N" ]; do
+    # reap: a job is finished once its pid is gone (bash reaps it itself, so
+    # `wait` then returns the saved exit status).
+    for ((i=0; i<SMOKE_N; i++)); do
+      [ "${SMOKE_STATE[$i]}" = run ] || continue
+      kill -0 "${SMOKE_PID[$i]}" 2>/dev/null && continue
+      wait "${SMOKE_PID[$i]}"; SMOKE_RC[$i]=$?
+      SMOKE_STATE[$i]=done; running=$((running-1)); finished=$((finished+1))
+      [ -n "${PI_HARNESS_SMOKE_TIMES-}" ] && \
+        printf '[times] %3ss start +%ss  %s\n' "$((SECONDS-SMOKE_T0[i]))" "$((SMOKE_T0[i]-SMOKE_EPOCH))" "${SMOKE_FILE[$i]##*/}" >&2
+    done
+    # start: heaviest ready suite first, until the cap
+    while [ "$running" -lt "$max" ]; do
+      best=-1; bestw=-1
+      for ((i=0; i<SMOKE_N; i++)); do
+        [ "${SMOKE_STATE[$i]}" = wait ] || continue
+        ready=1; dep="${SMOKE_AFTER[$i]}"
+        if [ -n "$dep" ]; then
+          for ((j=0; j<SMOKE_N; j++)); do
+            [ "${SMOKE_FILE[$j]}" = "$dep" ] && [ "${SMOKE_STATE[$j]}" != done ] && ready=0
+          done
+        fi
+        [ "$ready" = 1 ] && [ "${SMOKE_WEIGHT[$i]}" -gt "$bestw" ] && { best=$i; bestw="${SMOKE_WEIGHT[$i]}"; }
+      done
+      [ "$best" -ge 0 ] || break
+      bash "${SMOKE_FILE[$best]}" >"${SMOKE_LOG[$best]}" 2>&1 &
+      SMOKE_PID[$best]=$!; SMOKE_STATE[$best]=run; running=$((running+1)); SMOKE_T0[$best]=$SECONDS
+    done
+    # print every row whose predecessors have all been printed
+    while [ "$printed" -lt "$SMOKE_N" ] && [ "${SMOKE_STATE[$printed]}" = done ]; do
+      smoke_report_unit "$printed"; printed=$((printed+1))
+    done
+    [ "$finished" -lt "$SMOKE_N" ] && sleep 0.2
+  done
+  while [ "$printed" -lt "$SMOKE_N" ]; do smoke_report_unit "$printed"; printed=$((printed+1)); done
+  rm -rf "$SMOKE_LOGDIR"
 }
 
 pi_harness_resolve_dir() { # <path> -> prints the realpath (cd + pwd -P); empty + nonzero if <path> is empty or doesn't exist
@@ -52,39 +126,54 @@ echo "offline checks"
 # printed "(N of M passed)" is the suite's own count, so a suite that loses
 # assertions internally while still exiting 0 is visible in this row too,
 # not just a bare "ok".
-run_unit "1-3  resolution, walk-up, .lane-env grammar" "$ROOT/test/unit/resolve.test.sh"
-run_unit "4-5  allowlist env and fail-closed"       "$ROOT/test/unit/shim.test.sh"
-run_unit "     account enumeration"                 "$ROOT/test/unit/accounts.test.sh"
-run_unit "     pi-acct behaviour"                   "$ROOT/test/unit/pi-acct.test.sh"
-run_unit "     install idempotence"                 "$ROOT/test/unit/install.test.sh"
-run_unit "     brief contract"                       "$ROOT/test/unit/brief.test.sh"
-run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.test.sh"
-run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh"
-run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh"
+#
+# What is serialised, and why (everything else runs concurrently): install.sh
+# ends in `bd hooks install --beads` run against THIS kit's own checkout, which
+# (re)writes .beads/hooks/* and the local git config core.hooksPath.
+# install.test.sh and compose.test.sh both run install.sh; beads.test.sh then
+# asserts on exactly that state (core.hooksPath resolves, the active
+# pre-commit hook carries the export-refresh block, a clone of the checkout
+# activates its hooks). Sequentially the writers always ran first. So there
+# are two explicit edges: compose after install (two writers never overlap),
+# and beads after install (the reader starts once the state is installed;
+# compose's install.sh then re-runs the same call on the same state, which
+# measured as a no-op -- same inode, same mtime, same config -- so it does not
+# have to be waited for). The two beads suites otherwise only READ the kit's
+# database (measured: concurrent bd readers of it agree), and every other
+# suite works in its own mktemp fixture.
+run_unit "1-3  resolution, walk-up, .lane-env grammar" "$ROOT/test/unit/resolve.test.sh" 1
+run_unit "4-5  allowlist env and fail-closed"       "$ROOT/test/unit/shim.test.sh" 2
+run_unit "     account enumeration"                 "$ROOT/test/unit/accounts.test.sh" 1
+run_unit "     pi-acct behaviour"                   "$ROOT/test/unit/pi-acct.test.sh" 2
+run_unit "     install idempotence"                 "$ROOT/test/unit/install.test.sh" 60
+run_unit "     brief contract"                       "$ROOT/test/unit/brief.test.sh" 2
+run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.test.sh" 1
+run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh" 4
+run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh" 80
 # Goes red when: the spawn guard lets through a spawn with no model, no
 # thinking level, or a non-claude-sdk model -- or refuses a well-formed one.
-run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guard.test.sh"
+run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guard.test.sh" 1
 # Goes red when: the Claude Code hook bridge stops blocking on exit 2 / deny,
 # stops appending additionalContext, mis-maps a tool, or fails closed on a hook bug.
-run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.test.sh"
-run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh"
+run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.test.sh" 4
+run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh" 55 "$ROOT/test/unit/install.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --
 # bd init costs ~5s (spec fact 29), so each of these three carries that cost.
 # Goes red when: any assertion inside beads.test.sh fails -- the kit's own
 # .beads database or its committed export.jsonl no longer agree, or a
 # rig-based assertion (round derivation, gate filtering, etc.) breaks.
-run_unit "     beads record contract"                "$ROOT/test/unit/beads.test.sh"
+run_unit "     beads record contract"                "$ROOT/test/unit/beads.test.sh" 46 "$ROOT/test/unit/install.test.sh"
 # Goes red when: the heartbeat sidecar fails to take the lease, fails to
 # refresh it, does not stop on `heartbeat stop`, or does not stop on its own
 # once the issue it is leasing leaves in_progress underneath it.
-run_unit "     heartbeat sidecar"                    "$ROOT/test/unit/heartbeat.test.sh"
+run_unit "     heartbeat sidecar"                    "$ROOT/test/unit/heartbeat.test.sh" 17
 # Goes red when: the documented hub loop -- lane new, dispatch's claim and
 # round derivation, bin/verdict's write boundary, audit-assign's claim,
 # bin/lanes gated's close_reason filter -- breaks at any seam, or this
 # suite's own after-run checks find the kit's committed export/open/deferred
 # counts disturbed by running it.
-run_unit "     beads record composition (HUB.md loop)" "$ROOT/test/unit/beads-compose.test.sh"
+run_unit "     beads record composition (HUB.md loop)" "$ROOT/test/unit/beads-compose.test.sh" 70
 
 # Item 11: a suite must not leak its python3 wrapdir. test/lib/env.sh made
 # one with mktemp -d and nothing ever removed it -- measured at one per suite
@@ -109,13 +198,36 @@ run_unit "     beads record composition (HUB.md loop)" "$ROOT/test/unit/beads-co
 # not pay bd init's ~5s, so this row measures wrapdir cleanup, not beads --
 # and it remains the only assertion in this repo that exercises env.sh's
 # cleanup through a subprocess.
-smoke_wrapdirs() { find "${TMPDIR:-/tmp}" -maxdepth 2 -name python3 -type l 2>/dev/null | wc -l | tr -d ' '; }
-WRAP_BEFORE="$(smoke_wrapdirs)"
+#
+# MEASURED IN A PRIVATE TMPDIR. This used to `find` the whole shared TMPDIR
+# twice; on this machine that directory holds ~44,000 entries (other tools'
+# leaked scratch dirs, ~1,300 of them python3 wrapdirs), and each find cost
+# ~20 s -- 40 of the 247 s this sweep took. It was also not a clean
+# measurement: any other process on the machine making or removing a wrapdir
+# between the two counts moved the number. The child is now run with TMPDIR
+# pointing at a fresh directory of our own, so the only wrapdir that can
+# appear in it is the child's. That directory is seeded with one canary
+# wrapdir (a tmp dir holding a `python3` symlink) so the "before" count is
+# >= 1 for a real reason -- the find demonstrably sees a wrapdir of exactly
+# the shape env.sh makes -- and the child must leave the count unchanged.
+# Deleting pi_harness_rm_wrapdir's rm (or a suite's call to it) leaves the
+# child's wrapdir behind: before=1, after=2, red.
+smoke_wrapdirs() { find "$1" -maxdepth 2 -name python3 -type l 2>/dev/null | wc -l | tr -d ' '; }
+SMOKE_HYG="$(mktemp -d)"
+mkdir "$SMOKE_HYG/canary" && ln -s "$(command -v python3)" "$SMOKE_HYG/canary/python3"
+WRAP_BEFORE="$(smoke_wrapdirs "$SMOKE_HYG")"
+# Started now, collected after the suites: it costs ~1 s and need not be
+# on the critical path.
 (
   unset PI_HARNESS_PY_WRAPDIR PI_HARNESS_PY_WRAPDIR_OWNER
-  bash "$ROOT/test/unit/brief.test.sh"
-) >/dev/null 2>&1
-WRAP_AFTER="$(smoke_wrapdirs)"
+  TMPDIR="$SMOKE_HYG" bash "$ROOT/test/unit/brief.test.sh"
+) >/dev/null 2>&1 &
+SMOKE_HYG_PID=$!
+
+smoke_run_units
+wait "$SMOKE_HYG_PID" 2>/dev/null
+WRAP_AFTER="$(smoke_wrapdirs "$SMOKE_HYG")"
+rm -rf "$SMOKE_HYG"
 assert_eq "$([ -n "$WRAP_BEFORE" ] && [ "$WRAP_BEFORE" -ge 1 ] && echo countable || echo uncountable)" \
   "countable" "     tmp hygiene: the wrapdir count is measurable at all"
 assert_eq "$WRAP_AFTER" "$WRAP_BEFORE" \

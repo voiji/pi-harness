@@ -15,6 +15,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"
+. "$ROOT/test/lib/wait.sh"
 . "$ROOT/lib/beads.sh"
 
 FIX="$(cd "$(mktemp -d)" && pwd -P)"
@@ -72,7 +73,7 @@ cp "$ROOT/.beads/formulas/lane.formula.toml" "$RIG/.beads/formulas/"
 export PI_HARNESS_BEADS_DIR="$RIG"
 export PI_HARNESS_RUN_DIR="$FIX/run"
 export PI_HARNESS_HEARTBEAT_INTERVAL=1
-export PI_HARNESS_HEARTBEAT_MAX=20
+export PI_HARNESS_HEARTBEAT_MAX=60
 
 L() { PI_HARNESS_BEADS_DIR="$RIG" bash "$ROOT/bin/lanes" "$@"; }
 V() { PI_HARNESS_BEADS_DIR="$RIG" bash "$ROOT/bin/verdict" "$@"; }
@@ -117,7 +118,7 @@ cat > "$FIX/auth.brief.md" <<EOF
 EOF
 
 SPAWN="$(PI_HARNESS_BEADS_DIR="$RIG" PI_HARNESS_RUN_DIR="$FIX/run" \
-         PI_HARNESS_HEARTBEAT_INTERVAL=1 PI_HARNESS_HEARTBEAT_MAX=20 \
+         PI_HARNESS_HEARTBEAT_INTERVAL=1 PI_HARNESS_HEARTBEAT_MAX=60 \
          bash "$ROOT/bin/dispatch" "$FIX/auth.brief.md" "$FIX" "$BUILD" 2>&1)"
 SPAWN_RC=$?
 assert_status 0 "$SPAWN_RC" "3. dispatch exits 0"
@@ -190,8 +191,12 @@ assert_eq "$(beads_round "$BUILD")" "1" "5. the round counter survived the RED"
 # and exit on its own, dropping the lease as the seam between bin/verdict
 # and the heartbeat loop promises. Measured: a 2s margin against the 1s
 # INTERVAL flaked once under load (exited slightly late); widened to 4s and
-# reconfirmed stable across repeated runs.
-sleep 4
+# reconfirmed stable across repeated runs -- and flaked again once this file
+# ran alongside the other suites, where each tick's bd call is slower. So it
+# is polled now (returns the moment the sidecar is gone, usually 1-2 s) with
+# a 15 s deadline. HEARTBEAT_MAX is 60, not 20, so the deadline stays far
+# below the sidecar's OTHER bound: only the status check can end it here.
+wait_until_dead "$HB_PID" 15
 assert_eq "$(kill -0 "$HB_PID" 2>/dev/null && echo alive || echo exited)" "exited" \
   "5. the sidecar started by dispatch exits on its own once RED unclaims the step"
 

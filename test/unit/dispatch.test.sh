@@ -4,6 +4,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"
+. "$ROOT/test/lib/sections.sh"
 FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 . "$ROOT/lib/brief.sh"; . "$ROOT/lib/dispatch.sh"
 
@@ -196,9 +197,26 @@ assert_status 2 $? "dispatch_spawn_args refuses an empty issue id"
 # builder's behalf possible: ownership is by assignee, not by claimant, so
 # the hub can claim --assignee <lane> and the lane can still act on it.
 . "$ROOT/lib/beads.sh"
+#
+# From here the file is three INDEPENDENT sections, run concurrently (see
+# test/lib/sections.sh) because the bd round-trips in them are the whole cost
+# of this suite and they share nothing but the pure helpers above:
+#   claim   -- the hub claims before it spawns, rounds, the cap (rig $DRIG)
+#   gate    -- the gate, end to end (its OWN rig, also initialised with
+#              `bd init`; before the split it poured into the claim section's
+#              rig, but every assertion in it names the ids it poured itself)
+#   closed  -- bin/lanes fails closed against an unreachable database
+# The two rigs are initialised concurrently (bd init is ~5 s each), up front.
+sect_init
 DRIG="$FIX/drig"; mkdir -p "$DRIG"
-( cd "$DRIG" && git init -q . && git config user.email d@e.com && git config user.name d \
-    && bd init --prefix drig >/dev/null 2>&1 )
+GRIG="$FIX/grig"; mkdir -p "$GRIG"
+dispatch_test_rig() { # <dir>
+  ( cd "$1" && git init -q . && git config user.email d@e.com && git config user.name d \
+      && bd init --prefix drig >/dev/null 2>&1 )
+}
+dispatch_test_rig "$DRIG" & dispatch_test_rig "$GRIG" &
+wait
+( sect_open
 export PI_HARNESS_BEADS_DIR="$DRIG"
 # No sidecar in this suite: bin/heartbeat is Task 7 and its own suite covers
 # it. PI_HARNESS_SKIP_HEARTBEAT keeps this file testing the claim alone.
@@ -381,12 +399,15 @@ assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'round 6 of 5')" "1" \
   "...the park message names the cap (6 of 5) on stderr"
 
 unset PI_HARNESS_BEADS_DIR PI_HARNESS_SKIP_HEARTBEAT
+sect_close claim ) > "$SECT_DIR/claim.out" 2>&1 &
 
 # ===== the gate, end to end =====
 # Spec section 5. Sub-project 2 shipped this gate NOT implemented, with
 # docs/HUB.md saying GREEN was self-certified. These assertions are the
 # difference. Nothing below invokes bin/dispatch, so PI_HARNESS_SKIP_HEARTBEAT
 # stays unset from the line above without risking a real sidecar.
+( sect_open
+DRIG="$GRIG"
 export PI_HARNESS_BEADS_DIR="$DRIG"
 mkdir -p "$DRIG/.beads/formulas"
 cp "$ROOT/.beads/formulas/lane.formula.toml" "$DRIG/.beads/formulas/"
@@ -623,6 +644,7 @@ assert_eq "$(dispatch_audit_model "$DISPATCH_SONNET")" "$DISPATCH_HAIKU" \
 assert_eq "$(dispatch_audit_model "$DISPATCH_OPUS")" "$DISPATCH_SONNET" \
   "an opus builder is audited by sonnet, not by the cheapest model"
 unset PI_HARNESS_BEADS_DIR
+sect_close gate ) > "$SECT_DIR/gate.out" 2>&1 &
 
 # --- bin/lanes fails CLOSED: it must never print a board it could not
 # compute (the exact bug the old bin/board shipped with -- it lost
@@ -636,6 +658,7 @@ unset PI_HARNESS_BEADS_DIR
 # A nonexistent path under $DRIG rather than a fresh mktemp -d: $DRIG is
 # already tracked by this suite's own cleanup trap, so this adds no new
 # directory to leak.
+( sect_open
 UNREACHABLE="$DRIG/does-not-exist-$$"
 for sub in ready gated stale; do
   LANES_OUT="$(PI_HARNESS_BEADS_DIR="$UNREACHABLE" bash "$ROOT/bin/lanes" "$sub" 2>/dev/null)"; LANES_RC=$?
@@ -643,5 +666,8 @@ for sub in ready gated stale; do
   assert_eq "$([ "$LANES_RC" -ne 0 ] && echo failed || echo succeeded)" "failed" \
     "bin/lanes $sub exits nonzero against an unreachable database (never a silent 0-row success)"
 done
+sect_close closed ) > "$SECT_DIR/closed.out" 2>&1 &
+
+sect_join claim gate closed
 
 assert_summary

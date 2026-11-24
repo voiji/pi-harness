@@ -45,7 +45,7 @@
 # clobbered. The suites therefore call pi_harness_rm_wrapdir from their own
 # trap; the logic stays one fact in one place, only the call site repeats.
 pi_harness_pin_python3() {
-  local real_home="${HOME-}" real_py wrapdir
+  local real_home="${HOME-}" real_py wrapdir tdir
   # Already pinned by a parent process (smoke.sh): adopt it, make nothing new.
   if [ -n "${PI_HARNESS_PY_WRAPDIR-}" ] && [ -x "${PI_HARNESS_PY_WRAPDIR}/python3" ]; then
     case ":$PATH:" in
@@ -57,7 +57,12 @@ pi_harness_pin_python3() {
   [ -n "$real_home" ] || return 0   # nothing to pin against; leave PATH alone
   real_py="$(cd "$real_home" 2>/dev/null && python3 -c 'import sys; print(sys.executable)' 2>/dev/null)" || return 0
   [ -n "$real_py" ] && [ -x "$real_py" ] || return 0
-  wrapdir="$(mktemp -d)" || return 0
+  # Explicit template, not bare `mktemp -d`: on macOS the bare form ignores
+  # $TMPDIR (it uses the per-user dir from confstr), and smoke.sh's
+  # "tmp hygiene" row measures a child's wrapdir in a private TMPDIR -- which
+  # would silently measure nothing if the wrapdir landed somewhere else.
+  tdir="${TMPDIR:-/tmp}"; tdir="${tdir%/}"
+  wrapdir="$(mktemp -d "$tdir/tmp.XXXXXXXXXX")" || return 0
   ln -s "$real_py" "$wrapdir/python3" 2>/dev/null || { rm -rf "$wrapdir"; return 0; }
   PATH="$wrapdir:$PATH"
   export PATH

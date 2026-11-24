@@ -9,6 +9,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"
+. "$ROOT/test/lib/wait.sh"
 
 FIX="$(cd "$(mktemp -d)" && pwd -P)"
 # A sidecar is a LIVE PROCESS holding a lease, worse to leak than a bare
@@ -74,7 +75,7 @@ assert_eq "$(kill -0 "$HB1_PID" 2>/dev/null && echo alive || echo dead)" "alive"
 
 # --- it keeps refreshing with no builder action ---
 BEFORE="$(hb_count)"
-sleep 3
+wait_until_grows hb_count "$BEFORE" 10   # was a fixed `sleep 3`; returns at the first refresh
 AFTER="$(hb_count)"
 assert_eq "$([ "$AFTER" -gt "$BEFORE" ] && echo refreshed || echo "stalled($BEFORE->$AFTER)")" \
   "refreshed" "the sidecar refreshes the lease with no builder action"
@@ -103,7 +104,7 @@ HB2_PID="$(cat "$P2" 2>/dev/null)"; HB_PIDS="$HB_PIDS $HB2_PID"
 assert_eq "$(kill -0 "$HB2_PID" 2>/dev/null && echo alive || echo dead)" "alive" \
   "the second sidecar is running"
 echo closed > "$FAKE_BD_STATUS"   # another actor closes the issue underneath it
-sleep 3
+wait_until_dead "$HB2_PID" 10      # was a fixed `sleep 3`; MAX is 30, so only the status check can end it
 assert_eq "$(kill -0 "$HB2_PID" 2>/dev/null && echo alive || echo exited)" \
   "exited" "the sidecar exits on its own once the issue leaves in_progress"
 
@@ -125,9 +126,10 @@ HB4_PID="$(cat "$P4" 2>/dev/null)"; HB_PIDS="$HB_PIDS $HB4_PID"
 sleep 1.5
 assert_eq "$(kill -0 "$HB4_PID" 2>/dev/null && echo alive || echo dead)" "alive" \
   "the watchdog sidecar is still alive well before MAX, issue still in_progress"
-sleep 4.5   # ~6s total since start; HEARTBEAT_MAX=4 with INTERVAL=1 should
-            # have ended it by ~4s -- margin without waiting so long that
-            # an unrelated early death would also pass this row
+wait_until_dead "$HB4_PID" 10   # was a fixed `sleep 4.5` (~6s since start); HEARTBEAT_MAX=4
+            # with INTERVAL=1 ends it at ~4s. The suite-wide MAX is 30, so a
+            # sidecar that ignored the MAX=4 override would still be alive at
+            # this 10s deadline and the row would stay red.
 assert_eq "$(kill -0 "$HB4_PID" 2>/dev/null && echo alive || echo exited)" \
   "exited" "the sidecar exits at HEARTBEAT_MAX even though the issue stayed in_progress throughout"
 assert_eq "$(cat "$FAKE_BD_STATUS")" "in_progress" \
