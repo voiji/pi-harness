@@ -1,0 +1,17 @@
+# event	tools	scope	command
+# Claude Code hook commands that extensions/cc-hooks.ts runs on pi's tool events.
+# event: PreToolUse|PostToolUse|SessionStart|PreCompact|SubagentStart. tools: regex over pi tool names
+# (anchored); `-` for the three session events.
+# scope: all | child (child = only in a session started with --actors-id).
+# command: run with sh -c, Claude-Code-shaped JSON on stdin.
+PreToolUse	bash	all	$HOME/.claude/hooks/block-owed-verification.sh
+PreToolUse	bash	all	rtk hook claude
+PreToolUse	read|bash	all	$HOME/.local/bin/jcodemunch-mcp hook-pretooluse
+PostToolUse	edit|write	all	$HOME/.local/bin/jcodemunch-mcp hook-posttooluse
+PostToolUse	edit|write	child	python3 $HOME/.claude/hooks/wip-snapshot.py
+# Not shipped, on purpose (the bridge still supports both events):
+#   SessionStart jcodemunch hook-sessionstart -- its snapshot comes from ONE machine-wide journal
+#     (~/.code-index/_session_live.json) with no owner or age check; measured injecting another
+#     repo's three-day-old focus files. pi's own compaction summary already lists read/modified files.
+#   PreCompact jcodemunch hook-precompact -- only registers a Claude transcript path, which pi has none of.
+SubagentStart	-	child	$HOME/.local/bin/jcodemunch-mcp hook-subagent-start

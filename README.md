@@ -33,7 +33,7 @@ Measured groundwork: [`docs/2026-11-12-spike-findings.md`](docs/2026-11-12-spike
 
 ## Verifying
 
-- `bash test/smoke.sh --offline` — 16 checks, no API calls, gates every change. One of
+- `bash test/smoke.sh --offline` — 17 checks, no API calls, gates every change. One of
   them, `test/unit/compose.test.sh`, walks `docs/HUB.md`'s whole Dispatching procedure
   end to end against the real binaries with a stub in place of `pi`/`claude`; it is the
   check that fails if the pieces stop fitting together.

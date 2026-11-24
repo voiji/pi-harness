@@ -36,6 +36,22 @@ HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "lane: not in a git repo" >&2; exit 1; }
 PARENT="$(dirname "$ROOT")"; REPO="$(basename "$ROOT")"
+# Tell jcodemunch about a worktree this kit made or removed. Best-effort: an
+# explicit path (so a HOME-redirected test fixture never reaches the real
+# manifest), silent when absent, backgrounded and never able to fail lane.
+# `create` with worktreePath only records the manifest. `remove` also runs
+# `git worktree remove` and `branch -D worktree-<name>`: it is called only after
+# lane has removed the worktree itself (so the first is a no-op on a missing
+# path) with a name no real branch has (so the second deletes nothing, and
+# lane/<name> is never touched).
+jcm_event() { # <create|remove> <dir> <name>
+  [ -n "${HOME-}" ] && [ -z "${PI_HARNESS_SKIP_JCM-}" ] || return 0
+  local jcm="${HOME-}/.local/bin/jcodemunch-mcp"
+  [ -x "$jcm" ] || return 0
+  ( printf '{"cwd":"%s","name":"%s","worktreePath":"%s"}' "$ROOT" "pi-harness-lane-$3" "$2" |
+      "$jcm" hook-event "$1" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+  return 0
+}
 lane_dir() { printf '%s/%s-%s\n' "$PARENT" "$REPO" "${1-}"; }
 
 cmd_new() { # <name> <account> [base]
@@ -51,6 +67,7 @@ cmd_new() { # <name> <account> [base]
   # Base on HEAD, not main: pdfleap put five lanes five merged PRs behind by
   # defaulting to main, producing conflicts that read as deliberate reverts.
   git worktree add -b "lane/$name" "$dir" "$base" >/dev/null || exit 1
+  jcm_event create "$dir" "$name"
   local excl; excl="$(git -C "$dir" rev-parse --git-path info/exclude)"
   mkdir -p "$(dirname "$excl")"
   grep -qxF '.lane-env' "$excl" 2>/dev/null || echo '.lane-env' >> "$excl"
@@ -107,6 +124,7 @@ cmd_rm() { # <name>
     exit 1
   fi
   git worktree remove "$dir" || exit 1
+  jcm_event remove "$dir" "$name"
   # Delete the branch too. Without this, `lane rm alpha` left `lane/alpha`
   # behind and `lane new alpha` later died with "a branch named 'lane/alpha'
   # already exists" -- and because the worktree was gone, `lane list` could

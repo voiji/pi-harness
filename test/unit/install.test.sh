@@ -7,7 +7,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 FIXHOME="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"; export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
-mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude/skills/graphify"
+mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude/skills/graphify" "$FIXHOME/.claude/skills/earn-the-green"
 # Item 4: values deliberately differ from EVERY default install.sh would
 # set (maxSessions defaults to 3, idleMinutes to 20) -- a mutation that
 # discards what it read and writes only the defaults back previously
@@ -46,6 +46,12 @@ assert_eq "$(setting defaultProvider)/$(setting defaultModel)" "claude-sdk/claud
 # Goes red when: the guard stops being installed where pi auto-loads it.
 assert_eq "$(readlink "$PI_HARNESS_TEST_AGENT_DIR/extensions/pi-harness-spawn-guard.ts")" \
   "$ROOT/extensions/spawn-guard.ts" "install links the spawn guard into the agent dir's extensions"
+assert_eq "$(readlink "$PI_HARNESS_TEST_AGENT_DIR/extensions/pi-harness-cc-hooks.ts")" \
+  "$ROOT/extensions/cc-hooks.ts" "install links the Claude Code hook bridge into the agent dir's extensions"
+assert_eq "$([ -L "$PI_HARNESS_TEST_AGENT_DIR/skills/earn-the-green" ] && echo yes || echo no)" "yes" \
+  "install symlinks a Claude-only skill that exists (earn-the-green)"
+assert_eq "$([ -e "$PI_HARNESS_TEST_AGENT_DIR/skills/latent-affordances" ] || [ -L "$PI_HARNESS_TEST_AGENT_DIR/skills/latent-affordances" ] && echo yes || echo no)" "no" \
+  "install links no skill whose source directory is absent (latent-affordances)"
 
 # An owner's own choice survives, along with every other key. The values
 # differ from what install would write, so survival is not a coincidence.

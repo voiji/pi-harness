@@ -237,4 +237,33 @@ mkdir -p "$REPO/lanes"; printf 'x\tGREEN\t1 of 1\tr\tm\twork\n' > "$REPO/lanes/x
 assert_eq "$(git -C "$REPO" status --porcelain)" "" \
   "a repo with a lanes/ directory full of kit bookkeeping still reads as clean"
 
+# jcodemunch worktree manifest: stub binary at the explicit $HOME path. Called
+# on create (with the lane dir) and on remove (after the worktree is gone, with
+# a name that matches no branch); absent binary and SKIP never change lane's result.
+mkdir -p "$HOME/.local/bin"
+JLOG="$FIX/jcm.log"
+printf '#!/bin/sh\necho "$@ $(cat)" >> "%s"\n' "$JLOG" > "$HOME/.local/bin/jcodemunch-mcp"; chmod +x "$HOME/.local/bin/jcodemunch-mcp"
+waitlog() { local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do grep -q "$1" "$JLOG" 2>/dev/null && return; sleep 0.1; done; }
+OUTJ="$(cd "$REPO" && bash "$ROOT/bin/lane" new jcm work 2>&1)"; RCJ=$?
+waitlog "hook-event create"
+assert_status 0 "$RCJ" "lane new with the jcodemunch stub exits 0"
+assert_eq "$(grep -c 'hook-event create' "$JLOG")" "1" "lane new records the worktree with jcodemunch-mcp hook-event create"
+assert_eq "$(grep -c "\"worktreePath\":\"[^\"]*/proj-jcm\"" "$JLOG")" "1" "...naming the lane dir as worktreePath"
+assert_eq "$(printf '%s' "$OUTJ" | grep -c 'hook-event\|worktreePath')" "0" "the hook's output never reaches lane's output"
+( cd "$REPO" && bash "$ROOT/bin/lane" rm jcm >/dev/null 2>&1 ); RCR=$?
+waitlog "hook-event remove"
+assert_status 0 "$RCR" "lane rm with the stub exits 0"
+assert_eq "$(grep -c 'hook-event remove' "$JLOG")" "1" "lane rm records the removal"
+assert_eq "$(grep 'hook-event remove' "$JLOG" | grep -c 'name":"pi-harness-lane-jcm')" "1" "...with a name no real branch carries, so jcodemunch deletes no lane/ branch"
+: > "$JLOG"
+( cd "$REPO" && PI_HARNESS_SKIP_JCM=1 bash "$ROOT/bin/lane" new jcm2 work >/dev/null 2>&1 ); sleep 0.5
+assert_eq "$(wc -l < "$JLOG" | tr -d ' ')" "0" "PI_HARNESS_SKIP_JCM=1 never calls jcodemunch-mcp"
+( cd "$REPO" && bash "$ROOT/bin/lane" rm jcm2 >/dev/null 2>&1 )
+rm -f "$HOME/.local/bin/jcodemunch-mcp"
+( cd "$REPO" && bash "$ROOT/bin/lane" new jcm3 work >/dev/null 2>&1 ); assert_status 0 $? "lane new succeeds with no jcodemunch-mcp installed"
+( cd "$REPO" && bash "$ROOT/bin/lane" rm jcm3 >/dev/null 2>&1 ); assert_status 0 $? "lane rm succeeds with no jcodemunch-mcp installed"
+printf '#!/bin/sh\nexit 7\n' > "$HOME/.local/bin/jcodemunch-mcp"; chmod +x "$HOME/.local/bin/jcodemunch-mcp"
+( cd "$REPO" && bash "$ROOT/bin/lane" new jcm4 work >/dev/null 2>&1 ); assert_status 0 $? "lane new succeeds when jcodemunch-mcp fails"
+( cd "$REPO" && bash "$ROOT/bin/lane" rm jcm4 >/dev/null 2>&1 ); assert_status 0 $? "lane rm succeeds when jcodemunch-mcp fails"
+
 assert_summary

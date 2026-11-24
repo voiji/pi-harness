@@ -64,6 +64,9 @@ run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.t
 # Goes red when: the spawn guard lets through a spawn with no model, no
 # thinking level, or a non-claude-sdk model -- or refuses a well-formed one.
 run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guard.test.sh"
+# Goes red when: the Claude Code hook bridge stops blocking on exit 2 / deny,
+# stops appending additionalContext, mis-maps a tool, or fails closed on a hook bug.
+run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.test.sh"
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --

@@ -83,8 +83,12 @@ link_symlink() { # <target> <dest> <label>
              # already-correct link) is success, never a set -e abort
 }
 
-SRC="${HOME-}/.claude/skills/graphify"
-[ -d "$SRC" ] && link_symlink "$SRC" "$AGENT/skills/graphify" "graphify"
+# Skills that live in Claude Code's own skills dir and are not in ~/.agents/skills
+# (which pi reads by itself). One copy, linked: the two harnesses cannot drift.
+for skill in graphify earn-the-green park-with-a-condition one-fact-one-place latent-affordances; do
+  SRC="${HOME-}/.claude/skills/$skill"
+  [ -d "$SRC" ] && link_symlink "$SRC" "$AGENT/skills/$skill" "$skill"
+done
 
 if [ -z "${PI_HARNESS_SKIP_MCP:-}" ]; then
   pi mcp list 2>/dev/null | grep -q jcodemunch || pi mcp add jcodemunch -- uvx jcodemunch-mcp
@@ -98,6 +102,10 @@ link_symlink "$ROOT/policy/APPEND_SYSTEM.md" "$AGENT/APPEND_SYSTEM.md" "APPEND_S
 # refused wherever it is attempted. See extensions/spawn-guard.ts.
 mkdir -p "$AGENT/extensions"
 link_symlink "$ROOT/extensions/spawn-guard.ts" "$AGENT/extensions/pi-harness-spawn-guard.ts" "spawn guard extension"
+# The Claude Code hook bridge: runs the hook commands in policy/cc-hooks.tsv
+# (owed-verification block, jCodeMunch steering and reindex, child edit
+# snapshots) on pi's tool events. See extensions/cc-hooks.ts.
+link_symlink "$ROOT/extensions/cc-hooks.ts" "$AGENT/extensions/pi-harness-cc-hooks.ts" "Claude Code hook bridge extension"
 
 # Put the commands on PATH. Without this, install.sh's own closing line tells
 # the operator to run a command that does not exist -- flagged in review and
