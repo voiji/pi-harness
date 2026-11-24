@@ -24,7 +24,9 @@ Built in three sub-projects:
    Spec: [`docs/specs/2026-11-19-beads-record-design.md`](docs/specs/2026-11-19-beads-record-design.md)
 
 5. **Model routing** — one table, `policy/spawn-tiers.tsv`, maps a task's
-   shape to a model and a thinking level. `bin/dispatch` routes lanes by it,
+   shape to a model and a thinking level. `bin/dispatch` routes lanes by it
+   unless the brief overrides its row with a reason (`bin/lanes routes`
+   scores the two against each other),
    every session's policy restates it, and `extensions/spawn-guard.ts`
    refuses a `spawn` that names neither. `install.sh` also gives pi a Claude
    startup model (`PI_HARNESS_DEFAULT_MODEL`, default

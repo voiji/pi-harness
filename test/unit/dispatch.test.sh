@@ -180,6 +180,38 @@ DEEP_ARGS="$(dispatch_spawn_args "$FIX/deep.brief.md" "$FIX/proj-auth" "$ISSUE")
 assert_eq "$(cut -f2,3 <<<"$DEEP_ARGS" | tr '\t' ' ')" "claude-sdk/claude-opus-5-5 high" \
   "a deep brief WITH a reason dispatches on opus at high"
 
+# --- the override: the planner may out-vote the table, with a reason ---
+# Goes red when Model/Thinking in a brief are ignored, when half an override
+# or a reasonless one dispatches, or when an override escapes the provider,
+# the level list, or the tracer refusal.
+assert_eq "$(dispatch_route "$brief" | tr '\t' ' ')" "claude-sdk/claude-sonnet-5-5 medium tier:feature" \
+  "a brief with no override routes by its tier, and says so"
+ov="$FIX/ov.brief.md"
+{ cat "$brief"; printf '%s\n' '- Model: claude-sdk/claude-haiku-5-5' '- Thinking: medium'; } > "$ov"
+dispatch_route "$ov" >/dev/null 2>&1
+assert_status 2 $? "an override with no Model reason is refused"
+printf '%s\n' '- Model reason: <why>' >> "$ov"
+dispatch_route "$ov" >/dev/null 2>&1
+assert_status 2 $? "an override whose Model reason is still a placeholder is refused"
+sed -i.bak 's/^- Model reason:.*/- Model reason: one-file rename, but needs care with the regex/' "$ov"
+assert_eq "$(dispatch_route "$ov" | tr '\t' ' ')" "claude-sdk/claude-haiku-5-5 medium override:feature" \
+  "a reasoned override wins over the tier and records the tier it replaced"
+assert_eq "$(dispatch_spawn_args "$ov" "$FIX/proj-auth" "$ISSUE" | cut -f2,3 | tr '\t' ' ')" \
+  "claude-sdk/claude-haiku-5-5 medium" "spawn args carry the override, not the tier's row"
+for bad in 's/^- Thinking:.*//' 's/^- Model:.*//' 's|^- Model:.*|- Model: google/gemini-4-argon|' \
+           's/^- Thinking:.*/- Thinking: ultra/' 's/^- Tier:.*/- Tier: tracer/'; do
+  sed "$bad" "$ov" > "$FIX/ovbad.brief.md"
+  dispatch_spawn_args "$FIX/ovbad.brief.md" "$FIX/proj-auth" "$ISSUE" >/dev/null 2>&1
+  assert_status 2 $? "a broken override ($bad) produces no spawn args"
+done
+{ cat "$brief"; grep -E '^- (Model|Thinking|Model reason):' "$ROOT/policy/BRIEF-TEMPLATE.md"; } > "$FIX/tpl.brief.md"
+assert_eq "$(dispatch_route "$FIX/tpl.brief.md" | cut -f3)" "tier:feature" \
+  "the template's unfilled override lines route by tier, not as a broken override"
+# One fact, two files: the guard and dispatch must accept the same levels.
+assert_eq "$DISPATCH_LEVELS" \
+  "$(sed -nE 's/^export const LEVELS = \[(.*)\];$/\1/p' "$ROOT/extensions/spawn-guard.ts" | tr -d '",')" \
+  "dispatch accepts exactly the thinking levels the spawn guard does"
+
 # an invalid brief never produces spawn args
 sed '/^- Verify:/d' "$brief" > "$FIX/bad.brief.md"
 dispatch_spawn_args "$FIX/bad.brief.md" "$FIX/proj-auth" "$ISSUE" >/dev/null 2>&1
@@ -247,6 +279,13 @@ d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
 print(r.get("assignee",""))')" "d" \
   "the step is assigned to the lane, not to the hub"
 assert_eq "$(beads_round "$DI")" "1" "dispatch stamped round=1"
+# Goes red when the route stops being recorded next to the verdict.
+assert_eq "$(beads_hub show "$DI" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(sum(1 for l in (r.get("notes") or "").splitlines() if l == "DISPATCH round=1 model=claude-sdk/claude-haiku-5-5 thinking=low via=tier:mechanical"))')" "1" \
+  "dispatch noted the round's route on the issue"
+assert_eq "$(beads_red_notes "$DI")" "0" "the route note is not counted as a RED"
 
 # The task string is a POINTER plus the two things a builder cannot derive:
 # which issue is its, and how to talk to the tracker. spawn has no env
@@ -397,6 +436,24 @@ assert_eq "$(beads_issue_status "$CAPOVER")" "open" \
   "...and the step is left UNCLAIMED, not phantom-claimed"
 assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'round 6 of 5')" "1" \
   "...the park message names the cap (6 of 5) on stderr"
+
+# ===== the routing record, end to end: dispatch -> verdict -> tally =====
+# An overridden lane goes RED once, then GREEN. Goes red when a route is not
+# noted, a round is scored against the wrong verdict, or the tally is lost.
+RT="$(beads_hub q "route me")"
+RT_BRIEF="$FIX/rt.brief.md"
+{ sed "s/^- Issue:.*/- Issue: $RT/" "$D_BRIEF"
+  printf '%s\n' '- Model: claude-sdk/route-probe' '- Thinking: minimal' '- Model reason: probing the record'
+} > "$RT_BRIEF"
+for v in RED GREEN; do
+  bash "$ROOT/bin/dispatch" "$RT_BRIEF" "$FIX" "$RT" >/dev/null 2>&1
+  bash "$ROOT/bin/verdict" rt "$RT" "$v" "1 of 2" >/dev/null 2>&1
+done
+assert_eq "$(bash "$ROOT/bin/lanes" routes | grep -F 'route-probe')" \
+  "$(printf 'override:mechanical\tclaude-sdk/route-probe\tminimal\t1\t1\t0\t0')" \
+  "lanes routes scores the override: one round GREEN, one RED, none pending"
+assert_eq "$(bash "$ROOT/bin/lanes" routes | awk -F'\t' '$1=="tier:mechanical" && $4+$5+$6+$7>0' | grep -c .)" "1" \
+  "...and the table-routed dispatches above are tallied on their own row"
 
 unset PI_HARNESS_BEADS_DIR PI_HARNESS_SKIP_HEARTBEAT
 sect_close claim ) > "$SECT_DIR/claim.out" 2>&1 &

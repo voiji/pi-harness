@@ -137,6 +137,14 @@ With no controller running, this is yours.
    | `tracer` | not delegated | you plan it yourself |
 
    Pick the cheapest tier the lane fits. No tier puts a lane on Fable.
+
+   When you judge the tier's row wrong for a lane, override it in the brief
+   with `- Model:`, `- Thinking:` and `- Model reason:` (all three, or it is
+   refused); `Tier:` stays, as the row you replaced. Every dispatch notes
+   `DISPATCH round=N model=... thinking=... via=tier:<t>|override:<t>` on the
+   issue, beside the verdict, and `bin/lanes routes` tallies how each
+   route's rounds ended (green, red, other, pending), so overrides can be
+   scored against the table.
 2. `spawn` with exactly those arguments, verbatim. Never inline a brief's
    text into a task, and never edit the task string -- the absolute paths in
    it are the only ones the builder gets.

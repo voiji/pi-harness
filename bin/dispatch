@@ -33,6 +33,7 @@ LANE="$(basename "$BRIEF" .brief.md)"
 # fail after the claim is starting the lease, which already unclaims.
 brief_validate "$BRIEF" || exit 2
 ARGS="$(dispatch_spawn_args "$BRIEF" "$DIR" "$ISSUE")" || exit 2
+ROUTE="$(dispatch_route "$BRIEF")" || exit 2
 
 # The claim happens HERE, before the spawn the hub performs next. If the
 # builder claimed instead, the hub would keep re-dispatching through pi and
@@ -95,6 +96,12 @@ fi
 beads_hub update "$ISSUE" --status in_progress --assignee "$LANE" \
   --set-metadata "round=$ROUND" >/dev/null || {
   printf 'dispatch: could not claim %s\n' "$ISSUE" >&2; exit 2; }
+
+# The route, noted where the verdict will land, so tier-vs-override outcomes
+# can be counted later. Telemetry: a failed note warns but does not strand a
+# claimed step. Starts "DISPATCH ", so beads_red_notes never counts it.
+beads_hub note "$ISSUE" "DISPATCH round=$ROUND model=$(cut -f1 <<<"$ROUTE") thinking=$(cut -f2 <<<"$ROUTE") via=$(cut -f3 <<<"$ROUTE")" >/dev/null ||
+  printf 'dispatch: could not note the route on %s; this round is missing from the routing record\n' "$ISSUE" >&2
 
 # The lease. Started before the args are printed so that a spawn which never
 # happens leaves a lease that never advances -- `bin/lanes stale` then shows

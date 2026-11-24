@@ -133,6 +133,8 @@ usage: lanes ready                      what is dispatchable now
        lanes gated                      lanes whose audit gate has closed
        lanes stale                      claimed steps whose lease is dead
        lanes progress <molecule>        where one lane stands
+       lanes routes                     how each model route ended, per round:
+                                        via model thinking green red other pending
        lanes audit-assign <gate> <auditor>
                                         hub claims the gate bead for the
                                         auditor, before audit is dispatched
@@ -149,6 +151,7 @@ case "${1-}" in
   ready)    beads_dispatchable ;;
   gated)    beads_gate_ready ;;
   stale)    beads_stale ;;
+  routes)   beads_routes ;;
   progress)
     [ -n "${2-}" ] || usage
     beads_hub mol progress "$2" ;;

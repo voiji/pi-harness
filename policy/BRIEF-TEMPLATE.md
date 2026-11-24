@@ -15,6 +15,9 @@ tests a path that was never relative to it.
 - Objective: <one sentence. What this lane must make true.>
 - Tier: mechanical
 - Tier reason: <only for `Tier: deep`, where it is required: why this lane needs Opus. Delete this line otherwise.>
+- Model: <optional override of the tier's model, `claude-sdk/...`. Needs `Thinking:` and `Model reason:` too. Delete all three lines to route by `Tier:`.>
+- Thinking: <optional override: off|minimal|low|medium|high|xhigh|max.>
+- Model reason: <required with an override: why the tier's row is wrong for this lane.>
 - Files in scope: <explicit paths. This bounds the lane and makes its diff reviewable.>
 - Verify: <exact runnable command. Typecheck plus the tests you touched. Fast.>
 - Report: <ABSOLUTE path, e.g. /abs/path/to/repo/docs/lanes/2026-11-18-auth-report.md>

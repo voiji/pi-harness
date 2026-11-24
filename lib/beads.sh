@@ -165,6 +165,48 @@ except Exception:
   fi
 }
 
+# Scores the override experiment: one row per route, counting how each
+# dispatched round ended. A round is a `DISPATCH ` note (bin/dispatch); it
+# ends at the next verdict note (bin/verdict), or GREEN if the issue then
+# closed GREEN, or is still pending. Reads `bd export` because `bd list
+# --json` carries no notes.
+beads_routes() { # -> <via>\t<model>\t<thinking>\t<green>\t<red>\t<other>\t<pending> per route | 0 ok | 2 parse failure | 3 bd failure
+  local out rc
+  out="$(beads_hub export 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_routes: bd export failed (exit %s)\n' "$rc" >&2
+    return 3
+  fi
+  printf '%s' "$out" | python3 -c '
+import json,sys
+try:
+    tally={}
+    def hit(route,col): tally.setdefault(route,[0,0,0,0])[col]+=1
+    for line in sys.stdin:
+        if not line.strip(): continue
+        r=json.loads(line); cur=None
+        for n in (r.get("notes") or "").splitlines():
+            if n.startswith("DISPATCH "):
+                if cur: hit(cur,3)
+                f=dict(p.split("=",1) for p in n.split()[1:] if "=" in p)
+                cur=(f.get("via","?"),f.get("model","?"),f.get("thinking","?"))
+            elif cur and n.split(" ")[0] in ("RED","PARKED-LIMIT","LOST"):
+                hit(cur,1 if n.startswith("RED ") else 2); cur=None
+        if cur:
+            green=r.get("status")=="closed" and (r.get("close_reason") or "").startswith("GREEN ")
+            hit(cur,0 if green else 3)
+    for route in sorted(tally):
+        print("\t".join(list(route)+[str(c) for c in tally[route]]))
+except Exception:
+    sys.exit(2)
+'
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'beads_routes: could not parse bd export output (exit %s)\n' "$rc" >&2
+    return "$rc"
+  fi
+}
+
 beads_dispatchable() { # -> <id>\t<title> per dispatchable step | 0 ok | 2 parse failure | 3 bd failure
   local out rc
   out="$(beads_hub ready --json 2>/dev/null)"; rc=$?

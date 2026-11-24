@@ -43,6 +43,9 @@ both is refused. Use the cheapest row that fits:
   its task. Do not redo a failed child's work yourself on your own model.
 - Only `claude-sdk/` models. Never `fast`.
 - A lane's model and thinking come from `bin/dispatch`; pass them verbatim.
+  When you write a brief and judge its tier's row wrong for the lane,
+  override it there (`Model:`, `Thinking:`, `Model reason:`), never in the
+  spawn call; `bin/lanes routes` scores overrides against the table.
 - The root orchestrator runs on Fable and the table governs children only.
 
 ## Issues and memory

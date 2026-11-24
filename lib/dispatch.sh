@@ -36,6 +36,51 @@ dispatch_tier_field() { # <tier> <column-number> -> value | 2
 dispatch_model_for_tier()    { dispatch_tier_field "${1-}" 2; } # <tier> -> model | 2
 dispatch_thinking_for_tier() { dispatch_tier_field "${1-}" 3; } # <tier> -> thinking level | 2
 
+# Kept equal to LEVELS in extensions/spawn-guard.ts (dispatch.test.sh checks).
+DISPATCH_LEVELS='off minimal low medium high xhigh max'
+
+# The tier table is the default; a brief may OVERRIDE it with `- Model:` and
+# `- Thinking:` when the planner judges the table's row wrong for this lane.
+# An override is an experiment being measured (bin/dispatch notes every
+# route on the issue, next to the verdict), so it must say why: the planner
+# sees a cheap model fail but never sees overspend, and a required reason is
+# the only friction against drifting upward.
+dispatch_route() { # <brief> -> model<TAB>thinking<TAB>via | 2
+  local brief="${1-}" tier model thinking why w ok=0
+  tier="$(brief_tier "$brief")" || return 2
+  model="$(brief_field "$brief" Model)"; thinking="$(brief_field "$brief" Thinking)"
+  # An unfilled template line is no override, as a leftover Tier reason is no reason.
+  brief_is_placeholder "$model" && model=''
+  brief_is_placeholder "$thinking" && thinking=''
+  if [ -z "$model$thinking" ]; then
+    model="$(dispatch_model_for_tier "$tier")" || return 2
+    thinking="$(dispatch_thinking_for_tier "$tier")" || return 2
+    # "No builder on Opus without an explicit note in the brief" was a rule in
+    # the spec and nothing in the code. The deep tier is the only way the
+    # TABLE reaches Opus, so the note is required here, where it cannot be skipped.
+    if [ "$tier" = deep ]; then
+      why="$(brief_field "$brief" 'Tier reason')" && ! brief_is_placeholder "$why" || {
+        printf 'dispatch: tier "deep" needs a filled-in "- Tier reason:" line in the brief\n' >&2; return 2; }
+    fi
+    printf '%s\t%s\ttier:%s\n' "$model" "$thinking" "$tier"
+    return 0
+  fi
+  # Runs for its refusal only: an override must not delegate a tracer lane.
+  dispatch_model_for_tier "$tier" >/dev/null || return 2
+  [ -n "$model" ] && [ -n "$thinking" ] || {
+    printf 'dispatch: an override needs BOTH "- Model:" and "- Thinking:" in the brief\n' >&2; return 2; }
+  case "$model" in
+    claude-sdk/?*) ;;
+    *) printf 'dispatch: override model %q is not a claude-sdk/* model\n' "$model" >&2; return 2 ;;
+  esac
+  for w in $DISPATCH_LEVELS; do [ "$thinking" = "$w" ] && ok=1; done
+  [ "$ok" = 1 ] || {
+    printf 'dispatch: override thinking %q is not one of: %s\n' "$thinking" "$DISPATCH_LEVELS" >&2; return 2; }
+  why="$(brief_field "$brief" 'Model reason')" && ! brief_is_placeholder "$why" || {
+    printf 'dispatch: an override needs a filled-in "- Model reason:" line in the brief\n' >&2; return 2; }
+  printf '%s\t%s\toverride:%s\n' "$model" "$thinking" "$tier"
+}
+
 # A model auditing its own work is the main way a green goes unearned, so the
 # auditor is always the OTHER tier. Deterministic, so a rerun audits the same way.
 #
@@ -60,19 +105,11 @@ dispatch_audit_model() { # <builder-model> -> a different model
 }
 
 dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>thinking<TAB>cwd<TAB>task | 2
-  local brief="${1-}" dir="${2-}" issue="${3-}" tier model thinking lane absbrief report why
+  local brief="${1-}" dir="${2-}" issue="${3-}" route model thinking lane absbrief report
   brief_validate "$brief" || return 2
   [ -n "$issue" ] || { printf 'dispatch: no issue id given\n' >&2; return 2; }
-  tier="$(brief_tier "$brief")" || return 2
-  model="$(dispatch_model_for_tier "$tier")" || return 2
-  thinking="$(dispatch_thinking_for_tier "$tier")" || return 2
-  # "No builder on Opus without an explicit note in the brief" was a rule in
-  # the spec and nothing in the code. The deep tier is the only way a lane
-  # reaches Opus, so the note is required here, where it cannot be skipped.
-  if [ "$tier" = deep ]; then
-    why="$(brief_field "$brief" 'Tier reason')" && ! brief_is_placeholder "$why" || {
-      printf 'dispatch: tier "deep" needs a filled-in "- Tier reason:" line in the brief\n' >&2; return 2; }
-  fi
+  route="$(dispatch_route "$brief")" || return 2
+  model="$(cut -f1 <<<"$route")"; thinking="$(cut -f2 <<<"$route")"
   lane="$(basename "$brief" .brief.md)"
   report="$(brief_field "$brief" Report)" || return 2
   # The brief path is made ABSOLUTE here, and this is the whole fix for the
