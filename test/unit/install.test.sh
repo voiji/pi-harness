@@ -248,7 +248,7 @@ assert_eq "$(PI_HARNESS_BIN_DIR="$BIN_FIX" "$BIN_FIX/pi-acct" status 2>&1 | head
 
 # --- Critical 2: EVERY command the docs name must be installed ---
 # Only pi-acct was linked, so `bin/lane new auth work` -- step 1 of HUB.md's
-# Dispatching procedure -- exited 127 and the documented workflow could not
+# Preparing and Dispatch procedure -- exited 127 and the documented workflow could not
 # run. Assert each of the four, individually, both as a link into THIS
 # checkout and as something that actually executes through that link.
 for cmd in pi-acct lane lanes dispatch; do

@@ -138,7 +138,7 @@ link_symlink "$ROOT/extensions/cc-hooks.ts" "$AGENT/extensions/pi-harness-cc-hoo
 # shipped anyway, which is how it reached a real terminal. It then shipped
 # AGAIN, three times over, in the sub-project that added lane/board/dispatch:
 # only pi-acct was linked here, so `bash bin/lane new auth work` -- step 1 of
-# docs/HUB.md's Dispatching procedure -- exited 127 and the documented
+# docs/HUB.md's Preparing and Dispatch procedure -- exited 127 and the documented
 # workflow did not run at all. Every command the docs name is linked here.
 # BIN_DIR is overridable so the suite can point it at a fixture.
 PI_HARNESS_COMMANDS='pi-acct lane dispatch parked verdict heartbeat lanes'

@@ -169,6 +169,36 @@ it during a long test run. The hub calls `bin/dispatch` (which takes the
 lease automatically) and, once a report arrives, `bin/heartbeat stop <issue>`.
 The builder never calls `bin/heartbeat` itself.
 
+## When a lane ends
+
+`lane rm <name> [project-issue]` hands the lane's files to the orchestrated
+repo before it removes anything. If `<repo>/.pi/lane-done.sh` is
+executable it is run from the repo root as
+
+```
+.pi/lane-done.sh <name> <project-issue or ""> <absolute file>...
+```
+
+with the lane's brief, report, audit task and audit. Each repo archives in
+its own layout; the kit never moves or deletes a lane file itself.
+
+- **Pass the project issue when a lane had fix rounds.** Fix rounds are
+  separate molecules sharing one worktree, so their files are found
+  through the `project_issue` you stamped on each build step, not by the
+  worktree's name. Without it only `<repo>/lanes/<name>.*` is passed.
+- **A failing hook removes nothing.** The lane and its files stay, so run
+  `lane rm` again once the hook is fixed.
+- **No hook:** `lane rm` lists the files it is leaving behind and carries
+  on. A hook that is present but not executable is warned about and
+  skipped.
+- **It refuses, removing nothing,** when a listed file sits inside the
+  lane's own worktree (it would be deleted with it), is a symlink, or
+  comes from a stamp that is not `<stem>.brief.md`.
+
+Not covered, parked as ph-xkfp: a stamp typed in different letter case
+from the path on disk on a case-insensitive volume, and a stem beginning
+with a dot.
+
 ## The audit gate
 
 1. The builder closes `build`, then `verify`, each through `bin/verdict`.

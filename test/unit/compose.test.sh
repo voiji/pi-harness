@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# THE COMPOSITION TEST. Walks docs/HUB.md's documented Dispatching procedure
+# THE COMPOSITION TEST. Walks docs/HUB.md's documented Preparing and Dispatch procedure
 # end to end, in a mktemp fixture, using the REAL binaries through the
 # symlinks install.sh makes -- with a stub standing in for any real pi/claude
 # invocation, so this is offline and hermetic.
