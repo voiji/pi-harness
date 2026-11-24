@@ -34,7 +34,9 @@ file could be.
 
 ## What you write
 
-One brief per lane, from `policy/BRIEF-TEMPLATE.md`. Every field is
+One brief per **dispatched step**, from `policy/BRIEF-TEMPLATE.md` -- its
+`Issue:` field names a step, not a lane, so a lane's build step and its
+audit step each get their own. Every field is
 required, and `brief_validate` refuses any field still holding a `<...>`
 placeholder -- so the template as shipped does not validate, on purpose.
 "Files in scope" bounds the lane; "Do not run" names the global gate.
@@ -53,11 +55,33 @@ without it a builder-side `bd` would discover a database by walking up from
 its own cwd and could write this harness's state into the project it is
 building.
 
-## Dispatching
+## Preparing and dispatching: two jobs
+
+Getting a step to a builder is two jobs, and they are kept apart because
+they have different owners once the workspace controller exists
+(`docs/specs/2026-11-24-workspace-design.md` §4.4.1):
+
+- **Preparing** is judgement: deciding a lane exists, writing its brief,
+  creating its worktree and pouring its steps. It is always yours.
+- **Dispatch** is mechanics: claim, round, lease, spawn, heartbeat. It is
+  yours **only while no controller is running** -- which, until the
+  controller is built, is always.
+
+When a controller is running, you prepare and stop there. The controller
+dispatches every prepared step, `bin/dispatch` refuses a caller that is
+not the controller, and the same goes for "The audit gate" steps 3 and 4
+below. You are woken by an event when something needs a decision; ending
+your turn is no longer what schedules the next step.
+
+## Preparing
+
+These three steps are due to become one command, `bin/prepare <project>
+<lane> <account> <brief>`, so that the pour and the stamp cannot be left
+half-done. It does not exist yet; until it does, do them by hand.
 
 1. `bin/lane new <name> <account>` -- creates the worktree and pins the
    account. **Keep the `dir` it prints**: that absolute path is the lane's
-   cwd, and step 4 needs it.
+   cwd, and Dispatch step 1 needs it.
 2. Pour the lane and keep its ids. Your own cwd is the **orchestrated**
    repo, not this kit -- every `bd` call you make, same as every one a
    builder makes, needs `-C <absolute kit root>` or it walks up from where
@@ -80,7 +104,15 @@ building.
    stamp it rather than putting it in the formula.
 3. Write `lanes/<name>.brief.md`, filling in every placeholder. `Report:` is
    absolute; `Issue:` is the step id from step 2.
-4. `bin/dispatch lanes/<name>.brief.md <the absolute dir from step 1> <the step id>`
+
+A step that is ready but has no brief, no worktree or no stamped paths is
+not dispatchable, by you or by a controller.
+
+## Dispatch
+
+With no controller running, this is yours.
+
+1. `bin/dispatch lanes/<name>.brief.md <the absolute dir from Preparing step 1> <the step id>`
    -- **claims the step, stamps the round, takes the lease**, then prints
    the spawn arguments. If it refuses, do not spawn: a refusal means the
    step already has a builder.
@@ -105,11 +137,11 @@ building.
    | `tracer` | not delegated | you plan it yourself |
 
    Pick the cheapest tier the lane fits. No tier puts a lane on Fable.
-5. `spawn` with exactly those arguments, verbatim. Never inline a brief's
+2. `spawn` with exactly those arguments, verbatim. Never inline a brief's
    text into a task, and never edit the task string -- the absolute paths in
    it are the only ones the builder gets.
-6. End your turn. Reports arrive on their own; `pi-actors` wakes you.
-7. When the lane reports, `bin/heartbeat stop <step>`.
+3. End your turn. Reports arrive on their own; `pi-actors` wakes you.
+4. When the lane reports, `bin/heartbeat stop <step>`.
 
 The builder's side of this contract is in `policy/BRIEF-TEMPLATE.md`: it
 ends by closing through
@@ -143,7 +175,9 @@ The builder never calls `bin/heartbeat` itself.
    Dependency order is enforced by `bd`, not by trust.
 2. The gate still blocks `audit`, so the lane does not appear in
    `bin/lanes gated` yet.
-3. **Before dispatching the auditor, claim the gate for them:**
+3. **Before dispatching the auditor, claim the gate for them** (this step
+   and the next are dispatch: yours with no controller running, the
+   controller's otherwise):
 
    ```
    bin/lanes audit-assign <gate id> <auditor actor>
@@ -193,7 +227,7 @@ The builder never calls `bin/heartbeat` itself.
    decision, not an oversight.
 
 (The round cap belongs to `bin/dispatch`, not to this gate -- see
-Dispatching step 4 above. It is listed there because the hub stamps it at
+Dispatch step 1 above. It is listed there because the hub stamps it at
 dispatch time, before any gate exists for the lane.)
 
 ## The gate is not a security boundary

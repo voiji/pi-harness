@@ -364,10 +364,14 @@ assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
 # 17. Following ruling 24's precedent: this count is intentionally
 # hardcoded, not floored -- a future legitimate park/unpark SHOULD redden
 # this row as a signal to update it deliberately, not slide past silently.
+#
+# 2026-11-24: 17 - 2 = 15. ph-96i was undeferred on the owner's instruction
+# (delivered with ph-99z), and ph-2q3 was closed as obsolete, its condition
+# met by bin/board's retirement.
 KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
 assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
-assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "17" \
-  "the kit holds exactly 17 parked items (15 ported + 2 from this fix wave's review)"
+assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "15" \
+  "the kit holds exactly 15 parked items (15 ported + 2 from the fix wave's review - 2 on 2026-11-24)"
 
 # ===== the hub's context carries the record =====
 # The orchestrator's context is the bottleneck, so ~1.4k tokens of prime is a

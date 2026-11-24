@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# SPIKE (workspace spec S3, route B): a Gas City exec beads provider that
+# keeps every scope's beads in ONE bd database -- the kit's -- instead of a
+# store per rig. Protocol: docs.gascity.com/reference/exec-beads-provider.
+#
+# A scope (city or rig) is told apart by the `project` metadata key, the
+# key the workspace spec already plans (§4.2), not by an id prefix.
+#
+# shortcut: `list` rows carry no `needs`/`parent_id` (bd list omits them),
+# upgrade if the probe shows Gas City reads them from list output.
+set -uo pipefail
+
+KIT="${KIT_BD_ROOT:?KIT_BD_ROOT must be the absolute root holding .beads}"
+LOG="${KIT_BD_LOG:-/dev/null}"
+project="${GC_RIG:-hq}"
+op="${1:?usage: gc-beads-kit <operation> [args...]}"
+shift
+start=$(date +%s)
+
+# One bd call, retried on a lock failure (spec fact 20: the lock is non-blocking).
+kbd() {
+  local n=0 out rc
+  while :; do
+    out=$(bd -C "$KIT" --actor "${actor:-gc}" "$@" 2>"$TMPDIR/gbk.$$.err"); rc=$?
+    [ $rc -eq 0 ] && { printf '%s' "$out"; rm -f "$TMPDIR/gbk.$$.err"; return 0; }
+    if grep -qi 'lock' "$TMPDIR/gbk.$$.err" && [ $n -lt 5 ]; then n=$((n+1)); sleep 1; continue; fi
+    cat "$TMPDIR/gbk.$$.err" >&2; rm -f "$TMPDIR/gbk.$$.err"; return $rc
+  done
+}
+TMPDIR="${TMPDIR:-/tmp}"
+
+finish() { printf '%s\t%s\t%s\t%s\t%ss\n' "$(date -u +%FT%TZ)" "$project" "$op" "$1" "$(( $(date +%s) - start ))" >>"$LOG"; exit "$1"; }
+
+# bd --json rows -> the Gas City wire shape.
+TO_GC='def gc: {
+  id, title, status: (if .status == "open" or .status == "in_progress" or .status == "closed" then .status else "open" end),
+  type: (.issue_type // "task"), priority, created_at, updated_at,
+  assignee: (.assignee // ""), from: (.created_by // ""),
+  parent_id: (.parent // ""), ref: (.external_ref // ""),
+  needs: [(.dependencies // [])[] | select(.dependency_type == "blocks") | .id],
+  description: (.description // ""), labels: (.labels // []),
+  metadata: ((.metadata // {}) | del(.project)),
+  ephemeral: (.ephemeral // false), no_history: (.no_history // false)
+} + (if .defer_until then {defer_until} else {} end)
+  + (if .close_reason then {close_reason} else {} end);'
+
+ALL=(--json --flat --limit 0 --all --include-ephemeral --include-gates --include-infra --metadata-field "project=$project")
+
+case "$op" in
+  create)
+    in=$(cat)
+    actor=$(jq -r '.from // "" | if . == "" then "gc" else . end' <<<"$in")
+    args=(create --json -t "$(jq -r '.type // "task"' <<<"$in")"
+          --metadata "$(jq -c --arg p "$project" '(.metadata // {}) + {project: $p}' <<<"$in")")
+    for f in description:-d assignee:-a parent_id:--parent ref:--external-ref defer_until:--defer; do
+      v=$(jq -r --arg k "${f%%:*}" '.[$k] // empty' <<<"$in"); [ -n "$v" ] && args+=("${f#*:}" "$v")
+    done
+    v=$(jq -r '.priority // empty' <<<"$in"); [ -n "$v" ] && args+=(-p "$v")
+    v=$(jq -r '.labels // [] | join(",")' <<<"$in"); [ -n "$v" ] && args+=(-l "$v")
+    v=$(jq -r '.needs // [] | join(",")' <<<"$in"); [ -n "$v" ] && args+=(--deps "$v")
+    [ "$(jq -r '.ephemeral // false' <<<"$in")" = true ] && args+=(--ephemeral)
+    [ "$(jq -r '.no_history // false' <<<"$in")" = true ] && args+=(--no-history)
+    # Gas City routes by id prefix and refuses a bead whose prefix is not the
+    # rig's (measured), so mint the scope's prefix inside the one database.
+    # A child keeps bd's own hierarchical id under its parent.
+    if [ -n "${GC_BEADS_PREFIX:-}" ] && [ -z "$(jq -r '.parent_id // empty' <<<"$in")" ]; then
+      wisp=; [ "$(jq -r '.ephemeral // false' <<<"$in")" = true ] && wisp=wisp-
+      args+=(--id "$GC_BEADS_PREFIX-$wisp$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')" --force)
+    fi
+    args+=("$(jq -r '.title' <<<"$in")")
+    out=$(kbd "${args[@]}") || finish 1
+    id=$(jq -r '.id' <<<"$out")
+    kbd show --json "$id" | jq -c "$TO_GC"' .[0] | gc' || finish 1
+    ;;
+  get)
+    out=$(kbd show --json "$1" 2>/dev/null) || { echo "not found: $1" >&2; finish 1; }
+    jq -c "$TO_GC"' .[0] | gc' <<<"$out"
+    ;;
+  update)
+    id="$1"; in=$(cat); args=(update "$id")
+    for f in title:--title status:-s type:-t priority:-p description:-d assignee:-a; do
+      v=$(jq -r --arg k "${f%%:*}" '.[$k] // empty' <<<"$in"); [ -n "$v" ] && args+=("${f#*:}" "$v")
+    done
+    jq -e 'has("parent_id")' <<<"$in" >/dev/null && args+=(--parent "$(jq -r '.parent_id' <<<"$in")")
+    while IFS= read -r l; do [ -n "$l" ] && args+=(--add-label "$l"); done < <(jq -r '.labels // [] | .[]' <<<"$in")
+    while IFS= read -r l; do [ -n "$l" ] && args+=(--remove-label "$l"); done < <(jq -r '.remove_labels // [] | .[]' <<<"$in")
+    while IFS= read -r kv; do [ -n "$kv" ] && args+=(--set-metadata "$kv"); done \
+      < <(jq -r '.metadata // {} | to_entries[] | "\(.key)=\(.value|tostring)"' <<<"$in")
+    [ ${#args[@]} -gt 2 ] || finish 0
+    kbd "${args[@]}" >/dev/null || finish 1
+    ;;
+  close)
+    out=$(kbd show --json "$1" 2>/dev/null) || { echo "not found: $1" >&2; finish 1; }
+    [ "$(jq -r '.[0].status' <<<"$out")" = closed ] && finish 0
+    reason=$(jq -r '.[0].metadata.close_reason // "closed by gc"' <<<"$out")
+    # Unforced first: the kit's audit gate rests on bd refusing this. A forced
+    # close is counted in the log so the probe can report how many gc needed.
+    if ! kbd close "$1" -r "$reason" >/dev/null 2>&1; then
+      op="close-FORCED"; kbd close "$1" --force -r "$reason" >/dev/null || finish 1
+    fi
+    ;;
+  reopen) kbd reopen "$1" >/dev/null || { echo "not found: $1" >&2; finish 1; } ;;
+  delete) [ "$1" = --force ] && shift; kbd delete --force "$1" >/dev/null || finish 1 ;;
+  list)
+    args=(list "${ALL[@]}")
+    for a in "$@"; do case "$a" in
+      --status=*) args+=(-s "${a#*=}") ;; --assignee=*) args+=(-a "${a#*=}") ;;
+      --type=*) args+=(-t "${a#*=}") ;; --limit=*) ;;
+    esac; done
+    out=$(kbd "${args[@]}") || finish 1
+    jq -c "$TO_GC"' [.[] | gc]' <<<"${out:-[]}"
+    ;;
+  children)
+    out=$(kbd list "${ALL[@]}" --parent "$1") || finish 1
+    jq -c "$TO_GC"' [.[] | gc] | sort_by(.created_at)' <<<"${out:-[]}"
+    ;;
+  list-by-label)
+    out=$(kbd list "${ALL[@]}" -l "$1") || finish 1
+    jq -c "$TO_GC"' [.[] | gc]' <<<"${out:-[]}"
+    ;;
+  ready)
+    args=(ready --json --limit 0 --metadata-field "project=$project")
+    for a in "$@"; do case "$a" in
+      --include-ephemeral) args+=(--include-ephemeral) ;;
+      *) echo "ready: unsupported argument: $a" >&2; finish 1 ;;
+    esac; done
+    out=$(kbd "${args[@]}") || finish 1
+    jq -c "$TO_GC"' [.[] | gc]' <<<"${out:-[]}"
+    ;;
+  set-metadata) kbd update "$1" --set-metadata "$2=$(cat)" >/dev/null || finish 1 ;;
+  dep-add) kbd dep add "$1" "$2" -t "$3" >/dev/null || finish 1 ;;
+  dep-remove) kbd dep remove "$1" "$2" >/dev/null || finish 1 ;;
+  dep-list)
+    dir="${2:-down}"; out=$(kbd dep list "$1" --direction "$dir" --json) || finish 1
+    jq -c --arg id "$1" --arg d "$dir" '[.[]? | if $d == "down"
+      then {issue_id: $id, depends_on_id: .id, type: .dependency_type}
+      else {issue_id: .id, depends_on_id: $id, type: .dependency_type} end]' <<<"${out:-[]}"
+    ;;
+  *) op="unknown:$op"; finish 2 ;;
+esac
+finish 0
