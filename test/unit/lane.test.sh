@@ -309,7 +309,8 @@ assert_eq "$([ -d "$FIX/proj-dn4" ] && echo yes || echo no)" "no" "...and remova
 # no hook, files exist: one notice
 rm -f "$REPO/.pi/lane-done.sh"; newlane dn5; echo b > "$REPO/lanes/dn5.brief.md"; echo r > "$REPO/lanes/dn5.report.md"
 RMOUT="$(rmlane dn5)"; assert_status 0 $? "rm with no hook and files exits 0"
-assert_eq "$(printf '%s' "$RMOUT" | grep -c '2 lane file(s) left in .*no .pi/lane-done.sh exists')" "1" "no hook plus files prints the notice"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c '2 lane file(s) left in place; no .pi/lane-done.sh exists')" "1" "no hook plus files prints the notice"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c "^ *$REPO_P/lanes/dn5\.\(brief\|report\)\.md\$")" "2" "the notice lists each file, one per line"
 # no hook, no files: byte-for-byte the old output
 newlane dn6
 assert_eq "$(rmlane dn6)" "removed lane dn6" "no hook and no files: output is exactly as before"
@@ -332,6 +333,39 @@ assert_eq "$(sed -n 2p "$HOOKLOG")" "rg-76c" "the hook receives the project issu
 assert_eq "$(tail -n +3 "$HOOKLOG" | sed "s|$REPO/lanes/||" | tr '\n' ' ')" \
   "bg-fix.audit.md bg-fix.brief.md bg-fix.report.md bg.brief.md bg.report.md " \
   "both rounds' files are passed, and a similarly named other lane's are not"
+
+# files from two directories reach the hook
+mkdir -p "$FIX/other/lanes"
+mkstep two1 rg-two "$REPO/lanes/tw.brief.md"; mkstep two2 rg-two "$FIX/other/lanes/tw-fix.brief.md"
+echo x > "$REPO/lanes/tw.brief.md"; echo x > "$FIX/other/lanes/tw-fix.brief.md"; echo x > "$FIX/other/lanes/tw-fix.report.md"
+newlane tw; RMOUT="$(rmlane tw rg-two)"; assert_status 0 $? "rm with steps in two directories exits 0"
+assert_eq "$(tail -n +3 "$HOOKLOG" | wc -l | tr -d ' ')" "3" "files from both directories reach the hook"
+# no hook: the notice names the real directory's files
+rm -f "$REPO/.pi/lane-done.sh"; echo x > "$FIX/other/lanes/tw-fix.brief.md"; newlane tw2
+mkstep two3 rg-two2 "$FIX/other/lanes/tw-fix.brief.md"
+RMOUT="$(rmlane tw2 rg-two2)"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c "$FIX/other/lanes/tw-fix.brief.md")" "1" "the no-hook notice names a file outside <repo>/lanes"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c '<repo>\|/lanes/;')" "0" "the notice does not claim a directory"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "%s"\n' "$HOOKLOG" > "$REPO/.pi/lane-done.sh"; chmod +x "$REPO/.pi/lane-done.sh"
+
+# A6: a stamped file inside the lane's own worktree is refused before the hook
+rm -f "$HOOKLOG"; newlane wt1; mkdir -p "$FIX/proj-wt1/lanes"; echo b > "$FIX/proj-wt1/lanes/wt1.brief.md"
+mkstep wt rg-wt "$FIX/proj-wt1/lanes/wt1.brief.md"
+RMOUT="$(rmlane wt1 rg-wt)"; assert_status 1 $? "a lane file inside the worktree makes rm exit non-zero"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c "deleted with it.*\|proj-wt1/lanes/wt1.brief.md")" "2" "the refusal names the file and the reason"
+assert_eq "$([ -f "$FIX/proj-wt1/lanes/wt1.brief.md" ] && echo yes || echo no)" "yes" "the in-worktree file is kept"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run on refusal"
+# a symlinked path to the same directory does not slip past
+ln -s "$FIX/proj-wt1" "$FIX/wtlink"
+mkstep wt2 rg-wt2 "$FIX/wtlink/lanes/wt1.brief.md"
+RMOUT="$(rmlane wt1 rg-wt2)"; assert_status 1 $? "a symlinked path into the worktree is refused too"
+rm -f "$FIX/wtlink"
+
+# a stamp that is not *.brief.md is refused, not skipped
+mkstep odd rg-odd "$FIX/other/lanes/notes.md"; newlane odd1
+RMOUT="$(rmlane odd1 rg-odd)"; assert_status 1 $? "a non-.brief.md stamp makes rm exit non-zero"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'notes.md')" "1" "the offending stamp is named"
+assert_eq "$([ -d "$FIX/proj-odd1" ] && echo yes || echo no)" "yes" "a bad stamp removes nothing"
 
 # a bd failure fails rm loudly and removes nothing
 newlane bgfail

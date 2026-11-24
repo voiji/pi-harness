@@ -129,10 +129,14 @@ lane_files() { # <name> <project-issue>
   briefs="$(beads_project_briefs "$pi")" || return 1
   while IFS= read -r b; do
     [ -n "$b" ] || continue
+    case "$b" in *.brief.md) ;; *)
+      printf 'lane: stamped brief %s does not end in .brief.md; cannot derive the lane files\n' "$b" >&2
+      return 1 ;; esac
     d="$(dirname "$b")"; stem="$(basename "$b")"; stem="${stem%.brief.md}"
     for f in "$d/$stem".*; do [ -e "$f" ] && printf '%s\n' "$f"; done
+    :
   done <<<"$briefs" | sort -u
-  return 0
+  return "${PIPESTATUS[0]}"
 }
 
 cmd_rm() { # <name> [project-issue]
@@ -152,6 +156,17 @@ cmd_rm() { # <name> [project-issue]
     printf 'lane: could not list the files of lane %s (project issue %s); nothing removed\n' "$name" "$pi" >&2
     exit 1; }
   while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done <<<"$out"
+  # Files inside the lane's own worktree would be deleted with it: refuse.
+  local rdir inside=() fd; rdir="$(cd "$dir" && pwd -P)"
+  for f in ${files[@]+"${files[@]}"}; do
+    fd="$(cd "$(dirname "$f")" && pwd -P)" || fd=""
+    case "$fd/" in "$rdir/"*) inside+=("$f") ;; esac
+  done
+  if [ "${#inside[@]}" -gt 0 ]; then
+    printf 'lane: these lane files are inside the worktree of %s and would be deleted with it; nothing removed:\n' "$name" >&2
+    printf '      %s\n' "${inside[@]}" >&2
+    exit 1
+  fi
   if [ -x "$ROOT/.pi/lane-done.sh" ]; then
     if [ "${#files[@]}" -gt 0 ]; then
       ( cd "$ROOT" && "$ROOT/.pi/lane-done.sh" "$name" "$pi" "${files[@]}" ) || {
@@ -163,8 +178,9 @@ cmd_rm() { # <name> [project-issue]
     printf 'lane: %s exists but is not executable; skipping archive (chmod +x to enable it)\n' \
       "$ROOT/.pi/lane-done.sh" >&2
   elif [ "${#files[@]}" -gt 0 ]; then
-    printf 'lane: %s lane file(s) left in %s/lanes/; no .pi/lane-done.sh exists to archive them\n' \
-      "${#files[@]}" "$ROOT" >&2
+    printf 'lane: %s lane file(s) left in place; no .pi/lane-done.sh exists to archive them:\n' \
+      "${#files[@]}" >&2
+    printf '      %s\n' "${files[@]}" >&2
   fi
   git worktree remove "$dir" || exit 1
   jcm_event remove "$dir" "$name"
