@@ -90,18 +90,13 @@ dispatch_route() { # <brief> -> model<TAB>thinking<TAB>via | 2
 # gate is NOT enough, it can be reassigned by anyone, see bin/lanes's
 # header comment) and `bin/lanes audit`'s builder-lookup check (advisory, a
 # second layer) together enforce that the auditor is a different ACTOR
-# from the builder; this function is how the hub additionally picks a
-# different MODEL for that auditor. Both halves matter: a different actor
-# on the same model is still a model reviewing its own kind of mistake.
-dispatch_audit_model() { # <builder-model> -> a different model
-  case "${1-}" in
-    "$DISPATCH_HAIKU") printf '%s\n' "$DISPATCH_SONNET" ;;
-    # An Opus lane is audited by Sonnet, not Haiku: the work was routed to
-    # the deep tier because it is hard, and the cheapest model is the wrong
-    # judge of that.
-    "$DISPATCH_OPUS")  printf '%s\n' "$DISPATCH_SONNET" ;;
-    *)                 printf '%s\n' "$DISPATCH_HAIKU" ;;
-  esac
+# from the builder; this function picks that auditor's MODEL. Independence
+# is the different actor and its fresh context, not a different model: every
+# audit runs on Sonnet, the `review` row of policy/spawn-tiers.tsv. Sonnet's
+# work used to go to Haiku ("the other tier"); owner ruling 2026-11-25: the
+# cheapest model is the wrong judge of anything the audit task did not list.
+dispatch_audit_model() { # <builder-model> -> the auditor's model
+  printf '%s\n' "$DISPATCH_SONNET"
 }
 
 dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>thinking<TAB>cwd<TAB>task | 2

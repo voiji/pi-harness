@@ -60,9 +60,9 @@ while IFS=$'\t' read -r t_tier t_model t_think t_lane t_when; do
 done < "$ROOT/policy/spawn-tiers.tsv"
 assert_eq "$ROWS" "5" "the routing table has five rows (so the loop above ran)"
 
-# the auditor is never the builder's own model. Each property is asserted
+# the auditor is never the cheapest model. Each property is asserted
 # separately and all require non-emptiness: a function returning '' would
-# otherwise make "differs" pass trivially (empty differs from everything)
+# otherwise make "not haiku" pass trivially (empty is not haiku)
 # and "deterministic" pass trivially (empty equals empty).
 dispatch_test_is_known_model() { # <value> -> 0 if one of the two known models
   local v="${1-}" k
@@ -81,8 +81,8 @@ for m in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5 claude-sdk/cla
   [ -n "$first" ] && [ "$first" = "$second" ]
   assert_status 0 $? "audit model is deterministic for $m"
 
-  [ -n "$first" ] && [ "$first" != "$m" ]
-  assert_status 0 $? "the auditor's model differs from the builder's ($m)"
+  [ -n "$first" ] && [ "$first" != "claude-sdk/claude-haiku-5-5" ]
+  assert_status 0 $? "the auditor's model is never the cheapest one ($m)"
 
   dispatch_test_is_known_model "$first"
   assert_status 0 $? "the auditor's model is one of the known models ($m)"
@@ -693,11 +693,11 @@ assert_eq "$GATED_CLAIMED" "0" \
 assert_eq "$(PI_HARNESS_BEADS_DIR="$DRIG" bash "$ROOT/bin/lanes" stale | grep -c "$G_AUDIT")" "1" \
   "a claimed step with no live lease is reported STALE"
 
-# --- the auditor is always the other tier ---
+# --- every audit runs on sonnet: a judge is never weaker than the work ---
 assert_eq "$(dispatch_audit_model "$DISPATCH_HAIKU")" "$DISPATCH_SONNET" \
   "a haiku builder is audited by sonnet"
-assert_eq "$(dispatch_audit_model "$DISPATCH_SONNET")" "$DISPATCH_HAIKU" \
-  "a sonnet builder is audited by haiku"
+assert_eq "$(dispatch_audit_model "$DISPATCH_SONNET")" "$DISPATCH_SONNET" \
+  "a sonnet builder is audited by sonnet, as a different actor in a fresh context"
 assert_eq "$(dispatch_audit_model "$DISPATCH_OPUS")" "$DISPATCH_SONNET" \
   "an opus builder is audited by sonnet, not by the cheapest model"
 unset PI_HARNESS_BEADS_DIR

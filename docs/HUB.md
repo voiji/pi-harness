@@ -239,9 +239,9 @@ with a dot.
    gate's id from `bd mol pour --json`'s `id_mapping` at pour time, or
    from `bd gate list`, which does show it, open or claimed -- never from
    `bd list`/`bin/lanes stale`.
-4. Dispatch the auditor on the **other** model tier
-   (`dispatch_audit_model`: Haiku's work is audited by Sonnet, Sonnet's by
-   Haiku, Opus's by Sonnet) at `thinking: high`, as a **different actor**. They close the gate:
+4. Dispatch the auditor on Sonnet (`dispatch_audit_model`: every lane's
+   work, whichever model built it) at `thinking: high`, as a **different
+   actor** in a fresh context. They close the gate:
 
    ```
    bin/lanes audit <gate id> <auditor actor> APPROVED "<n> of <m>"
