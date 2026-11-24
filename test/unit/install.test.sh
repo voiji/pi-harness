@@ -306,4 +306,30 @@ done
 assert_eq "$STALE_REPAIRED" "4" \
   "install repairs a stale link for all four commands (link_symlink stays idempotent)"
 
+# --- the docledger plugin: found in the Claude settings, linked once, reached only through that link ---
+DL_PLUG="$FIXHOME/plugsrc/docledger"; mkdir -p "$DL_PLUG/skills/docledger" "$DL_PLUG/skills/mq-docledger" "$DL_PLUG/src"
+DL_AGENT="$FIXHOME/dl-agent"
+mkdir -p "$FIXHOME/.claude"
+printf '{"extraKnownMarketplaces":{"docledger-local":{"source":{"source":"directory","path":"%s"}}}}\n' "$DL_PLUG" > "$FIXHOME/.claude/settings.json"
+PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$(readlink "$DL_AGENT/plugins/docledger")" "$DL_PLUG" "install links the docledger plugin dir into the agent dir"
+assert_eq "$(readlink "$DL_AGENT/skills/docledger")" "$DL_AGENT/plugins/docledger/skills/docledger" "the docledger skill goes through that link"
+assert_eq "$(readlink "$DL_AGENT/skills/mq-docledger")" "$DL_AGENT/plugins/docledger/skills/mq-docledger" "the mq-docledger skill goes through that link"
+assert_eq "$(grep -c "$DL_PLUG" "$ROOT/policy/cc-hooks.tsv")" "0" "the hook table never names the plugin's real location"
+assert_eq "$(grep -c 'plugins/docledger' "$ROOT/policy/cc-hooks.tsv")" "1" "the hook table reaches the plugin only through the agent-dir link"
+PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT" bash "$ROOT/install.sh" 2>&1 | grep -c "docledger" | { read n; assert_eq "$n" "0" "a second install says nothing about docledger links (idempotent)"; }
+ln -sfn /nonexistent/stale "$DL_AGENT/plugins/docledger"
+PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$(readlink "$DL_AGENT/plugins/docledger")" "$DL_PLUG" "a stale plugin link is repointed"
+# Absent entry, or a directory that does not exist: silent, nothing created.
+DL_AGENT2="$FIXHOME/dl-agent2"
+printf '{"extraKnownMarketplaces":{"docledger-local":{"source":{"path":"%s/nope"}}}}\n' "$FIXHOME" > "$FIXHOME/.claude/settings.json"
+PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT2" bash "$ROOT/install.sh" >/dev/null 2>&1; RC=$?
+assert_status 0 "$RC" "install succeeds when the docledger directory does not exist"
+assert_eq "$([ -e "$DL_AGENT2/plugins" ] || [ -e "$DL_AGENT2/skills/docledger" ] && echo yes || echo no)" "no" "...and creates nothing docledger-related"
+rm -f "$FIXHOME/.claude/settings.json"
+PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT2" bash "$ROOT/install.sh" >/dev/null 2>&1; RC=$?
+assert_status 0 "$RC" "install succeeds with no Claude settings at all"
+assert_eq "$([ -e "$DL_AGENT2/plugins" ] && echo yes || echo no)" "no" "...and creates no plugins dir"
+
 assert_summary

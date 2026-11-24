@@ -1,9 +1,11 @@
 # event	tools	scope	command
 # Claude Code hook commands that extensions/cc-hooks.ts runs on pi's tool events.
-# event: PreToolUse|PostToolUse|SessionStart|PreCompact|SubagentStart. tools: regex over pi tool names
+# event: PreToolUse|PostToolUse|SessionStart|PreCompact|SubagentStart|Stop|env. tools: regex over pi tool names
 # (anchored); `-` for the three session events.
 # scope: all | child (child = only in a session started with --actors-id).
 # command: run with sh -c, Claude-Code-shaped JSON on stdin.
+# env rows: `env<TAB>NAME<TAB>all<TAB>path` exports NAME (path shell-expanded) when that path exists;
+# rows whose command uses an unset NAME are dropped, so absent plugins cost nothing.
 PreToolUse	bash	all	$HOME/.claude/hooks/block-owed-verification.sh
 PreToolUse	bash	all	rtk hook claude
 PreToolUse	read|bash	all	$HOME/.local/bin/jcodemunch-mcp hook-pretooluse
@@ -15,3 +17,6 @@ PostToolUse	edit|write	child	python3 $HOME/.claude/hooks/wip-snapshot.py
 #     repo's three-day-old focus files. pi's own compaction summary already lists read/modified files.
 #   PreCompact jcodemunch hook-precompact -- only registers a Claude transcript path, which pi has none of.
 SubagentStart	-	child	$HOME/.local/bin/jcodemunch-mcp hook-subagent-start
+env	CLAUDE_PLUGIN_ROOT	all	${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/plugins/docledger
+PostToolUse	edit|write|read	all	bun run "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" hook --event PostToolUse
+Stop	-	all	bun run "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" hook --event Stop

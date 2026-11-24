@@ -7,14 +7,14 @@
 // A hook that fails, times out, or prints garbage is ignored: it never wedges a call.
 //
 // PI_HARNESS_CC_HOOKS=off disables it.
-import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const EVENTS = ["PreToolUse", "PostToolUse", "SessionStart", "PreCompact", "SubagentStart"] as const;
+export const EVENTS = ["PreToolUse", "PostToolUse", "SessionStart", "PreCompact", "SubagentStart", "Stop", "env"] as const;
 export type HookEvent = (typeof EVENTS)[number];
-export type Row = { event: HookEvent; tools: RegExp; scope: "all" | "child"; command: string };
+export type Row = { event: HookEvent; name: string; tools: RegExp; scope: "all" | "child"; command: string };
 
 export function parseTable(tsv: string): Row[] {
 	const rows: Row[] = [];
@@ -31,7 +31,7 @@ export function parseTable(tsv: string): Row[] {
 		} catch {
 			continue;
 		}
-		rows.push({ event: event as HookEvent, tools: re, scope, command: rest.join("\t").trim() });
+		rows.push({ event: event as HookEvent, name: tools, tools: re, scope, command: rest.join("\t").trim() });
 	}
 	return rows;
 }
@@ -133,18 +133,26 @@ export function buildPayload(
 	return p;
 }
 
-export type Verdict = { block?: string; context?: string; updatedInput?: Record<string, unknown> };
+export type Verdict = { message?: string; block?: string; context?: string; updatedInput?: Record<string, unknown> };
 
 /** Interpret a finished hook. Anything unexpected is "no verdict" (fail open). */
 export function interpret(event: string, code: number | null, stdout: string, stderr: string): Verdict {
 	if (event === "PreToolUse" && code === 2) return { block: stderr.trim() || "blocked by hook" };
+	if (event === "Stop" && code === 2) return { block: stderr.trim() || "blocked by hook" };
 	if (code !== 0) return {};
-	let hso: any;
+	let top: any;
 	try {
-		hso = JSON.parse(stdout)?.hookSpecificOutput;
+		top = JSON.parse(stdout);
 	} catch {
 		return {};
 	}
+	// Stop speaks top-level: {decision:"block", reason} asks for a continuation, {systemMessage} is for the user.
+	if (event === "Stop" && top && typeof top === "object") {
+		if (top.decision === "block") return { block: typeof top.reason === "string" && top.reason ? top.reason : "blocked by hook" };
+		if (typeof top.systemMessage === "string" && top.systemMessage) return { message: top.systemMessage };
+		return {};
+	}
+	const hso = top?.hookSpecificOutput;
 	if (!hso || typeof hso !== "object") return {};
 	const v: Verdict = {};
 	if (event === "PreToolUse" && hso.permissionDecision === "deny") {
@@ -154,6 +162,30 @@ export function interpret(event: string, code: number | null, stdout: string, st
 	if (event === "PreToolUse" && hso.updatedInput && typeof hso.updatedInput === "object" && !Array.isArray(hso.updatedInput)) v.updatedInput = hso.updatedInput;
 	if (typeof hso.additionalContext === "string" && hso.additionalContext) v.context = hso.additionalContext;
 	return v;
+}
+
+/**
+ * `env` rows export NAME=value into process.env when the value (shell-expanded)
+ * names an existing path and NAME is not already set. Returns the names left unset.
+ */
+export function applyEnv(rows: Row[], env: NodeJS.ProcessEnv = process.env): Set<string> {
+	const unset = new Set<string>();
+	for (const r of rows) {
+		if (r.event !== "env") continue;
+		if (env[r.name]) continue;
+		let v = "";
+		try {
+			v = execFileSync("sh", ["-c", `printf %s "${r.command}"`], { env, encoding: "utf8", timeout: 2000 }).trim();
+		} catch {}
+		if (v && existsSync(v)) env[r.name] = v;
+		else unset.add(r.name);
+	}
+	return unset;
+}
+
+/** Drop rows whose command refers to an env-row variable that stayed unset. */
+export function dropUnresolved(rows: Row[], unset: Set<string>): Row[] {
+	return rows.filter((r) => r.event === "env" || ![...unset].some((n) => new RegExp(`\\$\\{?${n}\\b`).test(r.command)));
 }
 
 export function runHook(command: string, payload: unknown, timeoutMs: number, cwd: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
@@ -194,8 +226,9 @@ const STASH_MAX = 256;
 
 export default function (pi: { on: (event: string, handler: (event: any, ctx?: any) => unknown) => void }) {
 	if (process.env.PI_HARNESS_CC_HOOKS === "off") return;
-	const rows = loadTable();
-	if (!rows.length) return;
+	const all = loadTable();
+	const rows = dropUnresolved(all, applyEnv(all));
+	if (!rows.some((r) => r.event !== "env")) return;
 	const actorsId = parseActorsId(process.argv);
 	const preMs = Number(process.env.PI_HARNESS_CC_HOOKS_PRE_MS) || 10_000;
 	const postMs = Number(process.env.PI_HARNESS_CC_HOOKS_POST_MS) || 20_000;
@@ -210,6 +243,7 @@ export default function (pi: { on: (event: string, handler: (event: any, ctx?: a
 
 	const select = (event: string, tool?: string) =>
 		rows.filter((r) => r.event === event && (tool === undefined || r.tools.test(tool)) && (r.scope === "all" || actorsId));
+	const stopMs = Number(process.env.PI_HARNESS_CC_HOOKS_STOP_MS) || 15_000;
 	const lifeMs = Number(process.env.PI_HARNESS_CC_HOOKS_PRE_MS) || 10_000;
 	const pending: string[] = [];
 	let subagentStarted = false;
@@ -261,6 +295,38 @@ export default function (pi: { on: (event: string, handler: (event: any, ctx?: a
 	pi.on("session_compact", async (_event, ctx) => {
 		await runLifecycle("SessionStart", ctx, { source: "compact" });
 	});
+	// Stop: pi's agent_before_settle is the last point that can request one more run.
+	// A block's reason is queued as a message and the run continues once; the settle
+	// after that continuation sends stop_hook_active (as Claude Code does) and can never block again.
+	let stopContinued = false;
+	pi.on("agent_before_settle", async (event, ctx) => {
+		const active = stopContinued;
+		stopContinued = false;
+		const cwd = ctx?.cwd ?? process.cwd();
+		for (const row of select("Stop")) {
+			const payload: Record<string, unknown> = { hook_event_name: "Stop", cwd, session_id: sessionOf(ctx), stop_hook_active: active };
+			if (actorsId) {
+				payload.agent_id = `pi-${actorsId}`;
+				payload.agent_type = "pi-child";
+			}
+			const r = await runHook(row.command, payload, stopMs, cwd);
+			const v = interpret("Stop", r.code, r.stdout, r.stderr);
+			if (v.message) {
+				try {
+					ctx?.ui?.notify?.(v.message, "info");
+				} catch {}
+			}
+			if (v.block && !active) {
+				stopContinued = true;
+				return {
+					entries: [...(event?.entries ?? []), { type: "custom_message", customType: "cc-hooks", content: v.block, display: true }],
+					continue: true,
+				};
+			}
+		}
+		return undefined;
+	});
+
 	pi.on("before_agent_start", async (_event, ctx) => {
 		if (actorsId && !subagentStarted) {
 			subagentStarted = true;

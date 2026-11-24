@@ -95,6 +95,32 @@ if [ -z "${PI_HARNESS_SKIP_MCP:-}" ]; then
   echo "jcodemunch registered"
 fi
 
+# The docledger Claude Code plugin. Its directory is read from the Claude settings
+# (extraKnownMarketplaces["docledger-local"]) in this one place and linked to a stable
+# path inside the agent dir; skills, the MCP server and the hook rows in
+# policy/cc-hooks.tsv (CLAUDE_PLUGIN_ROOT) all go through that link. Silent when the
+# entry or the directory is absent.
+DOCLEDGER="$(python3 - "${HOME-}/.claude/settings.json" <<'PY' 2>/dev/null || true
+import json, os, sys
+try:
+    p = json.load(open(sys.argv[1]))["extraKnownMarketplaces"]["docledger-local"]["source"]["path"]
+    if isinstance(p, str) and os.path.isdir(p): print(p)
+except Exception:
+    pass
+PY
+)"
+if [ -n "$DOCLEDGER" ]; then
+  mkdir -p "$AGENT/plugins"
+  link_symlink "$DOCLEDGER" "$AGENT/plugins/docledger" "docledger plugin"
+  for skill in docledger mq-docledger; do
+    [ -d "$DOCLEDGER/skills/$skill" ] && link_symlink "$AGENT/plugins/docledger/skills/$skill" "$AGENT/skills/$skill" "$skill"
+  done
+  if [ -z "${PI_HARNESS_SKIP_MCP:-}" ]; then
+    pi mcp list 2>/dev/null | grep -q '^docledger:' || pi mcp add docledger -- bun run "$AGENT/plugins/docledger/src/cli.ts" mcp
+    echo "docledger registered"
+  fi
+fi
+
 link_symlink "$ROOT/policy/APPEND_SYSTEM.md" "$AGENT/APPEND_SYSTEM.md" "APPEND_SYSTEM.md"
 
 # The spawn guard: pi auto-loads extensions from the agent dir, in every

@@ -131,10 +131,10 @@ import ext from "$ROOT/extensions/cc-hooks.ts";
 let n = 0; ext({ on: () => { n++; } }); console.log(n);
 PROBE
 assert_eq "$(PI_HARNESS_CC_HOOKS=off PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "0" "PI_HARNESS_CC_HOOKS=off registers no handler"
-assert_eq "$(PI_HARNESS_CC_HOOKS= PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "6" "...and without it all six handlers are registered"
+assert_eq "$(PI_HARNESS_CC_HOOKS= PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "7" "...and without it all seven handlers are registered"
 assert_eq "$(PI_HARNESS_CC_HOOKS_TABLE="$FIX/nope.tsv" node "$FIX/off.ts" 2>&1)" "0" "an unreadable table registers nothing"
 # The shipped table: six rows, and neither jcodemunch session hook (see the table's own comment).
-assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "6" "the shipped table has six rows"
+assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "9" "the shipped table has nine rows (six hooks, three docledger rows incl. its env row)"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -cE '^(SessionStart|PreCompact)')" "0" "the shipped table carries no SessionStart or PreCompact row"
 
 # ---- updatedInput rewrites and the lifecycle events ------------------------
@@ -221,5 +221,84 @@ PROBE
 rm -f "$FIX/life.log"
 assert_eq "$(env -u PI_SESSION_ID FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table2.tsv" node "$FIX/sub.ts" --actors-id k7 2>&1)" \
   '["ctx-","undefined",1,"SubagentStart","pi-k7","pi-child"]' "SubagentStart runs once per child session, with agent_id/agent_type, and its context is delivered"
+
+# ---- env rows and the Stop event --------------------------------------------
+mkdir -p "$FIX/plug/src"
+mk stopblock.sh '#!/bin/sh
+in=$(cat); printf "%s\n" "$in" >> "$1"
+echo "{\"decision\":\"block\",\"reason\":\"fix these claims\"}"'
+mk stopmsg.sh '#!/bin/sh
+cat >/dev/null; echo "{\"systemMessage\":\"just advice\"}"'
+{
+  row env   'FIXPLUG'  all "$FIX/plug"
+  row env   'FIXNONE'  all "$FIX/nowhere"
+  row Stop  '-' all "$FIX/stopblock.sh $FIX/stop.log"
+  row PostToolUse 'read' all 'echo ${FIXPLUG}/x'
+  row PostToolUse 'read' all 'echo ${FIXNONE}/x'
+  row PostToolUse 'read' all 'echo $FIXNONE'
+  row PostToolUse 'read' all 'echo $FIXNONEXTRA'
+} > "$FIX/table3.tsv"
+cat > "$FIX/stop.ts" <<PROBE
+import { readFileSync } from "node:fs";
+import ext, { interpret, parseTable, applyEnv, dropUnresolved } from "$ROOT/extensions/cc-hooks.ts";
+const out: Record<string, string> = {};
+out.iBlock = JSON.stringify(interpret("Stop", 0, '{"decision":"block","reason":"R"}', ""));
+out.iMsg = JSON.stringify(interpret("Stop", 0, '{"systemMessage":"M"}', ""));
+out.iExit2 = JSON.stringify(interpret("Stop", 2, "", "why"));
+out.iGarbage = JSON.stringify(interpret("Stop", 0, "nope", ""));
+out.iPostDecision = JSON.stringify(interpret("PostToolUse", 0, '{"decision":"block","reason":"R"}', ""));
+const rows = parseTable(readFileSync(process.env.PI_HARNESS_CC_HOOKS_TABLE!, "utf8"));
+const env: any = {};
+const unset = applyEnv(rows, env);
+out.envSet = String(env.FIXPLUG === process.env.FIXDIR + "/plug");
+out.envUnset = JSON.stringify([...unset]);
+out.dropped = JSON.stringify(dropUnresolved(rows, unset).filter((r) => r.event === "PostToolUse").map((r) => r.command));
+const pre: any = { FIXPLUG: "/keep" }; applyEnv(rows, pre);
+out.envKeeps = pre.FIXPLUG;
+
+const h: any = {}; ext({ on: (n: string, f: any) => { h[n] = f; } });
+out.processEnv = String(process.env.FIXPLUG === process.env.FIXDIR + "/plug");
+const notes: string[] = [];
+const ctx = { cwd: process.env.FIXDIR, ui: { notify: (m: string) => notes.push(m) } };
+const first = await h.agent_before_settle({ entries: [{ type: "x" }] }, ctx);
+out.stopBlock = JSON.stringify([first?.continue, first?.entries?.length, first?.entries?.[1]?.type, first?.entries?.[1]?.customType, first?.entries?.[1]?.content]);
+const second = await h.agent_before_settle({ entries: [] }, ctx);
+out.stopNoLoop = String(second);
+const third = await h.agent_before_settle({ entries: [] }, ctx);
+out.stopAgain = String(third?.continue);
+const lines = readFileSync(process.env.FIXDIR + "/stop.log", "utf8").trim().split("\n").map((l) => JSON.parse(l));
+out.active = lines.map((l) => l.stop_hook_active).join(",");
+out.stopPayload = JSON.stringify([lines[0].hook_event_name, lines[0].cwd === process.env.FIXDIR, "transcript_path" in lines[0]]);
+for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
+PROBE
+rm -f "$FIX/stop.log"
+OUT="$(env -u PI_SESSION_ID -u FIXPLUG FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table3.tsv" node "$FIX/stop.ts" 2>&1)"
+assert_eq "$(got iBlock)" '{"block":"R"}' "Stop decision:block is a block with its reason"
+assert_eq "$(got iMsg)" '{"message":"M"}' "Stop systemMessage is a user message, not a block"
+assert_eq "$(got iExit2)" '{"block":"why"}' "Stop exit 2 blocks with stderr"
+assert_eq "$(got iGarbage)" '{}' "Stop garbage output fails open"
+assert_eq "$(got iPostDecision)" '{}' "a top-level decision is only honoured on Stop"
+assert_eq "$(got envSet)" "true" "an env row exports NAME when its path exists"
+assert_eq "$(got envUnset)" '["FIXNONE"]' "...and leaves it unset when the path does not exist"
+assert_eq "$(got envKeeps)" "/keep" "an already-set variable is never overridden"
+assert_eq "$(got dropped)" '["echo ${FIXPLUG}/x","echo $FIXNONEXTRA"]' "rows using an unset env-row variable are dropped (braced and bare), others kept"
+assert_eq "$(got processEnv)" "true" "the bridge exports env rows into process.env at load"
+assert_eq "$(got stopBlock)" '[true,2,"custom_message","cc-hooks","fix these claims"]' "a Stop block appends a message entry and requests one continuation"
+assert_eq "$(got stopNoLoop)" "undefined" "the settle after the continuation is never re-blocked"
+assert_eq "$(got stopAgain)" "true" "...and the guard re-arms for the next independent run"
+assert_eq "$(got active)" "false,true,false" "stop_hook_active is true exactly on the settle after a continuation"
+assert_eq "$(got stopPayload)" '["Stop",true,false]' "the Stop payload carries cwd and no transcript_path"
+
+cat > "$FIX/stopmsg.ts" <<PROBE
+import ext from "$ROOT/extensions/cc-hooks.ts";
+const h: any = {}; ext({ on: (n: string, f: any) => { h[n] = f; } });
+const notes: string[] = [];
+const r = await h.agent_before_settle({ entries: [] }, { cwd: process.env.FIXDIR, ui: { notify: (m: string) => notes.push(m) } });
+const r2 = await h.agent_before_settle({ entries: [] }, { cwd: process.env.FIXDIR });
+console.log(JSON.stringify([String(r), notes, String(r2)]));
+PROBE
+printf 'Stop\t-\tall\t%s\n' "$FIX/stopmsg.sh" > "$FIX/table4.tsv"
+assert_eq "$(env FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table4.tsv" node "$FIX/stopmsg.ts" 2>&1)" '["undefined",["just advice"],"undefined"]' \
+  "a Stop systemMessage is shown to the user and neither continues the run nor errors without a UI"
 
 assert_summary
