@@ -355,11 +355,29 @@ RMOUT="$(rmlane wt1 rg-wt)"; assert_status 1 $? "a lane file inside the worktree
 assert_eq "$(printf '%s' "$RMOUT" | grep -c "deleted with it.*\|proj-wt1/lanes/wt1.brief.md")" "2" "the refusal names the file and the reason"
 assert_eq "$([ -f "$FIX/proj-wt1/lanes/wt1.brief.md" ] && echo yes || echo no)" "yes" "the in-worktree file is kept"
 assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run on refusal"
-# a symlinked path to the same directory does not slip past
-ln -s "$FIX/proj-wt1" "$FIX/wtlink"
-mkstep wt2 rg-wt2 "$FIX/wtlink/lanes/wt1.brief.md"
-RMOUT="$(rmlane wt1 rg-wt2)"; assert_status 1 $? "a symlinked path into the worktree is refused too"
-rm -f "$FIX/wtlink"
+# a stamp reaching the worktree through <symlink>/.. is refused (cd -P)
+rm -f "$HOOKLOG"; mkdir -p "$FIX/proj-wt1/lanes/sub"; ln -s "$FIX/proj-wt1/lanes/sub" "$FIX/lk"
+mkstep wt2 rg-wt2 "$FIX/lk/../wt1.brief.md"
+RMOUT="$(rmlane wt1 rg-wt2)"; assert_status 1 $? "a ..-through-symlink stamp into the worktree is refused"
+assert_eq "$([ -f "$FIX/proj-wt1/lanes/wt1.brief.md" ] && echo yes || echo no)" "yes" "the ..-through-symlink file is kept"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for a ..-through-symlink stamp"
+rm -f "$FIX/lk"
+# a stamp file that is itself a symlink is refused, whatever it points at
+mkdir -p "$FIX/symout"; echo b > "$FIX/symout/real.txt"; ln -s "$FIX/proj-wt1/lanes/wt1.brief.md" "$FIX/symout/sl.brief.md"
+mkstep wt3 rg-wt3 "$FIX/symout/sl.brief.md"
+RMOUT="$(rmlane wt1 rg-wt3)"; assert_status 1 $? "a symlinked stamp file is refused"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'symout/sl.brief.md')" "1" "the symlinked file is named"
+assert_eq "$([ -f "$FIX/proj-wt1/lanes/wt1.brief.md" ] && echo yes || echo no)" "yes" "the symlink's target is kept"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for a symlinked stamp"
+# a symlink pointing outside the worktree is refused too
+rm -f "$FIX/symout/sl.brief.md"; ln -s "$FIX/symout/real.txt" "$FIX/symout/sl.brief.md"
+RMOUT="$(rmlane wt1 rg-wt3)"; assert_status 1 $? "a symlinked stamp file pointing outside is refused too"
+# an empty-stem stamp (.brief.md) is refused
+echo x > "$FIX/symout/.keep"
+mkstep wt4 rg-wt4 "$FIX/symout/.brief.md"
+RMOUT="$(rmlane wt1 rg-wt4)"; assert_status 1 $? "an empty-stem stamp is refused"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for an empty-stem stamp"
+assert_eq "$([ -d "$FIX/proj-wt1" ] && echo yes || echo no)" "yes" "an empty-stem stamp removes nothing"
 
 # a stamp that is not *.brief.md is refused, not skipped
 mkstep odd rg-odd "$FIX/other/lanes/notes.md"; newlane odd1

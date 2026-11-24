@@ -133,6 +133,9 @@ lane_files() { # <name> <project-issue>
       printf 'lane: stamped brief %s does not end in .brief.md; cannot derive the lane files\n' "$b" >&2
       return 1 ;; esac
     d="$(dirname "$b")"; stem="$(basename "$b")"; stem="${stem%.brief.md}"
+    [ -n "$stem" ] || {
+      printf 'lane: stamped brief %s has an empty stem; cannot derive the lane files\n' "$b" >&2
+      return 1; }
     for f in "$d/$stem".*; do [ -e "$f" ] && printf '%s\n' "$f"; done
     :
   done <<<"$briefs" | sort -u
@@ -157,11 +160,17 @@ cmd_rm() { # <name> [project-issue]
     exit 1; }
   while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done <<<"$out"
   # Files inside the lane's own worktree would be deleted with it: refuse.
-  local rdir inside=() fd; rdir="$(cd "$dir" && pwd -P)"
+  local rdir inside=() links=() fd; rdir="$(cd "$dir" && pwd -P)"
   for f in ${files[@]+"${files[@]}"}; do
-    fd="$(cd "$(dirname "$f")" && pwd -P)" || fd=""
+    fd="$(cd -P "$(dirname "$f")" && pwd -P)" || fd=""
     case "$fd/" in "$rdir/"*) inside+=("$f") ;; esac
+    [ -L "$f" ] && links+=("$f")
   done
+  if [ "${#links[@]}" -gt 0 ]; then
+    printf 'lane: these lane files are symlinks; lane files must be plain files; nothing removed:\n' >&2
+    printf '      %s\n' "${links[@]}" >&2
+    exit 1
+  fi
   if [ "${#inside[@]}" -gt 0 ]; then
     printf 'lane: these lane files are inside the worktree of %s and would be deleted with it; nothing removed:\n' "$name" >&2
     printf '      %s\n' "${inside[@]}" >&2
