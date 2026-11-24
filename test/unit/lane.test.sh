@@ -266,4 +266,78 @@ printf '#!/bin/sh\nexit 7\n' > "$HOME/.local/bin/jcodemunch-mcp"; chmod +x "$HOM
 ( cd "$REPO" && bash "$ROOT/bin/lane" new jcm4 work >/dev/null 2>&1 ); assert_status 0 $? "lane new succeeds when jcodemunch-mcp fails"
 ( cd "$REPO" && bash "$ROOT/bin/lane" rm jcm4 >/dev/null 2>&1 ); assert_status 0 $? "lane rm succeeds when jcodemunch-mcp fails"
 
+# --- lane rm runs the repo's .pi/lane-done.sh with the lane's files ---
+# Goes red when: the hook is not run, runs from the worktree, gets the wrong
+# argv, or a failing hook still lets removal proceed.
+mkdir -p "$REPO/lanes"
+rm -f "$REPO/.pi/lane-setup.sh"
+newlane() { ( cd "$REPO" && bash "$ROOT/bin/lane" new "$1" work >/dev/null 2>&1 ); }
+rmlane()  { ( cd "$REPO" && bash "$ROOT/bin/lane" rm "$@" 2>&1 ); }
+HOOKLOG="$FIX/hook.log"
+printf '#!/usr/bin/env bash\n{ pwd -P; printf "%%s\\n" "$@"; } > "%s"\nexit "${HOOK_RC:-0}"\n' "$HOOKLOG" > "$REPO/.pi/lane-done.sh"
+chmod +x "$REPO/.pi/lane-done.sh"
+newlane dn1
+echo b > "$REPO/lanes/dn1.brief.md"; echo r > "$REPO/lanes/dn1.report.md"
+echo a > "$REPO/lanes/dn1-fix.brief.md"
+RMOUT="$(HOOK_RC=0 rmlane dn1)"; assert_status 0 $? "rm with a succeeding hook exits 0"
+REPO_P="$(cd "$REPO" && pwd -P)"
+assert_eq "$(cat "$HOOKLOG")" "$(printf '%s\n' "$REPO_P" dn1 '' "$REPO_P/lanes/dn1.brief.md" "$REPO_P/lanes/dn1.report.md")" \
+  "hook runs from the repo root with <name> '' <abs files>, and not the -fix files"
+assert_eq "$([ -d "$FIX/proj-dn1" ] && echo yes || echo no)" "no" "rm removed the lane after the hook succeeded"
+assert_eq "$([ -f "$REPO/lanes/dn1.brief.md" ] && echo yes || echo no)" "yes" "lane rm itself never moves a lane file"
+
+# a failing hook keeps the lane, the files and the exit code non-zero
+newlane dn2; echo b > "$REPO/lanes/dn2.brief.md"
+RMOUT="$(HOOK_RC=3 rmlane dn2)"; assert_status 1 $? "rm exits non-zero when the hook fails"
+assert_eq "$([ -d "$FIX/proj-dn2" ] && echo yes || echo no)" "yes" "a failed hook leaves the lane in place"
+assert_eq "$(git -C "$REPO" branch --list lane/dn2 | wc -l | tr -d ' ')" "1" "a failed hook leaves the branch"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'lane-done.sh FAILED.*dn2\|lanes/dn2.brief.md')" "2" \
+  "the failure message names the hook and the files"
+RMOUT="$(HOOK_RC=0 rmlane dn2)"; assert_status 0 $? "rm can be re-run once the hook succeeds"
+
+# no files: the hook is not run
+rm -f "$HOOKLOG"; newlane dn3
+RMOUT="$(rmlane dn3)"; assert_status 0 $? "rm with no lane files exits 0"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "no lane files: the hook is not run"
+
+# hook present but not executable: warn and continue
+chmod -x "$REPO/.pi/lane-done.sh"; newlane dn4; echo b > "$REPO/lanes/dn4.brief.md"
+RMOUT="$(rmlane dn4)"; assert_status 0 $? "rm with a non-executable hook still exits 0"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'lane-done.sh exists but is not executable')" "1" "a non-executable hook warns"
+assert_eq "$([ -d "$FIX/proj-dn4" ] && echo yes || echo no)" "no" "...and removal proceeds"
+
+# no hook, files exist: one notice
+rm -f "$REPO/.pi/lane-done.sh"; newlane dn5; echo b > "$REPO/lanes/dn5.brief.md"; echo r > "$REPO/lanes/dn5.report.md"
+RMOUT="$(rmlane dn5)"; assert_status 0 $? "rm with no hook and files exits 0"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c '2 lane file(s) left in .*no .pi/lane-done.sh exists')" "1" "no hook plus files prints the notice"
+# no hook, no files: byte-for-byte the old output
+newlane dn6
+assert_eq "$(rmlane dn6)" "removed lane dn6" "no hook and no files: output is exactly as before"
+
+# --- with a project issue: files of every round, found through bd ---
+FIXBD="$FIX/bdrig"; mkdir -p "$FIXBD"
+( cd "$FIXBD" && git init -q . && git config user.email r@e.com && git config user.name rig \
+    && bd init --prefix rg >/dev/null 2>&1 )
+export PI_HARNESS_BEADS_DIR="$FIXBD"
+. "$ROOT/lib/beads.sh"
+mkstep() { local id; id="$(beads_hub q "$1")"; beads_hub update "$id" --set-metadata "project_issue=$2" --set-metadata "brief=$3" >/dev/null; }
+mkstep build rg-76c "$REPO/lanes/bg.brief.md"
+mkstep fix1 rg-76c "$REPO/lanes/bg-fix.brief.md"
+mkstep other rg-999 "$REPO/lanes/bgx.brief.md"
+for f in bg.brief.md bg.report.md bg-fix.brief.md bg-fix.report.md bg-fix.audit.md bgx.brief.md bgx.report.md; do echo x > "$REPO/lanes/$f"; done
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "%s"\n' "$HOOKLOG" > "$REPO/.pi/lane-done.sh"; chmod +x "$REPO/.pi/lane-done.sh"
+newlane bggate
+RMOUT="$(rmlane bggate rg-76c)"; assert_status 0 $? "rm with a project issue exits 0"
+assert_eq "$(sed -n 2p "$HOOKLOG")" "rg-76c" "the hook receives the project issue"
+assert_eq "$(tail -n +3 "$HOOKLOG" | sed "s|$REPO/lanes/||" | tr '\n' ' ')" \
+  "bg-fix.audit.md bg-fix.brief.md bg-fix.report.md bg.brief.md bg.report.md " \
+  "both rounds' files are passed, and a similarly named other lane's are not"
+
+# a bd failure fails rm loudly and removes nothing
+newlane bgfail
+RMOUT="$(PI_HARNESS_BEADS_DIR="$FIX/no-such-rig" rmlane bgfail rg-76c)"; assert_status 1 $? "a bd failure makes rm exit non-zero"
+assert_eq "$([ -d "$FIX/proj-bgfail" ] && echo yes || echo no)" "yes" "a bd failure removes nothing"
+rmlane bgfail >/dev/null
+unset PI_HARNESS_BEADS_DIR
+
 assert_summary

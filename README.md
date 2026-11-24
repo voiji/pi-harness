@@ -10,6 +10,7 @@ Built in three sub-projects:
    Spec: [`docs/specs/2026-11-12-pi-harness-baseline-design.md`](docs/specs/2026-11-12-pi-harness-baseline-design.md)
 2. **Orchestrator kit** — `bin/lane`, `bin/dispatch`, the brief/report
    protocol. The hub's own instructions are [`docs/HUB.md`](docs/HUB.md).
+   `lane rm <name> [project-issue]` runs the repo's `.pi/lane-done.sh <name> <project-issue> <file>...` (the mirror of `.pi/lane-setup.sh`) with the lane's brief/report/audit files before removing it; a failing hook removes nothing.
    Spec: [`docs/specs/2026-11-18-orchestrator-kit-design.md`](docs/specs/2026-11-18-orchestrator-kit-design.md)
    Shipped with **no verify+audit gate**: builders self-certified, so a
    `GREEN` row meant only "the builder said so". Superseded by sub-project
