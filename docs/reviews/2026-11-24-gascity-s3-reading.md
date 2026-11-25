@@ -199,6 +199,64 @@ hub and the controller must name the project's store on every call, and
 projects. The rig still carries Gas City's files and a committed
 `.beads/`.
 
+## Route A, Gas City launching the sessions, measured 2026-11-25
+
+Same city and rig, city running, mayor session removed from the spike
+city's `pack.toml` to save quota. Kit tools pointed at the rig store with
+`PI_HARNESS_BEADS_DIR`.
+
+**One kit lane ran end to end with Gas City launching both sessions: 1 of
+1.** Lane `ra3`, molecule `hw-mol-qte`:
+
+- **Build.** The step's description carried the work and the kit's
+  closing rule. `gc sling hello-world/pi <step> --no-formula` started a
+  `pi` worker, which claimed the step, committed the file, and closed it
+  with `bin/verdict <its session id> <step> GREEN "1 of 1"`. About 45 s
+  from sling to closed. Verify, audit and gate beads untouched.
+- **Verify.** Closed by the hub through `bin/verdict`.
+- **Audit gate.** The builder's session id was refused on the gate. A
+  task bead for the audit was slung; a second worker (a different session
+  id) claimed it; the hub then ran `bin/lanes audit-assign <gate> <that
+  id>`; the worker closed the gate with `bin/lanes audit ... APPROVED "2
+  of 2"`. The lane surfaced in `bin/lanes gated` and its audit step
+  became ready.
+
+What this showed that the design has to take in:
+
+1. **Gas City owns the claim.** A step the kit had claimed first
+   (`in_progress`, assignee `ra4`) and then slung was reopened by Gas
+   City within about 45 s (event `bead.dead_assignee_reopened`): an
+   assignee that is not one of its sessions is treated as dead. Its own
+   worker then claimed it. So `bin/dispatch`'s claim, and the lease the
+   heartbeat keeps on it, cannot be used on a step handed to Gas City.
+   The round can still be derived from RED notes.
+2. **The auditor's identity exists only after it claims.**
+   `audit-assign` needs an actor name, and a Gas City session id is not
+   known before the session starts. The assign has to follow the claim,
+   which is a controller step, with the auditor retrying until then.
+3. **`bin/verdict` is by instruction only.** The worker used it because
+   the step's description said so. The `ra4` step, whose description did
+   not, was closed by the worker's own `gc bd close` with close reason
+   "Closed" and no verdict, and its verify step became ready. That is the
+   kit's existing threat model (a cooperating builder), now with a second
+   closing path one prompt away.
+4. **Workers ran on the startup model, Opus 5.5.** Three worker sessions:
+   $0.295, $0.077, $0.053 (first call 30,796 tokens of context each; the
+   later two reuse the first one's cache). Tier routing is not wired.
+   The `bd.dog` housekeeping agent also started one model session; its
+   cost was not measured.
+5. **One call per project, confirmed.** A second rig got its own database
+   (`h2`). `bin/lanes ready` against each store lists only that store's
+   lanes, and against the kit's own store lists neither.
+
+`bin/lanes stale` did not flag the gc-claimed step in the one 15 s sample
+taken while it was in progress; not followed up.
+
+**S3 on route A: passes as a mechanism, 1 lane of 1, with items 1 to 3 as
+changes the controller design must absorb.** Not run: a RED verdict and a
+second round through Gas City; a builder killed mid-step (S5); two lanes
+at once.
+
 ## Not done
 
 - Nothing here was executed against the kit's database.

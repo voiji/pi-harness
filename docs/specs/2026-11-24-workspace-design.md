@@ -581,6 +581,18 @@ was too slow for Gas City's controller). S3 is therefore tested against
 route A, which means "the kit's one database" becomes one Dolt server
 with a store per project. Numbers are in the reading.
 
+**S3 result on route A, measured 2026-11-24/25: passes as a mechanism,
+1 lane of 1.** The kit's `lane` formula pours unchanged in a rig store;
+the kit's loop and audit gate hold there (15 of 15 with the city stopped,
+11 of 11 with its controller live); and one lane ran end to end with Gas
+City launching the builder and the auditor, both closing through the
+kit's tools. Three things the controller design must absorb, all in the
+reading: Gas City owns the claim and reopens a step the kit claimed
+first, so `bin/dispatch`'s claim and lease cannot be used on a step
+handed to it; the auditor's identity is known only after it claims, so
+`audit-assign` follows the claim; and `bin/verdict` is used only because
+the step's description says so.
+
 **Stage C -- the runtime comparison. One working day (fact 19 is the
 warning).** Setup: one city; `pi-harness` and `repo-gates` as rigs; one
 builder pool capped at 3; six lanes of real, small work across the two
