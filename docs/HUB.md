@@ -203,9 +203,11 @@ its own layout; the kit never moves or deletes a lane file itself.
   lane's own worktree (it would be deleted with it), is a symlink, or
   comes from a stamp that is not `<stem>.brief.md`.
 
-Not covered, parked as ph-xkfp: a stamp typed in different letter case
-from the path on disk on a case-insensitive volume, and a stem beginning
-with a dot.
+With a project issue, each step's stamped `report` is passed too, wherever
+it is, not only the files next to its brief. The inside-the-worktree check
+compares directories by identity, so a path typed in different letter case
+on a case-insensitive volume is still refused; a stem beginning with a dot
+is refused like an empty one.
 
 ## The audit gate
 

@@ -321,7 +321,7 @@ FIXBD="$FIX/bdrig"; mkdir -p "$FIXBD"
     && bd init --prefix rg >/dev/null 2>&1 )
 export PI_HARNESS_BEADS_DIR="$FIXBD"
 . "$ROOT/lib/beads.sh"
-mkstep() { local id; id="$(beads_hub q "$1")"; beads_hub update "$id" --set-metadata "project_issue=$2" --set-metadata "brief=$3" >/dev/null; }
+mkstep() { local id; id="$(beads_hub q "$1")"; beads_hub update "$id" --set-metadata "project_issue=$2" --set-metadata "brief=$3" >/dev/null; LASTID="$id"; }
 mkstep build rg-76c "$REPO/lanes/bg.brief.md"
 mkstep fix1 rg-76c "$REPO/lanes/bg-fix.brief.md"
 mkstep other rg-999 "$REPO/lanes/bgx.brief.md"
@@ -348,36 +348,86 @@ assert_eq "$(printf '%s' "$RMOUT" | grep -c "$FIX/other/lanes/tw-fix.brief.md")"
 assert_eq "$(printf '%s' "$RMOUT" | grep -c '<repo>\|/lanes/;')" "0" "the notice does not claim a directory"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "%s"\n' "$HOOKLOG" > "$REPO/.pi/lane-done.sh"; chmod +x "$REPO/.pi/lane-done.sh"
 
+# each block below gets its own hook log, so block order cannot change a result
+sethook() { HOOKLOG="$FIX/hook-$1.log"; rm -f "$HOOKLOG"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "%s"\n' "$HOOKLOG" > "$REPO/.pi/lane-done.sh"; chmod +x "$REPO/.pi/lane-done.sh"; }
 # A6: a stamped file inside the lane's own worktree is refused before the hook
-rm -f "$HOOKLOG"; newlane wt1; mkdir -p "$FIX/proj-wt1/lanes"; echo b > "$FIX/proj-wt1/lanes/wt1.brief.md"
+sethook inside; newlane wt1; mkdir -p "$FIX/proj-wt1/lanes"; echo b > "$FIX/proj-wt1/lanes/wt1.brief.md"
 mkstep wt rg-wt "$FIX/proj-wt1/lanes/wt1.brief.md"
 RMOUT="$(rmlane wt1 rg-wt)"; assert_status 1 $? "a lane file inside the worktree makes rm exit non-zero"
-assert_eq "$(printf '%s' "$RMOUT" | grep -c "deleted with it.*\|proj-wt1/lanes/wt1.brief.md")" "2" "the refusal names the file and the reason"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c "inside the worktree of wt1")" "1" "the refusal says the file is inside the worktree"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c "proj-wt1/lanes/wt1.brief.md")" "1" "the refusal names the file"
 assert_eq "$([ -f "$FIX/proj-wt1/lanes/wt1.brief.md" ] && echo yes || echo no)" "yes" "the in-worktree file is kept"
 assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run on refusal"
 # a stamp reaching the worktree through <symlink>/.. is refused (cd -P)
-rm -f "$HOOKLOG"; mkdir -p "$FIX/proj-wt1/lanes/sub"; ln -s "$FIX/proj-wt1/lanes/sub" "$FIX/lk"
-mkstep wt2 rg-wt2 "$FIX/lk/../wt1.brief.md"
-RMOUT="$(rmlane wt1 rg-wt2)"; assert_status 1 $? "a ..-through-symlink stamp into the worktree is refused"
-assert_eq "$([ -f "$FIX/proj-wt1/lanes/wt1.brief.md" ] && echo yes || echo no)" "yes" "the ..-through-symlink file is kept"
+sethook dotdot; newlane dd1; mkdir -p "$FIX/proj-dd1/lanes/sub"; echo b > "$FIX/proj-dd1/lanes/dd1.brief.md"
+ln -s "$FIX/proj-dd1/lanes/sub" "$FIX/lkdd"
+mkstep dd rg-dd "$FIX/lkdd/../dd1.brief.md"
+RMOUT="$(rmlane dd1 rg-dd)"; assert_status 1 $? "a ..-through-symlink stamp into the worktree is refused"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c "inside the worktree of dd1")" "1" "the ..-through-symlink refusal says the file is inside the worktree"
+assert_eq "$([ -f "$FIX/proj-dd1/lanes/dd1.brief.md" ] && echo yes || echo no)" "yes" "the ..-through-symlink file is kept"
 assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for a ..-through-symlink stamp"
-rm -f "$FIX/lk"
+rm -f "$FIX/lkdd"
 # a stamp file that is itself a symlink is refused, whatever it points at
-mkdir -p "$FIX/symout"; echo b > "$FIX/symout/real.txt"; ln -s "$FIX/proj-wt1/lanes/wt1.brief.md" "$FIX/symout/sl.brief.md"
-mkstep wt3 rg-wt3 "$FIX/symout/sl.brief.md"
-RMOUT="$(rmlane wt1 rg-wt3)"; assert_status 1 $? "a symlinked stamp file is refused"
-assert_eq "$(printf '%s' "$RMOUT" | grep -c 'symout/sl.brief.md')" "1" "the symlinked file is named"
-assert_eq "$([ -f "$FIX/proj-wt1/lanes/wt1.brief.md" ] && echo yes || echo no)" "yes" "the symlink's target is kept"
+sethook symlink; newlane sl1; mkdir -p "$FIX/proj-sl1/lanes" "$FIX/sl1"
+echo b > "$FIX/proj-sl1/lanes/sl1.brief.md"; ln -s "$FIX/proj-sl1/lanes/sl1.brief.md" "$FIX/sl1/sl.brief.md"
+mkstep sl rg-sl "$FIX/sl1/sl.brief.md"
+RMOUT="$(rmlane sl1 rg-sl)"; assert_status 1 $? "a symlinked stamp file is refused"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'are symlinks')" "1" "the refusal says the lane file is a symlink"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'sl1/sl.brief.md')" "1" "the symlinked file is named"
+assert_eq "$([ -f "$FIX/proj-sl1/lanes/sl1.brief.md" ] && echo yes || echo no)" "yes" "the symlink's target is kept"
 assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for a symlinked stamp"
-# a symlink pointing outside the worktree is refused too
-rm -f "$FIX/symout/sl.brief.md"; ln -s "$FIX/symout/real.txt" "$FIX/symout/sl.brief.md"
-RMOUT="$(rmlane wt1 rg-wt3)"; assert_status 1 $? "a symlinked stamp file pointing outside is refused too"
+# a symlink pointing outside the worktree is refused too, on a lane of its own
+sethook symout; newlane wt5; mkdir -p "$FIX/out5"; echo b > "$FIX/out5/real.txt"; ln -s "$FIX/out5/real.txt" "$FIX/out5/sl5.brief.md"
+mkstep wt5 rg-wt5 "$FIX/out5/sl5.brief.md"
+RMOUT="$(rmlane wt5 rg-wt5)"; assert_status 1 $? "a symlinked stamp file pointing outside is refused too"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'are symlinks')" "1" "the outside symlink refusal says the lane file is a symlink"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'out5/sl5.brief.md')" "1" "the outside symlink is named"
+assert_eq "$([ -d "$FIX/proj-wt5" ] && echo yes || echo no)" "yes" "the outside-symlink lane is kept"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for an outside symlink"
 # an empty-stem stamp (.brief.md) is refused
-echo x > "$FIX/symout/.keep"
-mkstep wt4 rg-wt4 "$FIX/symout/.brief.md"
-RMOUT="$(rmlane wt1 rg-wt4)"; assert_status 1 $? "an empty-stem stamp is refused"
+sethook empty; newlane emp1; mkdir -p "$FIX/emp1"; echo x > "$FIX/emp1/.brief.md"
+mkstep emp rg-emp "$FIX/emp1/.brief.md"
+RMOUT="$(rmlane emp1 rg-emp)"; assert_status 1 $? "an empty-stem stamp is refused"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'empty or dot-leading stem')" "1" "the empty-stem refusal names the stem"
 assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for an empty-stem stamp"
-assert_eq "$([ -d "$FIX/proj-wt1" ] && echo yes || echo no)" "yes" "an empty-stem stamp removes nothing"
+assert_eq "$([ -d "$FIX/proj-emp1" ] && echo yes || echo no)" "yes" "an empty-stem stamp removes nothing"
+# a dot-stem stamp (..brief.md, stem ".") is refused like the empty stem
+sethook dot; newlane dot1; mkdir -p "$FIX/dot1"; echo x > "$FIX/dot1/..brief.md"
+mkstep dot rg-dot "$FIX/dot1/..brief.md"
+RMOUT="$(rmlane dot1 rg-dot)"; assert_status 1 $? "a dot-stem stamp is refused"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c 'empty or dot-leading stem')" "1" "the dot-stem refusal names the stem"
+assert_eq "$(printf '%s' "$RMOUT" | grep -c '\.\.brief\.md')" "1" "the dot-stem stamp is named"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for a dot-stem stamp"
+assert_eq "$([ -d "$FIX/proj-dot1" ] && echo yes || echo no)" "yes" "a dot-stem stamp removes nothing"
+# a stamp typed in another letter case is the same directory: refused (case-insensitive volumes only)
+sethook case; newlane cv1; mkdir -p "$FIX/proj-cv1/lanes"; echo b > "$FIX/proj-cv1/lanes/cv1.brief.md"
+# probe: is a case-variant spelling of a directory this block made the same directory?
+UP="$(printf '%s' "$FIX/proj-cv1" | tr 'a-z' 'A-Z')"
+if [ -d "$UP" ] && [ "$UP" != "$FIX/proj-cv1" ]; then
+  mkstep cv rg-cv "$UP/lanes/cv1.brief.md"
+  RMOUT="$(rmlane cv1 rg-cv)"; assert_status 1 $? "a case-variant stamp into the worktree is refused"
+  assert_eq "$(printf '%s' "$RMOUT" | grep -c 'inside the worktree of cv1')" "1" "the case-variant refusal says the file is inside the worktree"
+  assert_eq "$([ -f "$FIX/proj-cv1/lanes/cv1.brief.md" ] && echo yes || echo no)" "yes" "the case-variant file is kept"
+else
+  assert_skip "case-variant stamp" "this volume is case-sensitive"
+fi
+# a stamped report outside the brief's directory is passed; a duplicate is not repeated
+sethook rep; mkdir -p "$FIX/docs/lanes" "$FIX/bd2"
+echo x > "$FIX/bd2/rp.brief.md"; echo x > "$FIX/bd2/rp.report.md"; echo x > "$FIX/docs/lanes/rp-r1.md"
+mkstep rp rg-rp "$FIX/bd2/rp.brief.md"
+beads_hub update "$LASTID" --set-metadata "report=$FIX/docs/lanes/rp-r1.md" >/dev/null
+mkstep rp2 rg-rp "$FIX/bd2/rp.brief.md"
+beads_hub update "$LASTID" --set-metadata "report=$FIX/bd2/rp.report.md" >/dev/null
+newlane rp; RMOUT="$(rmlane rp rg-rp)"; assert_status 0 $? "rm with a stamped report elsewhere exits 0"
+assert_eq "$(tail -n +3 "$HOOKLOG" | sed "s|$FIX/||" | tr '\n' ' ')" "bd2/rp.brief.md bd2/rp.report.md docs/lanes/rp-r1.md " \
+  "the stamped report outside the brief's directory is passed, once"
+# a stamped report that is a symlink is refused too
+sethook replink; echo x > "$FIX/docs/real.md"; ln -s "$FIX/docs/real.md" "$FIX/docs/lanes/rl.md"; echo x > "$FIX/bd2/rl.brief.md"
+mkstep rl rg-rl "$FIX/bd2/rl.brief.md"
+beads_hub update "$LASTID" --set-metadata "report=$FIX/docs/lanes/rl.md" >/dev/null
+newlane rl; RMOUT="$(rmlane rl rg-rl)"; assert_status 1 $? "a symlinked stamped report is refused"
+assert_eq "$([ -e "$HOOKLOG" ] && echo ran || echo skipped)" "skipped" "the hook is not run for a symlinked report"
 
 # a stamp that is not *.brief.md is refused, not skipped
 mkstep odd rg-odd "$FIX/other/lanes/notes.md"; newlane odd1
