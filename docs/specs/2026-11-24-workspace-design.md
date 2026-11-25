@@ -88,6 +88,7 @@ against an untrusted builder.
 3. Beads-record spec, risk 3: "Embedded dolt beyond 3 writers is
    unmeasured." Still true. `docs/HUB.md` caps the hub at **3 concurrent
    builders in total**, measured clean against the embedded database.
+   *Raised to 6 on 2026-11-25 (ph-mzz).*
 4. `docs/HUB.md`: the audit gate "is not a security boundary" -- an actor
    with direct `bd` or shell access can forge it, and "none of it can"
    hold against such an actor.
@@ -204,7 +205,7 @@ pdfleap	/abs/path/pdfleap	mvp	personal	work	2
 
 `path` is absolute, per the one path rule. `stage` is `poc | mvp |
 production`. `audit_account` may be `-`. A workspace-wide `max_builders`
-row sets the total ceiling; it starts at 3 (fact 3). A model never edits
+row sets the total ceiling; it starts at 6 (owner ruling 2026-11-25, ph-mzz; fact 3 said 3). A model never edits
 this file. Promotion between stages is the owner's act.
 
 **The project key (fact 9).** Preparation (§4.4.1) stamps
@@ -595,7 +596,7 @@ the step's description says so.
 
 **Stage C -- the runtime comparison. One working day (fact 19 is the
 warning).** Setup: one city; `pi-harness` and `repo-gates` as rigs; one
-builder pool capped at 3; six lanes of real, small work across the two
+builder pool capped at 6 (3 until 2026-11-25); six lanes of real, small work across the two
 rigs, prepared by hand. Each criterion is a count with its denominator.
 
 - **S2** The shim observes the lane's pinned `CLAUDE_CONFIG_DIR`, for both
@@ -706,7 +707,7 @@ Controller acceptance, run live once the controller exists:
 | Delta as a review surface | its Pi plugin ships **and** a second person joins a project |
 | Delta in the verification path | it ships enforced in-thread checks or a query over deltas |
 | Replacing `bd` | S8 fails in both embedded and server mode |
-| Raising `max_builders` above 3 | S8 passes and a measured run at the higher number is clean |
+| Raising `max_builders` above 6 | a measured run at the higher number is clean (raised from 3 to 6 on 2026-11-25: S8 passed in both modes and six concurrent verify runs were clean, ph-mzz) |
 | A second machine | the one machine's capacity, not the subscription's, is the measured limit |
 
 ## 11. Risks

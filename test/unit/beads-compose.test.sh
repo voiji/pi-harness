@@ -339,7 +339,7 @@ assert_eq "$KIT_OPEN_AFTER" "$KIT_OPEN_BEFORE" \
   "the kit's own open-issue count is unchanged by this suite"
 assert_eq "$KIT_DEFERRED_AFTER" "$KIT_DEFERRED_BEFORE" \
   "the kit's own deferred-issue count is unchanged by this suite"
-assert_eq "$(bd -C "$ROOT" --actor hub export 2>/dev/null | diff -q - "$ROOT/.beads/export.jsonl" >/dev/null 2>&1 && echo identical || echo stale)" \
-  "identical" "the kit's committed export is still byte-identical to its live database"
+assert_eq "$(export_board_state "$ROOT")" \
+  "identical" "the kit's committed export is still byte-identical to its live database for the board (lane steps not gated)"
 
 assert_summary

@@ -317,10 +317,22 @@ Treat a GREEN row as earned only through the mechanism above, and read a
 withheld `gated` row's stderr diagnostic before assuming a lane is simply
 not ready yet.
 
-Start at most **3 concurrent builders**. Raising that needs a measured run:
-six lanes each running the global gate once drove a test row from 115s to
-662s. Three concurrent builders plus the poller were measured clean against
-the embedded database; anything above three is unmeasured and parked.
+Start at most **6 concurrent builders** (owner ruling, 2026-11-25).
+Measured on an idle machine: 6 concurrent copies of a lane's verify suite
+all passed, three times over, the slowest taking 47 s against 21 s for one
+copy alone, growing linearly with no cliff (ph-mzz;
+`test/stress/builder-load.sh`). Above six is unmeasured. Three things the
+number does not cover:
+
+- **The cap is per hub.** Two hubs do not see each other's builders, so
+  count the other session's lanes too until the workspace controller
+  exists.
+- **The usage window.** More builders drain an account's 5-hour window
+  faster; one account reached 97% with three or four running.
+- **A busy machine.** With other heavy work running, six copies took 76 s.
+
+The older figure, six lanes driving a test row from 115s to 662s, was six
+lanes each running the global gate, which lanes no longer do.
 
 ## Spawns outside a lane
 

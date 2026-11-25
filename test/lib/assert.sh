@@ -18,3 +18,23 @@ assert_summary() {
   printf '\n'
   [ "$ASSERT_FAIL" -eq 0 ] && [ "$ASSERT_SKIP" -eq 0 ]
 }
+
+# Is the committed export current for the BOARD (tickets, parked items)?
+# Lane steps (ids `<prefix>-mol-*`) are left out of the comparison: every
+# hub of every project writes them into this one database, while the export
+# is refreshed only by a commit in the kit's repo, so they are stale within
+# seconds of any commit whenever a lane is live anywhere (ph-yk99; measured:
+# the stale rows were another repo's closed steps). They stay IN the export
+# as the record; they are just not gated. Prints identical | stale | empty,
+# `empty` when the live board has no rows at all, so a dead `bd export`
+# cannot compare nothing to nothing and pass.
+export_board_state() { # <kit root>
+  local root="${1-}" live
+  live="$(bd -C "$root" --actor hub export 2>/dev/null | grep -Ev '^\{"_type":"[a-z]*","id":"[^"]*-mol-')"
+  [ -n "$live" ] || { echo empty; return 0; }
+  if [ "$live" = "$(grep -Ev '^\{"_type":"[a-z]*","id":"[^"]*-mol-' "$root/.beads/export.jsonl" 2>/dev/null)" ]; then
+    echo identical
+  else
+    echo stale
+  fi
+}

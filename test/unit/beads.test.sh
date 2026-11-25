@@ -77,8 +77,12 @@ assert_eq "$([ -n "$DB_N" ] && [ "$DB_N" -ge 1 ] && echo countable || echo "unco
 # export being regenerated -- a count comparison misses the edit case,
 # which is the one that silently rots the committed record while the
 # number stays right.
-assert_eq "$(cd "$ROOT" && bd --actor hub export 2>/dev/null | diff -q - .beads/export.jsonl >/dev/null && echo identical || echo stale)" \
-  "identical" "the committed export is byte-identical to the live database"
+#
+# Board rows only since ph-yk99: lane steps are written by every project's
+# hub and cannot be kept current by this repo's commits (export_board_state
+# in test/lib/assert.sh says why).
+assert_eq "$(export_board_state "$ROOT")" \
+  "identical" "the committed export is byte-identical to the live database for the board (lane steps not gated)"
 
 # --- Critical fix (whole-branch review): the refresh line must live on
 # the hooks path git ACTUALLY reads, not merely in a tracked file that
