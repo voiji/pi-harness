@@ -464,9 +464,10 @@ except Exception:
 # sharing one worktree, so a lane's files are found through this, not by name.
 # Prints the stamped `brief` path of each such step; a step with no brief
 # prints nothing. No matching step is a successful empty answer (0), not a
-# failure -- only bd or the parser failing is.
-beads_project_briefs() { # <project-issue> -> <abs brief path> per step | 0 ok | 2 parse failure | 3 bd failure
-  local id="${1-}" out rc
+# failure -- only bd or the parser failing is. An optional second argument
+# names another metadata key to print instead (lane rm asks for `report`).
+beads_project_briefs() { # <project-issue> [key=brief] -> <abs path> per step | 0 ok | 2 parse failure | 3 bd failure
+  local id="${1-}" key="${2:-brief}" out rc
   out="$(beads_hub list --all -n 0 --metadata-field "project_issue=$id" --json 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     printf 'beads_project_briefs: bd list --metadata-field project_issue=%s failed (exit %s)\n' "$id" "$rc" >&2
@@ -478,12 +479,12 @@ try:
     d=json.load(sys.stdin)
     rows = d if isinstance(d,list) else d.get("issues",[])
     for r in rows:
-        b = (r.get("metadata") or {}).get("brief")
+        b = (r.get("metadata") or {}).get(sys.argv[1])
         if b:
             print(b)
 except Exception:
     sys.exit(2)
-'
+' "$key"
   rc=$?
   if [ "$rc" -ne 0 ]; then
     printf 'beads_project_briefs: could not parse bd list output for project_issue=%s (exit %s)\n' "$id" "$rc" >&2

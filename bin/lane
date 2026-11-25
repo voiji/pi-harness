@@ -120,25 +120,31 @@ cmd_list() {
 # briefs bd stamped on steps carrying that project_issue. `<stem>.*` does not
 # match `<stem>-fix.*`. A bd failure returns non-zero -- never "no files".
 lane_files() { # <name> <project-issue>
-  local name="${1-}" pi="${2-}" briefs b d stem f
+  local name="${1-}" pi="${2-}" briefs reports b d stem f
   if [ -z "$pi" ]; then
     for f in "$ROOT/lanes/$name".*; do [ -e "$f" ] && printf '%s\n' "$f"; done
     return 0
   fi
   . "$HERE/../lib/beads.sh"
   briefs="$(beads_project_briefs "$pi")" || return 1
+  reports="$(beads_project_briefs "$pi" report)" || return 1
+  {
   while IFS= read -r b; do
     [ -n "$b" ] || continue
     case "$b" in *.brief.md) ;; *)
       printf 'lane: stamped brief %s does not end in .brief.md; cannot derive the lane files\n' "$b" >&2
       return 1 ;; esac
     d="$(dirname "$b")"; stem="$(basename "$b")"; stem="${stem%.brief.md}"
-    [ -n "$stem" ] || {
-      printf 'lane: stamped brief %s has an empty stem; cannot derive the lane files\n' "$b" >&2
-      return 1; }
+    case "$stem" in ''|.*)
+      printf 'lane: stamped brief %s has an empty or dot-leading stem; cannot derive the lane files\n' "$b" >&2
+      return 1 ;; esac
     for f in "$d/$stem".*; do [ -e "$f" ] && printf '%s\n' "$f"; done
     :
-  done <<<"$briefs" | sort -u
+  done <<<"$briefs"
+  # a stamped report may live anywhere, not only beside its brief
+  while IFS= read -r f; do [ -n "$f" ] && [ -e "$f" ] && printf '%s\n' "$f"; done <<<"$reports"
+  return 0
+  } | sort -u
   return "${PIPESTATUS[0]}"
 }
 
@@ -160,10 +166,16 @@ cmd_rm() { # <name> [project-issue]
     exit 1; }
   while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done <<<"$out"
   # Files inside the lane's own worktree would be deleted with it: refuse.
-  local rdir inside=() links=() fd; rdir="$(cd "$dir" && pwd -P)"
+  # By identity (-ef), not by path string: on a case-insensitive volume a
+  # differently-cased spelling of the worktree is the same directory.
+  local inside=() links=() fd
   for f in ${files[@]+"${files[@]}"}; do
     fd="$(cd -P "$(dirname "$f")" && pwd -P)" || fd=""
-    case "$fd/" in "$rdir/"*) inside+=("$f") ;; esac
+    while [ -n "$fd" ]; do
+      if [ "$fd" -ef "$dir" ]; then inside+=("$f"); break; fi
+      [ "$fd" = / ] && break
+      fd="$(dirname "$fd")"
+    done
     [ -L "$f" ] && links+=("$f")
   done
   if [ "${#links[@]}" -gt 0 ]; then
