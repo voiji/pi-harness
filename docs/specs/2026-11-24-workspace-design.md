@@ -160,8 +160,7 @@ against an untrusted builder.
 - **U2** Does per-lane account pinning survive a runtime-launched session?
 - **U3** Does gc run the kit's `lane` formula against the kit's one
   database (fact 2), or does it insist on a store per rig?
-- **U4** *Embedded mode answered by Stage A: yes (§5).* Server mode is
-  still unmeasured.
+- **U4** *Answered by Stage A in both modes: yes (§5).*
 - **U5** What does an idle controller cost in model turns? The target is 0.
 - **U6** *Answered by reading; now fact 13.*
 - **U7** Does `pi-actors` have any entry point for `spawn` and `send` that
@@ -527,6 +526,16 @@ Full table: `.scratch-stage-a/embedded-20261124/result.md`; harness:
 route B probe and two builders of another session during the run. Not
 measured: more than five writers, and server mode, which was to run only
 if embedded failed but is what Gas City uses (see the S3 reading below).
+
+**Stage A, server mode, measured 2026-11-24/25: S8 passes.** Same
+harness, `bd init --server`, 28,825 s (21:36:23Z to 05:36:48Z). Lost
+writes 0 of 22,915; duplicated 0 of 22,915; issues in the export 4,584 of
+4,584; ops failed after retries 0 of 33,037; failed attempts before a
+retry 0 of 33,037; longest silence 9 s. Table:
+`docs/reviews/2026-11-25-stage-a-s8-server-result.md`. Server mode did
+about a third more operations in the same time (33,037 against 24,845).
+The retry wrapper was exercised in neither mode. Still not measured: more
+than five writers.
 
 **Stage B -- can Gas City launch pi? One hour.**
 
