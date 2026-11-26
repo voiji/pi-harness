@@ -36,6 +36,51 @@ Two things the owner should weigh before applying it:
   (read the session file, or a lease) or a lane stalls unseen. That
   held a bead for 8 hours here.
 
+## S12 re-read against the docs the owner pointed to, 2026-11-26
+
+Tutorial 03 (`gc session peek`, `gc session logs`) and the exec session
+provider reference. What they change, and what was checked:
+
+- **Gas City could show the error, as screen text.** `gc session peek`
+  on the stopped worker printed "Error: You've hit your 5-hour limit ·
+  resets 8:10pm" (seen during the run, not credited in the table above).
+- **It could not read that worker's transcript.** `gc session logs`
+  answered: "no session_key and workdir fallback is ambiguous for pi
+  work_dir". More than one pi session had used the rig directory, and gc
+  finds a pi transcript by directory. It worked earlier on a rig with one
+  session.
+- **gc 1.5.1 did react, without saying why.** Supervisor log: three
+  `idle-claim-nudge` attempts on the worker, after which the bead was
+  open and unclaimed again. No event, and the session stayed `active`.
+- **The docs describe limit handling that the installed release does not
+  have.** Config reference, `work_ladder`: a seat refused twice with a
+  rate limit "as its own transcript records them" is paced, restarted
+  once on a fresh conversation, and reported as a `work.rate_limited`
+  event; a spent usage quota raises one alert. Exec provider reference,
+  `observe.v1`: before recycling a dead session gc reads its screen, and
+  "a rate-limit screen quarantines it". In the 1.5.1 binary, `strings`
+  finds 0 occurrences of `work.rate_limited`, `work_ladder`, `observe.v1`
+  and `kill-object`, and `session_reconciler = "v2"` under `[daemon]` is
+  warned about as an unknown field. 1.5.1 is the latest release
+  (2026-10-24); the docs track a newer build.
+- **The exec session provider is the spec's runtime seam (§4.7) as a
+  supported interface**: a script gc calls per operation (start, stop,
+  peek, nudge, metadata), with `gc runtime conformance` to check it. A
+  kit-owned provider script is where reading pi's session file would go.
+
+So S12 still fails on 1.5.1 as installed, but as a release lag and a
+transcript-lookup problem, not as something Gas City has no answer to.
+The text form remains: both of gc's mechanisms read a screen or a
+transcript, and `docs/HUB.md` asks `limit_match` for the API's own error
+object. Not done: building gc from HEAD and re-running S12; injecting a
+limit (S12 has only been seen with a real one).
+
+Correction to the S3 reading: Gas City's gate sweep does mail `human`
+about the kit's open audit gates, hourly per gate ("Reminder — human gate
+still open"): 16 mails in about 9 hours for two gates. The earlier "no
+mail to human" was true only for the minutes that test ran. The gates
+themselves were not changed.
+
 ## Also measured
 
 - **Idle is not zero model turns (U5).** With no work, the city's `bd.dog`
