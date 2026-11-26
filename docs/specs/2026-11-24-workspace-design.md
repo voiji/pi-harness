@@ -614,6 +614,15 @@ rigs, prepared by hand. Each criterion is a count with its denominator.
 - **S12** `error` returns the API error object of a session ended by an
   injected limit error (U9).
 
+**Stage C result, measured 2026-11-25/26:**
+`docs/reviews/2026-11-26-stage-c-result.md`. S2, S4, S6 and S11 pass (one
+run each); S5 passes differently (gc restarts the same session, the step
+is never released, no `LOST`, no round); **S12 fails**: a worker stopped
+by a real 5-hour limit was listed `active` for 8 hours and the error was
+only in pi's own session file. By the rule below Gas City is therefore
+not adopted as written; whether to amend the rule is an open owner
+decision. U5 is answered: idle is not zero model turns under Gas City.
+
 **Decision rule.** S1, S2, S3, S11 and S12 are gating. Gas City is adopted
 only if S1-S6, S11 and S12 all pass inside the timeboxes. Otherwise the
 Stage C criteria are run over herdr plus a minimal tick written here, and
