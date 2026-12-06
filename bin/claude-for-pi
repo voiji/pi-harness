@@ -50,16 +50,16 @@ if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR" != "$DIR" ]; then
     "$CLAUDE_CONFIG_DIR" "$DIR" "$TIER" >&2
 fi
 
-# Optional account failover through claude-baton: if the resolved account is
-# near its usage limit, start this NEW conversation on the account baton picks.
+# Optional account failover through limitswap: if the resolved account is
+# near its usage limit, start this NEW conversation on the account limitswap picks.
 # Never on a resume: the conversation's files live in the first account's
-# folder. Skipped when baton is not installed or BATON_DISABLE=1. Any baton
+# folder. Skipped when limitswap is not installed or LIMITSWAP_DISABLE=1. Any limitswap
 # failure keeps the resolved account.
-case " $* " in *" --resume "*|*" -r "*|*" --continue "*|*" -c "*) BATON_RESUME=1 ;; *) BATON_RESUME=0 ;; esac
-if [ "$BATON_RESUME" = 0 ] && [ "${BATON_DISABLE:-0}" != 1 ] && command -v baton >/dev/null 2>&1; then
-  PICKED="$(baton pick --config-dir "$DIR" --print-dir 2>/dev/null)" || PICKED=""
+case " $* " in *" --resume "*|*" -r "*|*" --continue "*|*" -c "*) LIMITSWAP_RESUME=1 ;; *) LIMITSWAP_RESUME=0 ;; esac
+if [ "$LIMITSWAP_RESUME" = 0 ] && [ "${LIMITSWAP_DISABLE:-0}" != 1 ] && command -v limitswap >/dev/null 2>&1; then
+  PICKED="$(limitswap pick --config-dir "$DIR" --print-dir 2>/dev/null)" || PICKED=""
   if [ -n "$PICKED" ] && [ "$PICKED" != "$DIR" ] && [ -d "$PICKED" ]; then
-    printf 'claude-for-pi: %s is near its usage limit; claude-baton moved this conversation to %s\n' \
+    printf 'claude-for-pi: %s is near its usage limit; limitswap moved this conversation to %s\n' \
       "$DIR" "$PICKED" >&2
     DIR="$PICKED"
   fi
