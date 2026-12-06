@@ -50,6 +50,21 @@ if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR" != "$DIR" ]; then
     "$CLAUDE_CONFIG_DIR" "$DIR" "$TIER" >&2
 fi
 
+# Optional account failover through claude-baton: if the resolved account is
+# near its usage limit, start this NEW conversation on the account baton picks.
+# Never on a resume: the conversation's files live in the first account's
+# folder. Skipped when baton is not installed or BATON_DISABLE=1. Any baton
+# failure keeps the resolved account.
+case " $* " in *" --resume "*|*" -r "*|*" --continue "*|*" -c "*) BATON_RESUME=1 ;; *) BATON_RESUME=0 ;; esac
+if [ "$BATON_RESUME" = 0 ] && [ "${BATON_DISABLE:-0}" != 1 ] && command -v baton >/dev/null 2>&1; then
+  PICKED="$(baton pick --config-dir "$DIR" --print-dir 2>/dev/null)" || PICKED=""
+  if [ -n "$PICKED" ] && [ "$PICKED" != "$DIR" ] && [ -d "$PICKED" ]; then
+    printf 'claude-for-pi: %s is near its usage limit; claude-baton moved this conversation to %s\n' \
+      "$DIR" "$PICKED" >&2
+    DIR="$PICKED"
+  fi
+fi
+
 REAL="$(claude_real_bin)" || { printf 'claude-for-pi: no real claude binary found (exit 78)\n' >&2; exit 78; }
 claude_child_env "$DIR"
 exec env -i "${CLAUDE_ENVARGS[@]}" "$REAL" "$@"
