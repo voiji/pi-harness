@@ -1,13 +1,22 @@
 # event	tools	scope	command
 # Claude Code hook commands that extensions/cc-hooks.ts runs on pi's tool events.
-# event: PreToolUse|PostToolUse|SessionStart|PreCompact|SubagentStart|Stop|env. tools: regex over pi tool names
-# (anchored); `-` for the three session events.
-# scope: all | child (child = only in a session started with --actors-id).
+# event: PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|PreCompact|SubagentStart|Stop|env. tools: regex
+# over pi tool names (anchored); `-` for the events that carry no tool.
+# scope: all | child (child = only in a session started with --actors-id), optionally `,closed`.
+#   closed (PreToolUse only): a hook that times out, cannot start, or exits other than 0 or 2 blocks the call.
+#   Mark a row closed only when its hook exits 0 or 2 on every input: a closed row with a missing or broken
+#   script blocks every matching call, in every session and child.
 # command: run with sh -c, Claude-Code-shaped JSON on stdin.
 # env rows: `env<TAB>NAME<TAB>all<TAB>path` exports NAME (path shell-expanded) when that path exists;
 # rows whose command uses an unset NAME are dropped, so absent plugins cost nothing.
-PreToolUse	bash	all	$HOME/.claude/hooks/block-owed-verification.sh
+PreToolUse	bash	all,closed	$HOME/.claude/hooks/block-owed-verification.sh
+# Destructive bash commands (rm -rf, git reset --hard, ...): cc-safety-net, inert until it is installed
+# (npm i -g cc-safety-net). It fails open: a broken safety net must not block all bash.
+env	CC_SAFETY_NET_BIN	all	$(command -v cc-safety-net)
+PreToolUse	bash	all	"$CC_SAFETY_NET_BIN" hook --claude-code
 PreToolUse	bash	all	rtk hook claude
+# A child has no user to answer `question` (pi-code returns "User cancelled", which reads like a decision).
+PreToolUse	question	child	cat >/dev/null; echo "No user can answer questions in a child session. Decide with your best judgment and state the assumption in your report, or put the question in your report for the parent." >&2; exit 2
 PreToolUse	read|bash	all	$HOME/.local/bin/jcodemunch-mcp hook-pretooluse
 PostToolUse	edit|write	all	$HOME/.local/bin/jcodemunch-mcp hook-posttooluse
 PostToolUse	edit|write	child	python3 $HOME/.claude/hooks/wip-snapshot.py
@@ -17,6 +26,6 @@ PostToolUse	edit|write	child	python3 $HOME/.claude/hooks/wip-snapshot.py
 #     repo's three-day-old focus files. pi's own compaction summary already lists read/modified files.
 #   PreCompact jcodemunch hook-precompact -- only registers a Claude transcript path, which pi has none of.
 SubagentStart	-	child	$HOME/.local/bin/jcodemunch-mcp hook-subagent-start
-env	CLAUDE_PLUGIN_ROOT	all	${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/plugins/docledger
-PostToolUse	edit|write|read	all	bun run "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" hook --event PostToolUse
-Stop	-	all	bun run "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" hook --event Stop
+# docledger has no hook since its commit 445e39c ("Strip to the minimum"): its src/cli.ts and Stop hook are gone,
+# so its PostToolUse and Stop rows were removed here. Use the current docledger as the skill (`/skill:docledger`,
+# linked from ~/.pi/agent/skills) or the CI gate (`bun <docledger>/src/gate.ts`), which makes a model call.

@@ -1,20 +1,29 @@
 // Runs existing Claude Code hook commands on pi's tool events, so hooks written
 // for Claude Code work unchanged in pi. The bridge feeds each hook a
 // Claude-Code-shaped JSON payload on stdin and interprets exit code / stdout.
-// Also: rtk-style updatedInput rewrites, and the SessionStart / PreCompact /
-// SubagentStart lifecycle hooks (their additionalContext is injected on the next turn).
+// Also: rtk-style updatedInput rewrites, the UserPromptSubmit hook, and the SessionStart /
+// PreCompact / SubagentStart lifecycle hooks (their additionalContext is injected on the next turn).
 // The table is policy/cc-hooks.tsv (override: PI_HARNESS_CC_HOOKS_TABLE).
 // A hook that fails, times out, or prints garbage is ignored: it never wedges a call.
+// The one exception is a PreToolUse row marked `closed` (scope `all,closed`): when its
+// hook times out, cannot start, or exits with a code other than 0 or 2, the call is blocked,
+// as Claude Code does for PreToolUse. Exit 0 with any stdout still passes.
 //
-// PI_HARNESS_CC_HOOKS=off disables it.
+// PI_HARNESS_CC_HOOKS=off disables it. PI_HARNESS_CC_HOOKS_STOP_MAX (default 3) caps the
+// consecutive continuations that Stop hooks can force in one run.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const EVENTS = ["PreToolUse", "PostToolUse", "SessionStart", "PreCompact", "SubagentStart", "Stop", "env"] as const;
+export const EVENTS = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "PreCompact", "SubagentStart", "Stop", "env"] as const;
 export type HookEvent = (typeof EVENTS)[number];
-export type Row = { event: HookEvent; name: string; tools: RegExp; scope: "all" | "child"; command: string };
+export type Row = { event: HookEvent; name: string; tools: RegExp; scope: "all" | "child"; closed: boolean; command: string };
+
+/** True when a closed row's hook did not run to a verdict: timeout, spawn failure, or an exit other than 0 and 2. */
+export function failedClosed(code: number | null): boolean {
+	return code === null || (code !== 0 && code !== 2);
+}
 
 export function parseTable(tsv: string): Row[] {
 	const rows: Row[] = [];
@@ -22,16 +31,19 @@ export function parseTable(tsv: string): Row[] {
 		if (!l.trim() || l.startsWith("#")) continue;
 		const f = l.split("\t");
 		if (f.length < 4) continue;
-		const [event, tools, scope, ...rest] = f;
+		const [event, tools, scopeField, ...rest] = f;
 		if (!(EVENTS as readonly string[]).includes(event)) continue;
+		// scope is `all` or `child`, optionally followed by `,closed`; any other flag drops the row.
+		const [scope, ...flags] = scopeField.split(",");
 		if (scope !== "all" && scope !== "child") continue;
+		if (flags.some((x) => x !== "closed")) continue;
 		let re: RegExp;
 		try {
 			re = new RegExp(`^(?:${tools})$`);
 		} catch {
 			continue;
 		}
-		rows.push({ event: event as HookEvent, name: tools, tools: re, scope, command: rest.join("\t").trim() });
+		rows.push({ event: event as HookEvent, name: tools, tools: re, scope, closed: flags.includes("closed"), command: rest.join("\t").trim() });
 	}
 	return rows;
 }
@@ -137,15 +149,17 @@ export type Verdict = { message?: string; block?: string; context?: string; upda
 
 /** Interpret a finished hook. Anything unexpected is "no verdict" (fail open). */
 export function interpret(event: string, code: number | null, stdout: string, stderr: string): Verdict {
-	if (event === "PreToolUse" && code === 2) return { block: stderr.trim() || "blocked by hook" };
-	if (event === "Stop" && code === 2) return { block: stderr.trim() || "blocked by hook" };
+	if ((event === "PreToolUse" || event === "Stop" || event === "UserPromptSubmit") && code === 2) return { block: stderr.trim() || "blocked by hook" };
 	if (code !== 0) return {};
 	let top: any;
 	try {
 		top = JSON.parse(stdout);
 	} catch {
+		// UserPromptSubmit, as in Claude Code: plain stdout on exit 0 is context for the model.
+		if (event === "UserPromptSubmit" && stdout.trim()) return { context: stdout.trim() };
 		return {};
 	}
+	if (event === "UserPromptSubmit" && top?.decision === "block") return { block: typeof top.reason === "string" && top.reason ? top.reason : "blocked by hook" };
 	// Stop speaks top-level: {decision:"block", reason} asks for a continuation, {systemMessage} is for the user.
 	if (event === "Stop" && top && typeof top === "object") {
 		if (top.decision === "block") return { block: typeof top.reason === "string" && top.reason ? top.reason : "blocked by hook" };
@@ -157,6 +171,11 @@ export function interpret(event: string, code: number | null, stdout: string, st
 	const v: Verdict = {};
 	if (event === "PreToolUse" && hso.permissionDecision === "deny") {
 		v.block = typeof hso.permissionDecisionReason === "string" && hso.permissionDecisionReason ? hso.permissionDecisionReason : "denied by hook";
+		return v;
+	}
+	// pi has no approval prompt to hand "ask" to (and a child has no user), so ask blocks with its reason.
+	if (event === "PreToolUse" && hso.permissionDecision === "ask") {
+		v.block = `needs approval: ${typeof hso.permissionDecisionReason === "string" && hso.permissionDecisionReason ? hso.permissionDecisionReason : "asked by hook"}`;
 		return v;
 	}
 	if (event === "PreToolUse" && hso.updatedInput && typeof hso.updatedInput === "object" && !Array.isArray(hso.updatedInput)) v.updatedInput = hso.updatedInput;
@@ -271,6 +290,10 @@ export default function (pi: { on: (event: string, handler: (event: any, ctx?: a
 		for (const row of select("PreToolUse", event.toolName)) {
 			const payload = buildPayload("PreToolUse", event.toolName, event.input, cwd, sessionOf(ctx), actorsId);
 			const r = await runHook(row.command, payload, preMs, cwd);
+			if (row.closed && failedClosed(r.code)) {
+				const why = r.code === null ? "did not finish" : `exited ${r.code}`;
+				return { block: true, reason: `cc-hooks: the PreToolUse hook \`${row.command}\` ${why}, and its row fails closed, so this call is blocked.` };
+			}
 			const v = interpret("PreToolUse", r.code, r.stdout, r.stderr);
 			if (v.block) return { block: true, reason: v.block };
 			if (v.context && event.toolCallId) keep(event.toolCallId, v.context);
@@ -296,12 +319,15 @@ export default function (pi: { on: (event: string, handler: (event: any, ctx?: a
 		await runLifecycle("SessionStart", ctx, { source: "compact" });
 	});
 	// Stop: pi's agent_before_settle is the last point that can request one more run.
-	// A block's reason is queued as a message and the run continues once; the settle
-	// after that continuation sends stop_hook_active (as Claude Code does) and can never block again.
-	let stopContinued = false;
+	// A block's reason is queued as a message and the run continues. Every settle after a
+	// continuation sends stop_hook_active (as Claude Code does). After stopMax consecutive
+	// continuations a block no longer continues: the turn ends and the user is told, as Claude
+	// Code overrides its Stop hooks after a fixed count. A settle that passes, or a new prompt,
+	// resets the count.
+	const stopMax = Math.max(1, Number(process.env.PI_HARNESS_CC_HOOKS_STOP_MAX) || 3);
+	let stopRounds = 0;
 	pi.on("agent_before_settle", async (event, ctx) => {
-		const active = stopContinued;
-		stopContinued = false;
+		const active = stopRounds > 0;
 		const cwd = ctx?.cwd ?? process.cwd();
 		for (const row of select("Stop")) {
 			const payload: Record<string, unknown> = { hook_event_name: "Stop", cwd, session_id: sessionOf(ctx), stop_hook_active: active };
@@ -316,18 +342,55 @@ export default function (pi: { on: (event: string, handler: (event: any, ctx?: a
 					ctx?.ui?.notify?.(v.message, "info");
 				} catch {}
 			}
-			if (v.block && !active) {
-				stopContinued = true;
+			if (v.block) {
+				if (stopRounds >= stopMax) {
+					stopRounds = 0;
+					try {
+						ctx?.ui?.notify?.(`cc-hooks: a Stop hook still blocks after ${stopMax} continuations; the cap ended the turn. Last reason: ${v.block}`, "warning");
+					} catch {}
+					return undefined;
+				}
+				stopRounds++;
 				return {
 					entries: [...(event?.entries ?? []), { type: "custom_message", customType: "cc-hooks", content: v.block, display: true }],
 					continue: true,
 				};
 			}
 		}
+		stopRounds = 0;
 		return undefined;
 	});
 
+	// UserPromptSubmit runs on prompts a person typed (interactive) and on tasks sent over RPC,
+	// which is how pi-actors hands a child its work. A block drops only a typed prompt and tells
+	// the user why; an RPC task is never dropped, because nobody would see why it vanished.
+	// Prompts sent by extensions (sendUserMessage) run no hook. Context goes out with the
+	// next before_agent_start, like the lifecycle hooks.
+	pi.on("input", async (event, ctx) => {
+		const source = event?.source;
+		if (source === "extension") return { action: "continue" };
+		const cwd = ctx?.cwd ?? process.cwd();
+		for (const row of select("UserPromptSubmit")) {
+			const payload: Record<string, unknown> = { hook_event_name: "UserPromptSubmit", prompt: event?.text ?? "", cwd, session_id: sessionOf(ctx) };
+			if (actorsId) {
+				payload.agent_id = `pi-${actorsId}`;
+				payload.agent_type = "pi-child";
+			}
+			const r = await runHook(row.command, payload, lifeMs, cwd);
+			const v = interpret("UserPromptSubmit", r.code, r.stdout, r.stderr);
+			if (v.block && source === "interactive") {
+				try {
+					ctx?.ui?.notify?.(v.block, "warning");
+				} catch {}
+				return { action: "handled" };
+			}
+			if (v.context) pending.push(v.context);
+		}
+		return { action: "continue" };
+	});
+
 	pi.on("before_agent_start", async (_event, ctx) => {
+		stopRounds = 0;
 		if (actorsId && !subagentStarted) {
 			subagentStarted = true;
 			await runLifecycle("SubagentStart", ctx);

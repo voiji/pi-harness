@@ -131,10 +131,15 @@ import ext from "$ROOT/extensions/cc-hooks.ts";
 let n = 0; ext({ on: () => { n++; } }); console.log(n);
 PROBE
 assert_eq "$(PI_HARNESS_CC_HOOKS=off PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "0" "PI_HARNESS_CC_HOOKS=off registers no handler"
-assert_eq "$(PI_HARNESS_CC_HOOKS= PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "7" "...and without it all seven handlers are registered"
+assert_eq "$(PI_HARNESS_CC_HOOKS= PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "8" "...and without it all eight handlers are registered"
 assert_eq "$(PI_HARNESS_CC_HOOKS_TABLE="$FIX/nope.tsv" node "$FIX/off.ts" 2>&1)" "0" "an unreadable table registers nothing"
-# The shipped table: six rows, and neither jcodemunch session hook (see the table's own comment).
-assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "9" "the shipped table has nine rows (six hooks, three docledger rows incl. its env row)"
+# The shipped table, and neither jcodemunch session hook (see the table's own comment).
+assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "9" "the shipped table has nine rows (six hooks, the question block, two safety-net rows)"
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'docledger')" "0" "no row runs docledger, which has had no hook entry point since its strip"
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'block-owed-verification' )" "1" "the verification guard is shipped once..."
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep 'block-owed-verification' | cut -f3)" "all,closed" "...and fails closed"
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -cE $'^PreToolUse\tquestion\tchild\t')" "1" "children get a PreToolUse row that refuses the question tool"
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep 'CC_SAFETY_NET_BIN' | grep -v '^env' | cut -f2,3)" $'bash\tall' "the safety net guards bash only and fails open"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -cE '^(SessionStart|PreCompact)')" "0" "the shipped table carries no SessionStart or PreCompact row"
 
 # ---- updatedInput rewrites and the lifecycle events ------------------------
@@ -272,7 +277,8 @@ out.stopPayload = JSON.stringify([lines[0].hook_event_name, lines[0].cwd === pro
 for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
 PROBE
 rm -f "$FIX/stop.log"
-OUT="$(env -u PI_SESSION_ID -u FIXPLUG FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table3.tsv" node "$FIX/stop.ts" 2>&1)"
+# STOP_MAX=1 pins the one-continuation behaviour these assertions describe; the counted cap is tested below.
+OUT="$(env -u PI_SESSION_ID -u FIXPLUG FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table3.tsv" PI_HARNESS_CC_HOOKS_STOP_MAX=1 node "$FIX/stop.ts" 2>&1)"
 assert_eq "$(got iBlock)" '{"block":"R"}' "Stop decision:block is a block with its reason"
 assert_eq "$(got iMsg)" '{"message":"M"}' "Stop systemMessage is a user message, not a block"
 assert_eq "$(got iExit2)" '{"block":"why"}' "Stop exit 2 blocks with stderr"
@@ -300,5 +306,129 @@ PROBE
 printf 'Stop\t-\tall\t%s\n' "$FIX/stopmsg.sh" > "$FIX/table4.tsv"
 assert_eq "$(env FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table4.tsv" node "$FIX/stopmsg.ts" 2>&1)" '["undefined",["just advice"],"undefined"]' \
   "a Stop systemMessage is shown to the user and neither continues the run nor errors without a UI"
+
+# ---- fail-closed rows, ask, UserPromptSubmit, the counted Stop cap -----------
+mk ok-silent.sh '#!/bin/sh
+cat >/dev/null; exit 0'
+mk ask.sh '#!/bin/sh
+cat >/dev/null; echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"looks risky\"}}"'
+mk ups-block.sh '#!/bin/sh
+cat >/dev/null; echo "no secrets in prompts" >&2; exit 2'
+mk ups-json.sh '#!/bin/sh
+cat >/dev/null; echo "{\"decision\":\"block\",\"reason\":\"json-no\"}"'
+mk ups-ctx.sh '#!/bin/sh
+in=$(cat); printf "%s\n" "$in" > "$1"; echo "plain context line"'
+{
+  row PreToolUse  'edit'  all,closed  "$FIX/exit1.sh"
+  row PreToolUse  'find'  all,closed  "$FIX/missing-cmd.sh"
+  row PreToolUse  'ls'    all,closed  "$FIX/sleepy.sh"
+  row PreToolUse  'grep'  all,closed  "$FIX/garbage.sh"
+  row PreToolUse  'read'  all,closed  "$FIX/ok-silent.sh"
+  row PreToolUse  'write' all         "$FIX/ask.sh"
+  row PreToolUse  'bash'  all,bogus   "$FIX/exit2.sh"
+  row PreToolUse  'bash'  child,closed "$FIX/exit1.sh"
+} > "$FIX/table5.tsv"
+cat > "$FIX/closed.ts" <<PROBE
+import { readFileSync } from "node:fs";
+import ext, { parseTable, interpret } from "$ROOT/extensions/cc-hooks.ts";
+const out: Record<string, string> = {};
+const rows = parseTable(readFileSync(process.env.PI_HARNESS_CC_HOOKS_TABLE!, "utf8"));
+out.parsed = JSON.stringify(rows.map((r) => [r.name, r.scope, r.closed]));
+out.iAsk = JSON.stringify(interpret("PreToolUse", 0, '{"hookSpecificOutput":{"permissionDecision":"ask"}}', ""));
+const h: any = {}; ext({ on: (n: string, f: any) => { h[n] = f; } });
+const ctx = { cwd: process.env.FIXDIR };
+const call = async (toolName: string) => JSON.stringify((await h.tool_call({ toolName, input: {}, toolCallId: "x" }, ctx)) ?? null);
+out.exit1 = await call("edit");
+out.missing = await call("find");
+out.timeout = await call("ls");
+out.garbage = await call("grep");
+out.silent = await call("read");
+out.ask = await call("write");
+out.rootSkipsChildClosed = await call("bash");
+for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
+PROBE
+OUT="$(env -u PI_SESSION_ID FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table5.tsv" PI_HARNESS_CC_HOOKS_PRE_MS=700 node "$FIX/closed.ts" 2>&1)"
+assert_eq "$(got parsed)" '[["edit","all",true],["find","all",true],["ls","all",true],["grep","all",true],["read","all",true],["write","all",false],["bash","child",true]]' \
+  "the scope field takes a closed flag; a row with an unknown flag is dropped"
+assert_eq "$(got iAsk)" '{"block":"needs approval: asked by hook"}' "permissionDecision ask blocks: pi has no approval prompt to hand it to"
+assert_eq "$(got ask)" '{"block":true,"reason":"needs approval: looks risky"}' "...and the ask reason reaches the model"
+assert_eq "$(got exit1 | grep -c 'fails closed')" "1" "a closed row that exits 1 blocks the call"
+assert_eq "$(got missing | grep -c 'fails closed')" "1" "a closed row whose command is missing blocks the call"
+assert_eq "$(got timeout | grep -c 'did not finish')" "1" "a closed row that times out blocks the call"
+assert_eq "$(got garbage)" "null" "a closed row that exits 0 with garbage stdout still passes"
+assert_eq "$(got silent)" "null" "a closed row that exits 0 silently passes"
+assert_eq "$(got rootSkipsChildClosed)" "null" "a closed child-scope row is still skipped in a root session"
+
+{
+  row UserPromptSubmit '-' all "$FIX/ups-ctx.sh $FIX/ups.json"
+} > "$FIX/table6.tsv"
+{
+  row UserPromptSubmit '-' all "$FIX/ups-block.sh"
+} > "$FIX/table7.tsv"
+{
+  row UserPromptSubmit '-' all "$FIX/ups-json.sh"
+} > "$FIX/table8.tsv"
+cat > "$FIX/ups.ts" <<PROBE
+import ext, { interpret } from "$ROOT/extensions/cc-hooks.ts";
+const out: Record<string, string> = {};
+out.iPlain = JSON.stringify(interpret("UserPromptSubmit", 0, "hello\n", ""));
+out.iExit2 = JSON.stringify(interpret("UserPromptSubmit", 2, "", "nope"));
+out.iJsonCtx = JSON.stringify(interpret("UserPromptSubmit", 0, '{"hookSpecificOutput":{"additionalContext":"C"}}', ""));
+const h: any = {}; ext({ on: (n: string, f: any) => { h[n] = f; } });
+const notes: string[] = [];
+const ctx = { cwd: process.env.FIXDIR, ui: { notify: (m: string) => notes.push(m) } };
+const typed = await h.input({ text: "fix the bug", source: "interactive" }, ctx);
+out.typed = JSON.stringify(typed ?? null);
+const ext1 = await h.input({ text: "from an extension", source: "extension" }, ctx);
+out.extension = JSON.stringify(ext1 ?? null);
+const bas = await h.before_agent_start({}, ctx);
+out.injected = JSON.stringify(bas?.message ?? null);
+out.notes = JSON.stringify(notes);
+for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
+PROBE
+cat > "$FIX/upsblock.ts" <<PROBE
+import ext from "$ROOT/extensions/cc-hooks.ts";
+const h: any = {}; ext({ on: (n: string, f: any) => { h[n] = f; } });
+const notes: string[] = [];
+const ctx = { cwd: process.env.FIXDIR, ui: { notify: (m: string) => notes.push(m) } };
+const typed = await h.input({ text: "x", source: "interactive" }, ctx);
+const rpc = await h.input({ text: "x", source: "rpc" }, ctx);
+console.log(JSON.stringify([typed ?? null, rpc ?? null, notes]));
+PROBE
+rm -f "$FIX/ups.json"
+OUT="$(env -u PI_SESSION_ID FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table6.tsv" node "$FIX/ups.ts" 2>&1)"
+assert_eq "$(got iPlain)" '{"context":"hello"}' "UserPromptSubmit plain stdout is context, as in Claude Code"
+assert_eq "$(got iExit2)" '{"block":"nope"}' "UserPromptSubmit exit 2 blocks with stderr"
+assert_eq "$(got iJsonCtx)" '{"context":"C"}' "UserPromptSubmit additionalContext is context"
+assert_eq "$(got typed)" '{"action":"continue"}' "a typed prompt with only context passes"
+assert_eq "$(got injected)" '{"customType":"cc-hooks","content":"plain context line","display":false}' "...and its context arrives with the next before_agent_start"
+assert_eq "$(got extension)" '{"action":"continue"}' "a prompt sent by an extension runs no UserPromptSubmit hook"
+assert_eq "$(sed -n 's/.*"hook_event_name":"\([A-Za-z]*\)".*"prompt":"\([^"]*\)".*/\1 \2/p' "$FIX/ups.json")" "UserPromptSubmit fix the bug" "the hook receives the prompt text on stdin"
+assert_eq "$(env -u PI_SESSION_ID FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table7.tsv" node "$FIX/upsblock.ts" 2>&1)" \
+  '[{"action":"handled"},{"action":"continue"},["no secrets in prompts"]]' \
+  "a UserPromptSubmit block drops a typed prompt and tells the user, but never drops an rpc task (a child's)"
+assert_eq "$(env -u PI_SESSION_ID FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table8.tsv" node "$FIX/upsblock.ts" 2>&1)" \
+  '[{"action":"handled"},{"action":"continue"},["json-no"]]' "a UserPromptSubmit decision:block blocks too"
+
+cat > "$FIX/stopcap.ts" <<PROBE
+import { readFileSync } from "node:fs";
+import ext from "$ROOT/extensions/cc-hooks.ts";
+const h: any = {}; ext({ on: (n: string, f: any) => { h[n] = f; } });
+const notes: string[] = [];
+const ctx = { cwd: process.env.FIXDIR, ui: { notify: (m: string) => notes.push(m) } };
+const r: string[] = [];
+for (let i = 0; i < 4; i++) r.push(String((await h.agent_before_settle({ entries: [] }, ctx))?.continue));
+await h.before_agent_start({}, ctx);
+r.push(String((await h.agent_before_settle({ entries: [] }, ctx))?.continue));
+const active = readFileSync(process.env.FIXDIR + "/stop.log", "utf8").trim().split("\n").map((l) => JSON.parse(l).stop_hook_active).join(",");
+console.log(JSON.stringify([r.join(","), active, notes.filter((n) => n.includes("cap")).length]));
+PROBE
+rm -f "$FIX/stop.log"; printf 'Stop\t-\tall\t%s\n' "$FIX/stopblock.sh $FIX/stop.log" > "$FIX/table9.tsv"
+assert_eq "$(env -u PI_SESSION_ID FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table9.tsv" PI_HARNESS_CC_HOOKS_STOP_MAX=3 node "$FIX/stopcap.ts" 2>&1)" \
+  '["true,true,true,undefined,true","false,true,true,true,false",1]' \
+  "a hook that always blocks gets STOP_MAX continuations, then the user is told the cap ended the turn; a new prompt resets the count"
+rm -f "$FIX/stop.log"
+assert_eq "$(env -u PI_SESSION_ID -u PI_HARNESS_CC_HOOKS_STOP_MAX FIXDIR="$FIX" PI_HARNESS_CC_HOOKS_TABLE="$FIX/table9.tsv" node "$FIX/stopcap.ts" 2>&1 | cut -d'"' -f2)" \
+  "true,true,true,undefined,true" "the default cap is three continuations"
 
 assert_summary
