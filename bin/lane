@@ -71,7 +71,7 @@ cmd_new() { # <name> <account> [base]
   local excl; excl="$(git -C "$dir" rev-parse --git-path info/exclude)"
   mkdir -p "$(dirname "$excl")"
   grep -qxF '.lane-env' "$excl" 2>/dev/null || echo '.lane-env' >> "$excl"
-  # `lanes/` too: HUB.md step 2 writes briefs and status files into the
+  # `/lanes/` too: HUB.md step 2 writes briefs and status files into the
   # ORCHESTRATED repo's own checkout, so `?? lanes/` appears the moment the
   # hub writes its first brief. The hub's board directory is kit bookkeeping,
   # not the repo's content, and it must not read as dirt -- not least because
@@ -79,7 +79,16 @@ cmd_new() { # <name> <account> [base]
   # the main checkout and all its linked worktrees (git resolves
   # --git-path info/exclude to the common dir), so writing it here covers
   # the repo the hub runs in, which is where `lanes/` actually lands.
-  grep -qxF 'lanes/' "$excl" 2>/dev/null || echo 'lanes/' >> "$excl"
+  # ANCHORED (`/lanes/`): the board is the top-level directory only. An
+  # unanchored `lanes/` matches at any depth and so also hid docs/lanes/,
+  # where repo-gates' lane-pending gate reads tracked lane reports (ph-yft0).
+  # An older bin/lane wrote the unanchored line; rewrite it in place, keeping
+  # one `/lanes/` and every other line as it was.
+  if grep -qxF 'lanes/' "$excl" 2>/dev/null; then
+    awk '$0 == "lanes/" { $0 = "/lanes/" } $0 == "/lanes/" && seen++ { next } { print }' \
+      "$excl" > "$excl.tmp.$$" && mv "$excl.tmp.$$" "$excl"
+  fi
+  grep -qxF '/lanes/' "$excl" 2>/dev/null || echo '/lanes/' >> "$excl"
   # The grammar here must be exactly what lib/resolve.sh's lane_pin_parse accepts.
   cat > "$dir/.lane-env" <<ENV
 # Source before working in this lane:  . ./.lane-env

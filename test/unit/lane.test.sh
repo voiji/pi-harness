@@ -231,11 +231,35 @@ assert_eq "$(git -C "$REPO" branch --list 'lane/omega' | wc -l | tr -d ' ')" "1"
 # makes from inside the lane lands in this same file -- measured.)
 EXCL2="$(cd "$REPO" && git rev-parse --git-path info/exclude && :)"
 EXCL2="$REPO/${EXCL2#./}"
-assert_eq "$(grep -qxF 'lanes/' "$EXCL2" 2>/dev/null && echo yes || echo no)" "yes" \
-  "lane new adds lanes/ to the repo's .git/info/exclude"
+assert_eq "$(grep -qxF '/lanes/' "$EXCL2" 2>/dev/null && echo yes || echo no)" "yes" \
+  "lane new adds the ANCHORED /lanes/ to the repo's .git/info/exclude"
 mkdir -p "$REPO/lanes"; printf 'x\tGREEN\t1 of 1\tr\tm\twork\n' > "$REPO/lanes/x.status"
 assert_eq "$(git -C "$REPO" status --porcelain)" "" \
   "a repo with a lanes/ directory full of kit bookkeeping still reads as clean"
+
+# ph-yft0: an unanchored `lanes/` matches a lanes directory at ANY depth, so it
+# also hid docs/lanes/ -- where repo-gates' lane-pending gate reads TRACKED
+# lane reports. Goes red when the exclude is unanchored: docs/lanes/probe.md
+# then reads as ignored and never shows in git status.
+mkdir -p "$REPO/docs/lanes"; echo p > "$REPO/docs/lanes/probe.md"
+( cd "$REPO" && git check-ignore -q docs/lanes/probe.md ); \
+  assert_status 1 $? "docs/lanes/probe.md is NOT ignored (the exclude is anchored to the root)"
+assert_eq "$(git -C "$REPO" status --porcelain --untracked-files=all)" "?? docs/lanes/probe.md" \
+  "docs/lanes/ shows in git status while the top-level lanes/ stays hidden"
+( cd "$REPO" && git check-ignore -q lanes/x.status ); \
+  assert_status 0 $? "the top-level lanes/ is still ignored"
+rm -rf "$REPO/docs"
+
+# An exclude written by an older bin/lane carries the unanchored line; the next
+# `lane new` rewrites it in place, and repeated runs never duplicate it.
+printf 'lanes/\n/lanes/\nlanes/\n' >> "$EXCL2"
+( cd "$REPO" && bash "$ROOT/bin/lane" new anc1 work >/dev/null 2>&1 ); assert_status 0 $? "lane new over a legacy exclude exits 0"
+( cd "$REPO" && bash "$ROOT/bin/lane" new anc2 work >/dev/null 2>&1 ); assert_status 0 $? "a second lane new exits 0"
+assert_eq "$(grep -cxF 'lanes/' "$EXCL2")" "0" "lane new rewrites a legacy unanchored lanes/ line"
+assert_eq "$(grep -cxF '/lanes/' "$EXCL2")" "1" "exactly one /lanes/ line after repair and repeated runs"
+assert_eq "$(grep -cxF '.lane-env' "$EXCL2")" "1" "exactly one .lane-env line after repeated runs"
+( cd "$REPO" && bash "$ROOT/bin/lane" rm anc1 >/dev/null 2>&1 ); assert_status 0 $? "rm anc1"
+( cd "$REPO" && bash "$ROOT/bin/lane" rm anc2 >/dev/null 2>&1 ); assert_status 0 $? "rm anc2"
 
 # jcodemunch worktree manifest: stub binary at the explicit $HOME path. Called
 # on create (with the lane dir) and on remove (after the worktree is gone, with
