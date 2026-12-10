@@ -23,24 +23,15 @@
 # one project. This check reads the agent dir only, so it cannot see those.
 
 pi_packages_check() { # <manifest> <agent dir> -> mismatch lines; 0 all match | 1 mismatch | 2 cannot read the manifest
-  python3 - "$1" "$2" <<'PY'
+  python3 - "$1" "$2" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY'
 import json, os, sys
 manifest_path, agent = sys.argv[1], sys.argv[2]
+sys.path.insert(0, sys.argv[3]); from pispec import source, split
 try:
     manifest = json.load(open(manifest_path))["packages"]
 except Exception as e:
     print(f"pi-packages-check: cannot read {manifest_path} ({e})", file=sys.stderr)
     sys.exit(2)
-
-def source(entry):
-    return entry["source"] if isinstance(entry, dict) else entry
-
-def split(src):
-    """npm:@scope/pkg@1.2.3 -> ("@scope/pkg", "1.2.3"). Other kinds -> (src, None)."""
-    if not isinstance(src, str) or not src.startswith("npm:"): return src, None
-    spec = src[4:]
-    at = spec.find("@", 1)   # skip the scope's leading "@"
-    return (spec, None) if at < 0 else (spec[:at], spec[at + 1:])
 
 def load(name):
     path = os.path.join(agent, name)

@@ -34,9 +34,10 @@ PY
 # entry for the same package (same name, any version or filter); packages the
 # owner added stay, in place. Settings under "settings" are only filled in,
 # never overwritten. pi installs a configured package on its next start.
-python3 - "$AGENT/settings.json" "$ROOT/policy/pi-packages.json" <<'PY'
+python3 - "$AGENT/settings.json" "$ROOT/policy/pi-packages.json" "$ROOT/lib" <<'PY'
 import json, os, sys
 path, manifest_path = sys.argv[1], sys.argv[2]
+sys.path.insert(0, sys.argv[3]); import pispec
 manifest = json.load(open(manifest_path))
 cfg = {}
 if os.path.exists(path):
@@ -47,13 +48,7 @@ if os.path.exists(path):
     if not isinstance(cfg, dict):
         sys.exit(f"install: {path} is valid JSON but not an object; fix or move it, then re-run. Nothing was changed.")
 
-def name(entry):
-    """npm:@scope/pkg@1.2.3 -> npm:@scope/pkg. Other source kinds compare whole."""
-    src = entry["source"] if isinstance(entry, dict) else entry
-    if not isinstance(src, str) or not src.startswith("npm:"): return src
-    spec = src[4:]
-    head, _, tail = spec.rpartition("/") if spec.startswith("@") else ("", "", spec)
-    return "npm:" + (head + "/" if head else "") + tail.split("@", 1)[0]
+name = pispec.key
 
 packages = cfg.get("packages")
 if packages is None: packages = []
@@ -65,7 +60,7 @@ for e in packages:
     n = name(e)
     if n in wanted and n not in placed:
         if e != wanted[n]:
-            src = lambda x: x["source"] if isinstance(x, dict) else x
+            src = pispec.source
             changes.append(f"replaced {src(e)} with {src(wanted[n])}" + ("" if src(e) != src(wanted[n]) else " (filter)"))
         merged.append(wanted[n]); placed.add(n)
     elif n not in wanted:

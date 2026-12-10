@@ -21,15 +21,15 @@
 
 # admission_manifest <manifest> -> "<name>\t<pinned version>\t<filter1>\t<filter2>..."
 admission_manifest() {
-  python3 - "$1" <<'PY'
+  python3 - "$1" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib" && pwd)" <<'PY'
 import json, sys
+sys.path.insert(0, sys.argv[2]); from pispec import source, split
 for p in json.load(open(sys.argv[1]))["packages"]:
-    src = p if isinstance(p, str) else p["source"]
+    src = source(p)
     if not src.startswith("npm:"):
         continue
-    spec = src[4:]
-    at = spec.rfind("@")
-    name, ver = (spec[:at], spec[at+1:]) if at > 0 else (spec, "")
+    name, ver = split(src)
+    ver = ver or ""
     filt = [] if isinstance(p, str) else p.get("extensions", [])
     print("\t".join([name, ver] + filt))
 PY
