@@ -118,6 +118,29 @@ resolve_account() { # <startdir> -> name<TAB>tier<TAB>source | 78, with ONE reas
   return 78
 }
 
+resolve_fixed_account() { # <startdir> <name> -> name<TAB>fixed<TAB>pin-path-or-dash | 78 + one reason line
+  # The account is fixed by the caller (claude-for-pi@<name>, from a claude-acct/<name>/ model).
+  # Only a lane pin can contradict it: the pointer file is not used. A pin that cannot be
+  # read refuses, as in resolve_account, so a work lane can never run on another account.
+  local start="${1-$PWD}" want="${2-}" pin rc name acctpath
+  pin="$(lane_pin_find "$start")"; rc=$?
+  if [ "$rc" -eq 2 ]; then printf 'AMBIGUOUS_PIN\t%s\n' "$pin"; return 78; fi
+  if [ "$rc" -eq 3 ]; then printf 'UNRESOLVABLE_CWD\t%s\n' "$start"; return 78; fi
+  if [ "$rc" -eq 0 ]; then
+    name="$(lane_pin_parse "$pin")" || { printf 'LANE_PIN_RACE\t%s\n' "$pin"; return 78; }
+    if [ "$name" != "$want" ]; then
+      printf 'FIXED_PIN_CONFLICT\t%s\t%s\t%s\n' "$want" "$name" "$pin"; return 78
+    fi
+  else
+    pin=""
+  fi
+  if ! acct_dir "$want" >/dev/null; then
+    acctpath="$(acct_path "$want" 2>/dev/null)" || acctpath="(cannot compute: invalid name or HOME unset)"
+    printf 'FIXED_ACCOUNT_MISSING_DIR\t%s\t%s\n' "$want" "$acctpath"; return 78
+  fi
+  printf '%s\tfixed\t%s\n' "$want" "${pin:--}"
+}
+
 resolve_failure_cause() { # <line from a failed resolve_account> -> one or more human lines (no trailing "fix")
   local line="${1-}" token
   token="$(printf '%s' "$line" | cut -f1)"
@@ -157,6 +180,14 @@ resolve_failure_cause() { # <line from a failed resolve_account> -> one or more 
       local ptr; ptr="$(printf '%s' "$line" | cut -f2)"
       printf '  cause:   %s is empty\n' "$ptr"
       ;;
+    FIXED_PIN_CONFLICT)
+      printf '  cause:   the model fixes account "%s", but %s pins this folder to "%s"\n' \
+        "$(printf '%s' "$line" | cut -f2)" "$(printf '%s' "$line" | cut -f4)" "$(printf '%s' "$line" | cut -f3)"
+      ;;
+    FIXED_ACCOUNT_MISSING_DIR)
+      printf '  cause:   the model fixes account "%s", but %s does not exist\n' \
+        "$(printf '%s' "$line" | cut -f2)" "$(printf '%s' "$line" | cut -f3)"
+      ;;
     LANE_PIN_RACE)
       printf '  cause:   %s changed while being read; re-run\n' "$(printf '%s' "$line" | cut -f2)"
       ;;
@@ -185,9 +216,13 @@ resolve_failure_fix() { # <line from a failed resolve_account> -> exactly one li
     UNRESOLVABLE_CWD)
       printf 're-run from a directory that exists and that you can enter\n'
       ;;
-    LANE_ACCOUNT_MISSING_DIR|POINTER_ACCOUNT_MISSING_DIR)
+    LANE_ACCOUNT_MISSING_DIR|POINTER_ACCOUNT_MISSING_DIR|FIXED_ACCOUNT_MISSING_DIR)
       local name; name="$(printf '%s' "$line" | cut -f2)"
       printf 'account "%s" must exist and be logged in (pi-acct status lists valid names)\n' "$name"
+      ;;
+    FIXED_PIN_CONFLICT)
+      printf 'use claude-acct/%s/<model> in this folder, or run from a folder that is not pinned\n' \
+        "$(printf '%s' "$line" | cut -f3)"
       ;;
     *)
       printf 'pi-acct set <name>     (pi-acct status lists valid names)\n'

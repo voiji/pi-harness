@@ -25,7 +25,14 @@ HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/accounts.sh"
 . "$HERE/../lib/resolve.sh"
 
-if ! RESOLVED="$(resolve_account "$PWD")"; then
+# A claude-acct/<name>/<model> model starts this shim through a link named
+# claude-for-pi@<name> (extensions/claude-acct.ts). The link's own name, not
+# the resolved file's, fixes the account: only a lane pin can contradict it.
+FIXED=""
+case "${BASH_SOURCE[0]##*/}" in claude-for-pi@?*) FIXED="${BASH_SOURCE[0]##*/claude-for-pi@}" ;; esac
+if [ -n "$FIXED" ]; then RESOLVE=(resolve_fixed_account "$PWD" "$FIXED"); else RESOLVE=(resolve_account "$PWD"); fi
+
+if ! RESOLVED="$("${RESOLVE[@]}")"; then
   # RESOLVED still carries resolve_account's one reason line on stdout even
   # though the command substitution above saw a nonzero exit -- that line
   # is the only thing that crosses the `$( )` subshell boundary, so it is
@@ -58,8 +65,11 @@ fi
 # folder. Skipped when limitswap is not installed or LIMITSWAP_DISABLE=1. Any limitswap
 # failure keeps the resolved account.
 case " $* " in *" --resume "*|*" -r "*|*" --continue "*|*" -c "*) LIMITSWAP_RESUME=1 ;; *) LIMITSWAP_RESUME=0 ;; esac
+# A fixed account never moves: limitswap only records it (--keep), also on a
+# resume, so that limitswap's Pi hooks know the account of this session.
+KEEP=(); [ -n "$FIXED" ] && { KEEP=(--keep); LIMITSWAP_RESUME=0; }
 if [ "$LIMITSWAP_RESUME" = 0 ] && [ "${LIMITSWAP_DISABLE:-0}" != 1 ] && command -v limitswap >/dev/null 2>&1; then
-  PICKED="$(limitswap pick --config-dir "$DIR" --print-dir --record-pid "$PPID" 2>/dev/null)" || PICKED=""
+  PICKED="$(limitswap pick --config-dir "$DIR" --print-dir --record-pid "$PPID" ${KEEP[@]+"${KEEP[@]}"} 2>/dev/null)" || PICKED=""
   if [ -n "$PICKED" ] && [ "$PICKED" != "$DIR" ] && [ -d "$PICKED" ]; then
     printf 'claude-for-pi: %s is near its usage limit; limitswap moved this conversation to %s\n' \
       "$DIR" "$PICKED" >&2

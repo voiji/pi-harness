@@ -9,7 +9,12 @@ hub-and-spoke orchestrator over a shared on-disk workspace.
   (`bin/claude-for-pi`), environment hygiene, jCodeMunch MCP and the graphify skill.
   `install.sh` sets it up and gives pi a Claude startup model
   (`PI_HARNESS_DEFAULT_MODEL`, default `claude-sdk/claude-opus-5-5`) where settings
-  have none.
+  have none. The `claude-acct` provider (`extensions/claude-acct.ts`) offers the same
+  models on a named account: `claude-acct/<account>/<model>`, for example
+  `claude-acct/work/claude-opus-5-5`. A session, a `spawn` child or a T3 delegation
+  picks its account through the model name. limitswap never switches such a session
+  to another account. A folder pinned to a different account refuses the model
+  (exit 78).
 - **Packages**: `policy/pi-packages.json` lists the pi packages that this kit uses,
   each at an exact version. `install.sh` merges the list into `settings.json`. A
   listed package replaces the same package there, and packages you added stay. If no

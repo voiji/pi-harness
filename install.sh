@@ -280,6 +280,8 @@ link_symlink "$ROOT/extensions/spawn-guard.ts" "$AGENT/extensions/pi-harness-spa
 # (owed-verification block, jCodeMunch steering and reindex, child edit
 # snapshots) on pi's tool events. See extensions/cc-hooks.ts.
 link_symlink "$ROOT/extensions/cc-hooks.ts" "$AGENT/extensions/pi-harness-cc-hooks.ts" "Claude Code hook bridge extension"
+# claude-acct/<account>/<model>: Claude on a chosen account. See extensions/claude-acct.ts.
+link_symlink "$ROOT/extensions/claude-acct.ts" "$AGENT/extensions/pi-harness-claude-acct.ts" "claude-acct provider extension"
 
 # Put the commands on PATH. Without this, install.sh's own closing line tells
 # the operator to run a command that does not exist -- flagged in review and

@@ -9,6 +9,8 @@
     "(web_enable) and @moguw/pi-advisor (/advisor) call setActiveTools on demand, which changes the tool hash at that",
     "moment, and both make their own pi-ai calls. policy/pi-admission-exceptions.tsv lists every known exception,",
     "including the context hooks of pi-actors, pi-lens and pi-goal-x, which predate the rule.",
+    "pi-t3code-sticky-prefix (added 2026-12-10) keeps the account part of a claude-acct/<account>/<model> parent",
+    "model when T3 delegates. Its trial: no scan hit, route live from turn 2, cache-read share 99.2% with and without it.",
     "A version bump needs a trial: pi-claude-subscription above all, because install.sh patches its",
     "src/provider.ts by exact text.",
     "Record: pi-cc-patterns docs/research/2026-12-07-strategy.md and the 2026-12-10 post."
@@ -43,7 +45,8 @@
     "npm:@cc-mem/pi@0.2.2",
     "npm:@moguw/pi-advisor@0.3.0",
     "npm:@pify/plan-mode@0.5.2",
-    "npm:pi-background@0.4.11"
+    "npm:pi-background@0.4.11",
+    "npm:pi-t3code-sticky-prefix@0.1.2"
   ],
   "settings": {
     "notices": { "cacheMisses": true }

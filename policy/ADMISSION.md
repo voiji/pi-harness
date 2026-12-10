@@ -39,7 +39,7 @@ The table matches the manifest on 2026-12-10.
 | Edit guard, `/lens-*` commands | pi-lens |
 | Subagents (`spawn`, `send`, `stop` tools, `/actors`) | pi-actors, with `extensions/spawn-guard.ts` |
 | `/goal` and the goal and task tools | pi-goal-x |
-| System prompt | pi-claude-subscription |
+| System prompt | pi-claude-subscription for `claude-sdk` models. `extensions/claude-acct.ts` for `claude-acct` models, through the package's own `applyClaudePrompt`, so the text is the same |
 | System prompt sections | `@cc-mem/pi` (memory index), ponytail (`ponytail` section) |
 | Request transforms (`context` handlers) | pi-actors, pi-lens, pi-goal-x, and no others |
 | Claude Code hooks | `extensions/cc-hooks.ts` |

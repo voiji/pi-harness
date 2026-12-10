@@ -341,8 +341,9 @@ still names `model` and `thinking`, from the Spawning table in
 `policy/APPEND_SYSTEM.md` (the same `policy/spawn-tiers.tsv` rows, plus
 `review` and `frontier`, which are not lane tiers). This is enforced, not
 requested: `extensions/spawn-guard.ts`, linked into the agent dir by
-`install.sh`, blocks a `spawn` call that lacks either or names a
-non-`claude-sdk/` model, in every session and every child. Before it
+`install.sh`, blocks a `spawn` call that lacks either or names a model
+that is not `claude-sdk/<model>` or `claude-acct/<account>/<model>`, in
+every session and every child. Before it
 existed, a spawn with no model started its child on pi's startup default
 (measured: `google/gemini-4-argon`, which errored), and the hub then redid
 the work on its own model.

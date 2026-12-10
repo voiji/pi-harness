@@ -160,6 +160,12 @@ run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.t
 # limitswap pick --record-pid, or the limitswap rows in policy/cc-hooks.tsv
 # stop passing --harness pi with that same process ID.
 run_unit "     limitswap wiring"                     "$ROOT/test/unit/limitswap-wiring.test.sh" 1
+# Goes red when: claude-for-pi@<name> stops fixing the account, lets the pointer
+# win over it, runs against a lane pin to another account, or stops passing --keep.
+run_unit "     fixed account (claude-acct)"          "$ROOT/test/unit/fixed-account.test.sh" 1
+# Goes red when: claude-acct stops registering one model per account, streams
+# through the wrong account link, or stops applying the Claude preamble.
+run_unit "     claude-acct provider"                 "$ROOT/test/unit/claude-acct.test.sh" 3
 # Goes red when: the package checker misses a package that is absent, unpinned,
 # filtered differently or installed at another version, or misses tool_search.
 run_unit "     pi package pins and tool_search"      "$ROOT/test/unit/pi-packages.test.sh" 2

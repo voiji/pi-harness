@@ -13,6 +13,18 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const PROVIDER = "claude-sdk/";
+// claude-acct/<account>/<model>: the same models on a named Claude account
+// (extensions/claude-acct.ts).
+export const ACCT_PROVIDER = "claude-acct/";
+
+/** True for claude-sdk/<model> and claude-acct/<account>/<model>. */
+export function isClaudeModel(model: string): boolean {
+	if (model.startsWith(PROVIDER)) return model.length > PROVIDER.length;
+	if (!model.startsWith(ACCT_PROVIDER)) return false;
+	const rest = model.slice(ACCT_PROVIDER.length);
+	const slash = rest.indexOf("/");
+	return slash > 0 && slash < rest.length - 1;
+}
 export const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 export type Tier = { tier: string; model: string; thinking: string; when: string };
@@ -50,7 +62,7 @@ export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?
 		model = model.slice(0, colon);
 	}
 	if (!model) problems.push("no `model`: the child would start on pi's startup default, not on a model chosen for its task");
-	else if (!model.startsWith(PROVIDER) || model.length === PROVIDER.length) problems.push(`model "${model}" is not a ${PROVIDER}* model`);
+	else if (!isClaudeModel(model)) problems.push(`model "${model}" is not a ${PROVIDER}<model> or ${ACCT_PROVIDER}<account>/<model> model`);
 	if (!thinking) problems.push("no `thinking` level");
 	else if (!LEVELS.includes(thinking)) problems.push(`thinking "${thinking}" is not one of ${LEVELS.join(", ")}`);
 	if (!problems.length) return undefined;

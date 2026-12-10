@@ -25,6 +25,12 @@ const out: Record<string, string> = {
   noprovider: verdict({ task: "t", model: "claude-haiku-5-5", thinking: "low" }),
   badlevel: verdict({ task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "ultra" }),
   empty: verdict({ task: "t", model: "", thinking: "" }),
+  acct: verdict({ task: "t", model: "claude-acct/work/claude-haiku-5-5", thinking: "low" }),
+  acctSuffix: verdict({ task: "t", model: "claude-acct/personal/claude-sonnet-5-5:high" }),
+  acctBare: verdict({ task: "t", model: "claude-acct/", thinking: "low" }),
+  acctNoModel: verdict({ task: "t", model: "claude-acct/work/", thinking: "low" }),
+  acctNoAccount: verdict({ task: "t", model: "claude-acct//claude-haiku-5-5", thinking: "low" }),
+  acctNamedInRefusal: String((checkSpawn({ task: "t", model: "google/x", thinking: "low" }, tiers) ?? "").includes("claude-acct/<account>/")),
   reasonNamesTable: String((checkSpawn({ task: "t" }, tiers) ?? "").includes("claude-sdk/claude-haiku-5-5  thinking=low")),
 };
 // The handler as pi sees it: registered on tool_call, blocks spawn only.
@@ -51,6 +57,12 @@ assert_eq "$(got google)" "refused" "a non-claude-sdk model is refused"
 assert_eq "$(got noprovider)" "refused" "a model with no provider prefix is refused"
 assert_eq "$(got badlevel)" "refused" "an unknown thinking level is refused"
 assert_eq "$(got empty)" "refused" "empty strings are not a model and a level"
+assert_eq "$(got acct)" "allowed" "a claude-acct/<account>/<model> model is allowed"
+assert_eq "$(got acctSuffix)" "allowed" "...also with the :level suffix"
+assert_eq "$(got acctBare)" "refused" "claude-acct/ alone is refused"
+assert_eq "$(got acctNoModel)" "refused" "claude-acct/<account>/ with no model is refused"
+assert_eq "$(got acctNoAccount)" "refused" "claude-acct/ with an empty account is refused"
+assert_eq "$(got acctNamedInRefusal)" "true" "the refusal names the claude-acct form too"
 assert_eq "$(got reasonNamesTable)" "true" "the refusal carries the routing table, so the retry can choose"
 assert_eq "$(got hookBlocks)" "true" "the tool_call handler blocks a bare spawn"
 assert_eq "$(got hookPasses)" "true" "the tool_call handler passes a well-formed spawn"
