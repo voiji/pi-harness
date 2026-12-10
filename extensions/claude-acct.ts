@@ -52,10 +52,8 @@ async function loadModules(agentDir: string): Promise<Modules> {
 	};
 }
 
-/** A stream that fails at once, the way ClaudeSdkProvider reports its own errors. */
-function failed(ai: any, model: any, message: string) {
-	const stream = ai.createAssistantMessageEventStream();
-	const output = {
+function errorOutput(model: any, message: string) {
+	return {
 		role: "assistant",
 		content: [],
 		api: model.api,
@@ -66,10 +64,41 @@ function failed(ai: any, model: any, message: string) {
 		errorMessage: message,
 		timestamp: Date.now(),
 	};
+}
+
+/** A stream that fails at once, the way ClaudeSdkProvider reports its own errors. */
+function failed(ai: any, model: any, message: string) {
+	const stream = ai.createAssistantMessageEventStream();
+	const output = errorOutput(model, message);
 	stream.push({ type: "start", partial: output });
 	stream.push({ type: "error", reason: "error", error: output });
 	stream.end();
 	return stream;
+}
+
+/**
+ * The account provider streams under the bare model id. Pass its events on
+ * with the full <account>/<model> id, so that pi (session, cost) and T3
+ * (executedModel) see the model that the session asked for.
+ */
+function withModelId(ai: any, inner: AsyncIterable<any>, model: any) {
+	const out = ai.createAssistantMessageEventStream();
+	(async () => {
+		try {
+			for await (const e of inner) {
+				for (const k of ["partial", "message", "error"]) {
+					if (e?.[k] && typeof e[k] === "object") e[k].model = model.id;
+				}
+				out.push(e);
+			}
+		} catch (err) {
+			const output = errorOutput(model, `claude-acct: ${(err as Error)?.message ?? String(err)}`);
+			out.push({ type: "error", reason: "error", error: output });
+		} finally {
+			out.end();
+		}
+	})();
+	return out;
 }
 
 export default async function (pi: any) {
@@ -117,7 +146,7 @@ export default async function (pi: any) {
 			return failed(mod.ai, model,
 				`claude-acct: model "${model.id}" names no known account (known: ${[...providers.keys()].join(", ")}); use claude-acct/<account>/<model>`);
 		}
-		return p.streamSimple({ ...model, id: s.model }, context, options);
+		return withModelId(mod.ai, p.streamSimple({ ...model, id: s.model }, context, options), model);
 	};
 	pi.registerProvider(PROVIDER, {
 		name: "Claude on a chosen account (Agent SDK)",

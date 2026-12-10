@@ -23,16 +23,20 @@ out.models = accountModels(["work", "personal"], [{ id: "m1", name: "M1" }]).map
 const made: any[] = [];
 class FakeProvider {
 	opts: any; constructor(opts: any) { this.opts = opts; made.push(this); }
-	streamSimple = (model: any) => ({ via: this.opts.pathToClaudeCodeExecutable, id: model.id });
+	// Like ClaudeSdkProvider: the events carry the id the provider was given.
+	streamSimple = (model: any) => {
+		calls.push({ via: this.opts.pathToClaudeCodeExecutable, id: model.id });
+		return (async function* () { const m = { model: model.id }; yield { type: "start", partial: m }; yield { type: "done", reason: "stop", message: m }; })();
+	};
 	shutdown() {}
 }
-const events: any[] = [];
+const calls: any[] = []; const streams: any[] = [];
 (globalThis as any).__claudeAcctLoad = async () => ({
 	provider: { ClaudeSdkProvider: FakeProvider, API: "claude-agent-sdk" },
 	models: { claudeModels: () => [{ id: "m1", name: "M1" }, { id: "m2" }] },
 	prompt: { applyClaudePrompt: (ev: any, model: any) => { if (model.provider === "claude-sdk") ev.systemPromptOptions.customPrompt = "CLAUDE"; } },
 	config: { resolveConfig: () => ({ maxSessions: 2 }) },
-	ai: { createAssistantMessageEventStream: () => ({ push: (e: any) => events.push(e), end: () => events.push({ type: "end" }) }) },
+	ai: { createAssistantMessageEventStream: () => { const st = { events: [] as any[], push(e: any) { st.events.push(e); }, end() { st.events.push({ type: "end" }); } }; streams.push(st); return st; } },
 });
 const regs: any[] = []; const handlers: Record<string, any> = {};
 await ext({ registerProvider: (n: string, c: any) => regs.push([n, c]), on: (e: string, h: any) => (handlers[e] = h) });
@@ -41,9 +45,12 @@ const cfg = regs[0]?.[1];
 out.ids = (cfg?.models ?? []).map((m: any) => m.id).join(",");
 out.links = ["work", "personal"].map((a) => existsSync("$FIX/agent/claude-acct/bin/claude-for-pi@" + a) ? readlinkSync("$FIX/agent/claude-acct/bin/claude-for-pi@" + a) : "missing").join(",");
 out.maxSessions = made.map((p) => p.opts.maxSessions).join(",");
-out.stream = JSON.stringify(cfg?.streamSimple({ id: "personal/m1", api: "x", provider: "claude-acct" }, {}, {}));
-cfg?.streamSimple({ id: "ghost/m1", api: "x", provider: "claude-acct" }, {}, {});
-out.ghost = events.filter((e) => e.type === "error").map((e) => e.error.errorMessage).join("|");
+const st = cfg?.streamSimple({ id: "personal/m1", api: "x", provider: "claude-acct" }, {}, {});
+await new Promise((r) => setTimeout(r, 20));
+out.stream = JSON.stringify(calls[0]);
+out.streamIds = (st?.events ?? []).map((e: any) => e.type + ":" + (e.partial ?? e.message ?? e.error)?.model).join(",");
+const gst = cfg?.streamSimple({ id: "ghost/m1", api: "x", provider: "claude-acct" }, {}, {});
+out.ghost = (gst?.events ?? []).filter((e: any) => e.type === "error").map((e: any) => e.error.errorMessage).join("|");
 const ev1 = { systemPromptOptions: {} as any }; handlers.before_agent_start?.(ev1, { model: { provider: "claude-acct" } });
 const ev2 = { systemPromptOptions: {} as any }; handlers.before_agent_start?.(ev2, { model: { provider: "openai" } });
 out.prompt = String(ev1.systemPromptOptions.customPrompt) + "," + String(ev2.systemPromptOptions.customPrompt);
@@ -61,6 +68,8 @@ assert_eq "$(got links)" "$ROOT/bin/claude-for-pi,$ROOT/bin/claude-for-pi" "each
 assert_eq "$(got maxSessions)" "2,2" "each account provider gets the package's configuration"
 assert_eq "$(got stream)" "{\"via\":\"$FIX/agent/claude-acct/bin/claude-for-pi@personal\",\"id\":\"m1\"}" \
   "a personal/m1 model streams through the personal link, with the account taken off the id"
+assert_eq "$(got streamIds)" "start:personal/m1,done:personal/m1,end:undefined" \
+  "...and every event it passes on names the full personal/m1 id, so pi and T3 see the account"
 assert_eq "$(got ghost | grep -c 'known: work, personal')" "1" "an unknown account fails the stream and names the known accounts"
 assert_eq "$(got prompt)" "CLAUDE,undefined" "the Claude preamble is applied to claude-acct models only"
 
