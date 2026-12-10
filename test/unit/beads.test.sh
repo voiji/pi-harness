@@ -380,10 +380,14 @@ assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
 # dispatched as lane rm-stamps.
 # Same day, - 1 = 15: ph-mzz undeferred on the owner's instruction; its
 # measurement is test/stress/builder-load.sh.
+# 2026-12-10, + 1 = 16: ph-mb1g parks Gas City Stage C until a gc release
+# after 1.5.1 can rerun S12 with an injected limit.
+# Same day, + 2 = 18: ph-2utw (change-notes) and ph-of2k (compact-restore),
+# each until the session census crosses its threshold.
 KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
 assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
-assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "15" \
-  "the kit holds exactly 15 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25)"
+assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "18" \
+  "the kit holds exactly 18 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25 + 3 on 2026-12-10)"
 
 # ===== the hub's context carries the record =====
 # The orchestrator's context is the bottleneck, so ~1.4k tokens of prime is a
