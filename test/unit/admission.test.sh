@@ -95,6 +95,21 @@ export default function (pi) { const s = pi.systemPrompt;
   }));
 }
 TS
+# The systemPromptOptions write forms: an assignment, a delete, and a local
+# bound to the sections object and written through. Lines 2 and 3 only read
+# the options and are no hit.
+mkdir -p "$NM/fake-spo"
+printf '{"name":"fake-spo","version":"1.0.0"}\n' > "$NM/fake-spo/package.json"
+cat > "$NM/fake-spo/index.ts" <<'TS'
+export default function (pi) { pi.on("before_agent_start", (e) => {
+  if (e.systemPromptOptions.customPrompt) return;
+  const cwd = e.systemPromptOptions?.cwd ?? ".";
+  e.systemPromptOptions.customPrompt = "x";
+  delete e.systemPromptOptions.sections.old;
+  const sections = e?.systemPromptOptions?.sections;
+  sections.mine = "y";
+}); }
+TS
 cat > "$FIX/manifest.json" <<'JSON'
 { "packages": [
   "npm:fake-planted@1.0.0",
@@ -102,6 +117,7 @@ cat > "$FIX/manifest.json" <<'JSON'
   "npm:@scope/fake-dup@2.0.0",
   { "source": "npm:fake-leaf@1.0.0", "extensions": ["lib/leaf.ts"] },
   "npm:fake-prompt@1.0.0",
+  "npm:fake-spo@1.0.0",
   "npm:fake-missing@9.9.9"
 ] }
 JSON
@@ -136,6 +152,11 @@ assert_eq "$(viol "$F" | tr ';' '\n' | grep '^fake-leaf' | cut -d' ' -f1-3)" \
 assert_eq "$(printf '%s\n' "$F" | awk -F'\t' '$1=="VIOLATION" && $2=="fake-prompt" && $3=="system-prompt" {print $4}' | tr '\n' ' ')" \
   "fake-prompt/index.ts:2 fake-prompt/index.ts:3 fake-prompt/index.ts:4 " \
   "fixture: the returned systemPrompt forms go red (value, shorthand, arrow)"
+# Goes red when: signal 6 misses an assignment to, a delete from, or a local
+# bound to systemPromptOptions, or flags a plain read of it.
+assert_eq "$(printf '%s\n' "$F" | awk -F'\t' '$1=="VIOLATION" && $2=="fake-spo" && $3=="system-prompt-options" {print $4}' | tr '\n' ' ')" \
+  "fake-spo/index.ts:4 fake-spo/index.ts:5 fake-spo/index.ts:6 " \
+  "fixture: the systemPromptOptions write forms go red, a read does not"
 # Goes red when: a missing package fails the run or vanishes from the output
 # instead of showing as ABSENT.
 assert_eq "$(printf '%s\n' "$F" | awk -F'\t' '$1=="ABSENT" {print $2}')" "fake-missing" \
@@ -150,6 +171,7 @@ assert_eq "$(printf '%s\n' "$F" | awk -F'\t' '$1=="ABSENT" {print $2}')" "fake-m
   printf '@scope/fake-dup\tcontext-handler\ttest\n'
   printf 'fake-leaf\tpi-ai-complete\ttest\n'
   printf 'fake-prompt\tsystem-prompt\ttest\n'
+  printf 'fake-spo\tsystem-prompt-options\ttest\n'
   printf 'fake-clean\tset-active-tools\tno such hit\n'
 } > "$FIX/allow.tsv"
 G="$(admission_scan "$FIX/manifest.json" "$FAGENT" "$FIX/allow.tsv")"

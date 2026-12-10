@@ -15,13 +15,15 @@ next request cheap). Two packages that own the same tool or command conflict in 
 
 There is one owner per tool name, slash command, hook family and injection channel. An
 injection channel is a way to add text to a request. Before you adopt a package, make
-sure that a search of its source finds none of these five signals:
+sure that a search of its source finds none of these six signals:
 
 1. A tool or command that already has an owner.
 2. A returned `systemPrompt`.
 3. A call to `setActiveTools`.
 4. A `context` or `context_with_system` handler.
 5. A direct pi-ai `complete` call.
+6. A write to `systemPromptOptions` (`customPrompt` or `sections`): an assignment, a
+   `delete`, or a local bound to the options or their `sections` object.
 
 The source of the rule is `docs/research/2026-12-07-strategy.md` in pi-cc-patterns,
 section "Admission rule".
@@ -77,15 +79,15 @@ The gate cannot catch these things:
   `/goal` command family of pi-goal-x.
 - A clash with a tool of pi core or of the kit's own extensions. Signal 1 compares only
   the manifest packages with each other.
-- A change to the system prompt through `systemPromptOptions` (`customPrompt` or
-  `sections`). pi-claude-subscription, `@cc-mem/pi` and ponytail do this. It is not
-  one of the five signals.
+- A write to `systemPromptOptions` through a helper that gets the options as an
+  argument under another name. Signal 6 sees only writes that name
+  `systemPromptOptions` or a local bound to it.
 - A call in a bundled `dist` file, where the import of pi-ai and the call can sit far
   apart. The test pairs them per file, so it can flag a `complete` method of another
   object in the same bundle.
 - Code in a dependency of the package, for example `@cc-mem/core`.
 - A hook family that two packages share. The rule names hook families, but the test
-  checks only the five signals.
+  checks only the six signals.
 - An indirect form of a signal. Examples are a `setActiveTools` that the code calls
   through another name, `pi.on(SOME_CONST, ...)`, and a `systemPrompt` set on an
   object that the code returns later.

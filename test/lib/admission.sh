@@ -14,7 +14,7 @@
 #   UNRESOLVED <pkg> tool|command  <expression>
 #   OWNER     tool|command  <name>  <pkg>
 #
-# Signals: system-prompt, set-active-tools, context-handler, pi-ai-complete,
+# Signals: system-prompt, system-prompt-options, set-active-tools, context-handler, pi-ai-complete,
 # duplicate-tool:<name>, duplicate-command:<name>. The allowlist keys on
 # (package, signal), never on a file or line, because src/ and dist/ copies
 # of one call would otherwise need two rows.
@@ -82,7 +82,7 @@ $f
   printf '%s' "$seen" | sort
 }
 
-# admission_signals <file>... -> "<file>\t<signal>\t<line>" for signals 2-5.
+# admission_signals <file>... -> "<file>\t<signal>\t<line>" for signals 2-6.
 admission_signals() {
   perl -0777 -ne '
     my $t = $_;
@@ -94,6 +94,12 @@ admission_signals() {
     # 2. a returned systemPrompt, across lines: `return { systemPrompt: x }`,
     # `return { ...e, systemPrompt }` and the arrow form `=> ({ systemPrompt })`.
     while ($t =~ /(?:\breturn\s*|=>\s*\(\s*)\{[^{}]*?\bsystemPrompt\s*[:,}]/g) { next if incomment($t, $-[0]); print "$f\tsystem-prompt\t", ln($t, $-[0]), "\n" }
+    # 6. a write to systemPromptOptions (customPrompt, sections), which changes the
+    # system prompt without returning one: an assignment, a delete, or a local
+    # bound to the options or their sections object (written through later).
+    while ($t =~ /systemPromptOptions(?:\s*\??\.\s*[\w\$]+|\s*\[[^\]]*\])*\s*\+?=(?![=>])/g) { next if incomment($t, $-[0]); print "$f\tsystem-prompt-options\t", ln($t, $-[0]), "\n" }
+    while ($t =~ /\bdelete\s+[\w\$.?\[\]]*systemPromptOptions/g) { next if incomment($t, $-[0]); print "$f\tsystem-prompt-options\t", ln($t, $-[0]), "\n" }
+    while ($t =~ /(?<![=!<>])=\s*[\w\$.?]*\bsystemPromptOptions(?:\s*\??\.\s*sections)?\s*(?:;|\n|,)/g) { next if incomment($t, $-[0]); print "$f\tsystem-prompt-options\t", ln($t, $-[0]), "\n" }
     # 3. a call to setActiveTools; a `typeof x.setActiveTools` probe is not a call.
     while ($t =~ /\bsetActiveTools\s*(?:\?\.\s*)?\(/g) { next if incomment($t, $-[0]); print "$f\tset-active-tools\t", ln($t, $-[0]), "\n" }
     # 4. a context or context_with_system handler on pi.
