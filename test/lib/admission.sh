@@ -52,6 +52,10 @@ admission_files() {
     return 0
   fi
   local todo="" seen="" f rel base cand c
+  # The caller may split the filter on tabs. Restore the default here, or the
+  # import list below stays one word and no import is followed.
+  local IFS=' 	
+'
   for f in "$@"; do todo="$todo$dir/$f
 "; done
   while [ -n "$todo" ]; do
@@ -84,11 +88,12 @@ admission_signals() {
     my $t = $_;
     my $f = $ARGV;
     sub ln { my ($s, $p) = @_; return 1 + (substr($s, 0, $p) =~ tr/\n//); }
-    # A match inside a // or /* */ comment line is prose, not code: skip it.
+    # A match on a line that starts a // or /* */ comment is prose: skip it.
     sub incomment { my ($s, $p) = @_; my $b = rindex($s, "\n", $p - 1) + 1;
-      my $pre = substr($s, $b, $p - $b); return $pre =~ m{//|^\s*(?:/\*|\*)}; }
-    # 2. a returned systemPrompt: `return { ... systemPrompt: ... }`, across lines.
-    while ($t =~ /\breturn\s*\{[^{}]*?\bsystemPrompt\s*:/g) { next if incomment($t, $-[0]); print "$f\tsystem-prompt\t", ln($t, $-[0]), "\n" }
+      my $pre = substr($s, $b, $p - $b); return $pre =~ m{^\s*(?://|/\*|\*)}; }
+    # 2. a returned systemPrompt, across lines: `return { systemPrompt: x }`,
+    # `return { ...e, systemPrompt }` and the arrow form `=> ({ systemPrompt })`.
+    while ($t =~ /(?:\breturn\s*|=>\s*\(\s*)\{[^{}]*?\bsystemPrompt\s*[:,}]/g) { next if incomment($t, $-[0]); print "$f\tsystem-prompt\t", ln($t, $-[0]), "\n" }
     # 3. a call to setActiveTools; a `typeof x.setActiveTools` probe is not a call.
     while ($t =~ /\bsetActiveTools\s*(?:\?\.\s*)?\(/g) { next if incomment($t, $-[0]); print "$f\tset-active-tools\t", ln($t, $-[0]), "\n" }
     # 4. a context or context_with_system handler on pi.

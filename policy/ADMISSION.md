@@ -57,12 +57,15 @@ The table matches the manifest on 2026-12-10.
 row names the package, the signal and a reason. The reason says what the code does and
 what lets the row go. pi-actors, pi-lens and pi-goal-x keep their `context` handlers
 from before the rule. pi-claude-subscription owns the system prompt by design.
+pi-web-access and `@moguw/pi-advisor` came in after the rule, but their source calls
+`setActiveTools` and pi-ai `complete`. Their rows say so.
 
 ## The gate
 
 `test/unit/admission.test.sh` runs the rule on this machine. It reads every package in
 the manifest from `<agent dir>/npm/node_modules/<name>`. It fails on a hit that has no
-row in the exceptions file, and on a row that matches no hit. If a package is not
+row in the exceptions file, and on a row that matches no hit. Signal 1 hits show as
+`duplicate-tool:<name>` or `duplicate-command:<name>`. If a package is not
 installed, the test prints a NOTE line and skips that package. For pi-code and
 pi-extensions, it reads only the files in the `extensions` filter and the files that
 they import with a relative path.
@@ -83,6 +86,9 @@ The gate cannot catch these things:
 - Code in a dependency of the package, for example `@cc-mem/core`.
 - A hook family that two packages share. The rule names hook families, but the test
   checks only the five signals.
+- An indirect form of a signal. Examples are a `setActiveTools` that the code calls
+  through another name, `pi.on(SOME_CONST, ...)`, and a `systemPrompt` set on an
+  object that the code returns later.
 
 ## Trial steps for a new package
 
@@ -97,8 +103,8 @@ Do these steps in order. Do not install the package globally until step 6.
    find it under the scratch project's `.pi` folder. If the scan prints a VIOLATION,
    stop, or write the reason for an exception row first.
 3. Do one headless run with stdin closed, for example
-   `PI_CLAUDE_SDK_DEBUG=/tmp/trial.log pi -p "say hi" < /dev/null`. Print mode waits on
-   an open stdin.
+   `PI_CLAUDE_SDK_DEBUG=/tmp/trial.log pi -p "say hi" < /dev/null`. Print mode (`-p`)
+   waits on an open stdin.
 4. Do a session of three turns or more with `PI_CLAUDE_SDK_DEBUG=<logfile>` set. In the
    log, make sure that the route is `live` from turn 2 on. Make sure that the share of
    cache-read tokens stays within 2 points of a baseline run without the package.

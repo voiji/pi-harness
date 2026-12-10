@@ -28,16 +28,12 @@ printf '%s\n' "$OUT" | awk -F'\t' '$1=="SCANNED" && $3!=$4 {print "  NOTE " $2 "
 printf '%s\n' "$OUT" | awk -F'\t' '$1=="UNRESOLVED" {print "  NOTE " $2 ": a " $3 " name the scan cannot read: " $4}'
 
 # Goes red when: an installed manifest package returns a systemPrompt, calls
-# setActiveTools, adds a context or context_with_system handler, or calls
-# pi-ai complete, and policy/pi-admission-exceptions.tsv has no row for it.
+# setActiveTools, adds a context or context_with_system handler, calls pi-ai
+# complete, or registers a tool or command that another manifest package
+# also registers (signal 1, a duplicate-tool:<name> or duplicate-command:<name>
+# hit), and policy/pi-admission-exceptions.tsv has no row for it.
 violations="$(printf '%s\n' "$OUT" | awk -F'\t' '$1=="VIOLATION" {print "    " $2 " " $3 " at " $4}')"
 assert_eq "$violations" "" "every signal hit in an installed package has an allowlist row"
-
-# Goes red when: two manifest packages register the same tool name or the
-# same slash command (signal 1). The duplicate shows as a VIOLATION above too,
-# unless an allowlist row names it.
-dups="$(printf '%s\n' "$OUT" | awk -F'\t' '$1=="OWNER" {print $2 FS $3}' | sort | uniq -d)"
-assert_eq "$dups" "" "no tool name or command has two owners among the manifest packages"
 
 # Goes red when: an allowlist row matches no hit any more (the package fixed
 # it, or left the manifest). A row with nothing to excuse must be removed, so
@@ -77,18 +73,35 @@ export default function (pi) {
   pi.on("context", async (event) => ({ messages: event.messages }));
 }
 JS
-# A filtered package: only lib/leaf.ts loads, and it imports ./helper.ts.
+# A filtered package: only lib/leaf.ts loads. It imports ./a.ts, then
+# ./helper.ts, which holds the signal: a leaf with two imports must have both
+# followed.
 printf '{"name":"fake-leaf","version":"1.0.0"}\n' > "$NM/fake-leaf/package.json"
-printf 'import { h } from "./helper.ts";\nexport default function (pi) { h(pi); }\n' > "$NM/fake-leaf/lib/leaf.ts"
+printf 'import { a } from "./a.ts";\nimport { h } from "./helper.ts";\nexport default function (pi) { a(); h(pi); }\n' > "$NM/fake-leaf/lib/leaf.ts"
+printf 'export function a() { return 1; }\n' > "$NM/fake-leaf/lib/a.ts"
 printf 'import { complete } from "@earendil-works/pi-ai/compat";\nexport function h(pi) { return complete(1, 2); }\n' > "$NM/fake-leaf/lib/helper.ts"
 printf 'export default function (pi) { return { systemPrompt: "x" }; }\n' > "$NM/fake-leaf/unloaded.ts"
 
+# The returned systemPrompt forms: key with a value, shorthand after a
+# spread, and the arrow form. The `systemPrompt` read on line 1 is no hit.
+mkdir -p "$NM/fake-prompt"
+printf '{"name":"fake-prompt","version":"1.0.0"}\n' > "$NM/fake-prompt/package.json"
+cat > "$NM/fake-prompt/index.ts" <<'TS'
+export default function (pi) { const s = pi.systemPrompt;
+  pi.on("before_agent_start", (e) => { return { systemPrompt: "x" }; });
+  pi.on("before_agent_start", (e) => { const systemPrompt = "y"; return { ...e, systemPrompt }; });
+  pi.on("before_agent_start", (e) => ({
+    systemPrompt: e.systemPrompt + "z",
+  }));
+}
+TS
 cat > "$FIX/manifest.json" <<'JSON'
 { "packages": [
   "npm:fake-planted@1.0.0",
   "npm:fake-clean@1.0.0",
   "npm:@scope/fake-dup@2.0.0",
   { "source": "npm:fake-leaf@1.0.0", "extensions": ["lib/leaf.ts"] },
+  "npm:fake-prompt@1.0.0",
   "npm:fake-missing@9.9.9"
 ] }
 JSON
@@ -118,6 +131,11 @@ assert_eq "$(viol "$F" | tr ';' '\n' | grep -c '^@scope/fake-dup context-handler
 assert_eq "$(viol "$F" | tr ';' '\n' | grep '^fake-leaf' | cut -d' ' -f1-3)" \
   "fake-leaf pi-ai-complete fake-leaf/lib/helper.ts:2" \
   "fixture: a filtered package is scanned through its leaf files and their imports only"
+# Goes red when: signal 2 misses a returned systemPrompt written as a key
+# with a value, as a shorthand after a spread, or in an arrow function body.
+assert_eq "$(printf '%s\n' "$F" | awk -F'\t' '$1=="VIOLATION" && $2=="fake-prompt" && $3=="system-prompt" {print $4}' | tr '\n' ' ')" \
+  "fake-prompt/index.ts:2 fake-prompt/index.ts:3 fake-prompt/index.ts:4 " \
+  "fixture: the returned systemPrompt forms go red (value, shorthand, arrow)"
 # Goes red when: a missing package fails the run or vanishes from the output
 # instead of showing as ABSENT.
 assert_eq "$(printf '%s\n' "$F" | awk -F'\t' '$1=="ABSENT" {print $2}')" "fake-missing" \
@@ -131,6 +149,7 @@ assert_eq "$(printf '%s\n' "$F" | awk -F'\t' '$1=="ABSENT" {print $2}')" "fake-m
   printf '@scope/fake-dup\tduplicate-tool:shared_tool\ttest\n'
   printf '@scope/fake-dup\tcontext-handler\ttest\n'
   printf 'fake-leaf\tpi-ai-complete\ttest\n'
+  printf 'fake-prompt\tsystem-prompt\ttest\n'
   printf 'fake-clean\tset-active-tools\tno such hit\n'
 } > "$FIX/allow.tsv"
 G="$(admission_scan "$FIX/manifest.json" "$FAGENT" "$FIX/allow.tsv")"
