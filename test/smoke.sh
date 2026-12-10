@@ -156,6 +156,9 @@ run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guar
 # Goes red when: the Claude Code hook bridge stops blocking on exit 2 / deny,
 # stops appending additionalContext, mis-maps a tool, or fails closed on a hook bug.
 run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.test.sh" 4
+# Goes red when: the package checker misses a package that is absent, unpinned,
+# filtered differently or installed at another version, or misses tool_search.
+run_unit "     pi package pins and tool_search"      "$ROOT/test/unit/pi-packages.test.sh" 2
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh" 55 "$ROOT/test/unit/install.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --
@@ -236,6 +239,12 @@ assert_eq "$WRAP_AFTER" "$WRAP_BEFORE" \
 if [ "$OFFLINE" = "1" ]; then assert_summary; exit $?; fi
 
 echo "live checks"
+
+# Goes red when: the real agent dir drifts from policy/pi-packages.json (a
+# package self-updated, was removed, or settings.json lost a pin) or something
+# turned tool_search on. The checker prints one line per mismatch.
+PKG_OUT="$("$ROOT/bin/pi-packages-check" 2>&1)"; PKG_RC=$?
+assert_eq "$PKG_RC:$PKG_OUT" "0:" "   pi packages match their pins and tool_search is off"
 
 # acct_list returns every directory matching the naming convention,
 # including a stale/never-logged-in one on this machine
