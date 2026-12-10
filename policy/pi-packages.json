@@ -1,0 +1,54 @@
+{
+  "_comment": [
+    "The pi package set this harness runs on, each pinned to an exact version. install.sh merges it into",
+    "<agent dir>/settings.json: an entry here replaces the entry for the same package there, and every other",
+    "package the owner added stays. pi installs a configured package that is missing on its next start.",
+    "The versions are the ones that ran on pi 1.8.0 on 2026-12-10. The six added from 2026-12-07 on",
+    "(pi-web-access, pi-code, @cc-mem/pi, @moguw/pi-advisor, @pify/plan-mode, pi-background) passed the admission",
+    "rule (one owner per tool, command, hook family and injection channel) and a trial. The older ones were",
+    "installed before that rule: pi-actors, pi-lens and pi-goal-x keep their context hooks as known exceptions.",
+    "A version bump needs a trial: pi-claude-subscription above all, because install.sh patches its",
+    "src/provider.ts by exact text.",
+    "Record: pi-cc-patterns docs/research/2026-12-07-strategy.md and the 2026-12-10 post."
+  ],
+  "packages": [
+    "npm:pi-claude-subscription@0.2.4",
+    "npm:pi-actors@0.2.10",
+    {
+      "source": "npm:pi-extensions@0.1.77",
+      "extensions": [
+        "tab-status/tab-status.ts",
+        "session-recap/index.ts",
+        "usage-extension/index.ts"
+      ],
+      "skills": []
+    },
+    "npm:@heyhuynhgiabuu/pi-pretty@0.10.3",
+    "npm:pi-lens@4.5.3",
+    "npm:modern-web-guidance@1.0.3",
+    "npm:@dietrichgebert/ponytail@5.3.3",
+    "npm:pi-goal-x@0.35.6",
+    "npm:pi-web-access@0.48.0",
+    {
+      "source": "npm:pi-code@1.10.2",
+      "extensions": [
+        "extensions/question.ts",
+        "extensions/git-checkpoint.ts",
+        "extensions/context-usage.ts",
+        "extensions/thinking.ts"
+      ]
+    },
+    "npm:@cc-mem/pi@0.2.2",
+    "npm:@moguw/pi-advisor@0.3.0",
+    "npm:@pify/plan-mode@0.5.2",
+    "npm:pi-background@0.4.11"
+  ],
+  "settings": {
+    "notices": { "cacheMisses": true }
+  },
+  "advisor": {
+    "_comment": "Written to ~/.config/rpiv-advisor/advisor.json (or $XDG_CONFIG_HOME) only when that file has no modelKey: an owner's /advisor choice is never overwritten.",
+    "modelKey": "claude-sdk/claude-fable-5-1",
+    "effort": "high"
+  }
+}

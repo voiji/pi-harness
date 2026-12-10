@@ -10,6 +10,11 @@ hub-and-spoke orchestrator over a shared on-disk workspace.
   `install.sh` sets it up and gives pi a Claude startup model
   (`PI_HARNESS_DEFAULT_MODEL`, default `claude-sdk/claude-opus-5-5`) where settings
   have none.
+- **Packages**: `policy/pi-packages.json` lists the pi packages that this kit uses,
+  each at an exact version. `install.sh` merges the list into `settings.json`. A
+  listed package replaces the same package there, and packages you added stay. If no
+  advisor model is set, `install.sh` sets one. pi installs a missing package on its
+  next start.
 - **Lanes** — `bin/lane` creates a worktree per job and `bin/dispatch` hands it to a
   builder under the brief/report protocol (`policy/BRIEF-TEMPLATE.md`).
   `lane rm <name> [project-issue]` runs the repo's
