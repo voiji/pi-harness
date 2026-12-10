@@ -156,6 +156,10 @@ run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guar
 # Goes red when: the Claude Code hook bridge stops blocking on exit 2 / deny,
 # stops appending additionalContext, mis-maps a tool, or fails closed on a hook bug.
 run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.test.sh" 4
+# Goes red when: an installed manifest package trips an admission signal with
+# no row in policy/pi-admission-exceptions.tsv, two packages own one tool or
+# command, a row goes stale, or the scan stops catching a planted setActiveTools.
+run_unit "     pi package admission"                 "$ROOT/test/unit/admission.test.sh" 5
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh" 55 "$ROOT/test/unit/install.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --
