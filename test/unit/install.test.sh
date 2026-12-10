@@ -396,5 +396,57 @@ assert_eq "$(python3 -c "import json;print('_comment' in json.load(open('$ADV'))
 printf '{"modelKey":"claude-sdk/claude-haiku-5-5","x":1}\n' > "$ADV"
 bash "$ROOT/install.sh" >/dev/null 2>&1
 assert_eq "$(cat "$ADV")" '{"modelKey":"claude-sdk/claude-haiku-5-5","x":1}' "install never overwrites an advisor model the owner chose"
+# --- package drift, reported at the end of every install ---
+# Goes red when: install stops running bin/pi-packages-check, so drift after
+# `pi update` stays unseen, or a drift stops the install instead of being reported.
+DR_AGENT="$FIXHOME/drift-agent"; mkdir -p "$DR_AGENT"
+DR_OUT="$(PI_HARNESS_TEST_AGENT_DIR="$DR_AGENT" bash "$ROOT/install.sh" 2>&1)"; DR_RC=$?
+assert_status 0 "$DR_RC" "install succeeds when packages are not installed yet"
+assert_eq "$(printf '%s\n' "$DR_OUT" | grep -c '^package drift (bin/pi-packages-check):')$(printf '%s\n' "$DR_OUT" | grep -c '^  pi-lens: not installed')" "11" \
+  "install reports each package pi has not installed, as drift"
+# The same agent dir with every package installed at its pin reports a match.
+python3 - "$ROOT/policy/pi-packages.json" "$DR_AGENT/npm/node_modules" "$ROOT/lib" <<'PYX'
+import json, os, sys
+sys.path.insert(0, sys.argv[3]); from pispec import source, split
+for e in json.load(open(sys.argv[1]))["packages"]:
+    name, ver = split(source(e))
+    d = os.path.join(sys.argv[2], name); os.makedirs(d, exist_ok=True)
+    json.dump({"name": name, "version": ver}, open(os.path.join(d, "package.json"), "w"))
+PYX
+DR_OUT="$(PI_HARNESS_TEST_AGENT_DIR="$DR_AGENT" bash "$ROOT/install.sh" 2>&1)"
+assert_eq "$(printf '%s\n' "$DR_OUT" | grep -c '^packages: the installed set matches policy/pi-packages.json')$(printf '%s\n' "$DR_OUT" | grep -c 'package drift')" "10" \
+  "install reports a match once every package is installed at its pin"
+# One package at another version is drift again, named with both versions.
+python3 -c "import json;p='$DR_AGENT/npm/node_modules/pi-lens/package.json';d=json.load(open(p));d['version']='9.9.9';json.dump(d,open(p,'w'))"
+DR_OUT="$(PI_HARNESS_TEST_AGENT_DIR="$DR_AGENT" bash "$ROOT/install.sh" 2>&1)"
+assert_eq "$(printf '%s\n' "$DR_OUT" | grep '^  pi-lens:' | grep -c '9.9.9')" "1" \
+  "install reports a package installed at a version other than its pin"
+
+# --- docledger's MCP server is registered only while its src/cli.ts exists ---
+# Goes red when: install registers an MCP server for a docledger checkout with
+# no src/cli.ts (pi then starts a broken server on every launch), or stops
+# registering it when the file is there. A fake pi records the calls, so this
+# runs with the MCP step on.
+FAKEPI="$FIXHOME/fakepi"; mkdir -p "$FAKEPI"
+cat > "$FAKEPI/pi" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_PI_LOG"
+exit 0
+SH
+chmod +x "$FAKEPI/pi"
+DLM_AGENT="$FIXHOME/dlm-agent"; mkdir -p "$DLM_AGENT"
+export FAKE_PI_LOG="$FIXHOME/fakepi.log"; : > "$FAKE_PI_LOG"
+printf '{"extraKnownMarketplaces":{"docledger-local":{"source":{"source":"directory","path":"%s"}}}}\n' "$DL_PLUG" > "$FIXHOME/.claude/settings.json"
+rm -f "$DL_PLUG/src/cli.ts"
+( unset PI_HARNESS_SKIP_MCP; PATH="$FAKEPI:$PATH" PI_HARNESS_TEST_AGENT_DIR="$DLM_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1 )
+# The docledger block ran (its plugin link exists), so the missing add is the guard at work.
+assert_eq "$(readlink "$DLM_AGENT/plugins/docledger")" "$DL_PLUG" "fixture sanity: install found docledger and linked it"
+assert_eq "$(grep -c '^mcp add jcodemunch' "$FAKE_PI_LOG")$(grep -c '^mcp add docledger' "$FAKE_PI_LOG")" "10" \
+  "with no docledger src/cli.ts, install registers jcodemunch and not docledger"
+: > "$FAKE_PI_LOG"; touch "$DL_PLUG/src/cli.ts"
+( unset PI_HARNESS_SKIP_MCP; PATH="$FAKEPI:$PATH" PI_HARNESS_TEST_AGENT_DIR="$DLM_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1 )
+assert_eq "$(grep -c "^mcp add docledger -- bun run $DLM_AGENT/plugins/docledger/src/cli.ts mcp" "$FAKE_PI_LOG")" "1" \
+  "with src/cli.ts present, install registers docledger through the agent-dir link"
+rm -f "$DL_PLUG/src/cli.ts" "$FIXHOME/.claude/settings.json"
 
 assert_summary

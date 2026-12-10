@@ -325,6 +325,20 @@ if [ -d "$ROOT/.beads" ] && [ -z "${PI_HARNESS_SKIP_BEADS_HOOKS:-}" ]; then
   ( cd "$ROOT" && bd --actor hub hooks install --beads >/dev/null 2>&1 ) || true
 fi
 
+# Package drift. This script is the step to re-run after `pi update` (the
+# resume guard above needs it), so it is also where drift shows: a package pi
+# installed at a version other than its pin, a changed settings.json entry, or
+# tool_search turned on. A package pi has not installed yet shows here until
+# pi's next start. Reported, never fatal: the fix is a manifest bump after a
+# trial (policy/ADMISSION.md), not an install failure.
+DRIFT_RC=0
+DRIFT="$(bash "$ROOT/bin/pi-packages-check" "$AGENT" 2>&1)" || DRIFT_RC=$?
+case "$DRIFT_RC" in
+  0) echo "packages: the installed set matches policy/pi-packages.json" ;;
+  1) echo "package drift (bin/pi-packages-check):"; printf '%s\n' "$DRIFT" | sed 's/^/  /' ;;
+  *) echo "WARNING: bin/pi-packages-check could not run: $DRIFT" >&2 ;;
+esac
+
 if [ -L "$BIN_DIR/pi-acct" ]; then
   echo "install complete. next: pi-acct set <name>, then lane new <name> <account>"
 else
