@@ -6,7 +6,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/env.sh"   # pins python3 so it resolves regardless of cwd
 
 FIXHOME="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME"' EXIT
-export HOME="$FIXHOME"; export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
+unset XDG_CONFIG_HOME; export HOME="$FIXHOME"; export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
 mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude/skills/graphify" "$FIXHOME/.claude/skills/earn-the-green"
 # Item 4: values deliberately differ from EVERY default install.sh would
 # set (maxSessions defaults to 3, idleMinutes to 20) -- a mutation that
@@ -58,13 +58,13 @@ assert_eq "$([ -e "$PI_HARNESS_TEST_AGENT_DIR/skills/latent-affordances" ] || [ 
 OWN_AGENT="$FIXHOME/own-agent"; mkdir -p "$OWN_AGENT"
 printf '{"defaultProvider":"claude-sdk","defaultModel":"claude-sonnet-5-5","packages":["npm:x"]}\n' > "$OWN_AGENT/settings.json"
 PI_HARNESS_TEST_AGENT_DIR="$OWN_AGENT" bash "$ROOT/install.sh" >/dev/null
-assert_eq "$(python3 -c "import json;c=json.load(open('$OWN_AGENT/settings.json'));print(c['defaultProvider'],c['defaultModel'],c['packages'])")" \
-  "claude-sdk claude-sonnet-5-5 ['npm:x']" "install never overwrites a startup model the owner already chose"
+assert_eq "$(python3 -c "import json;c=json.load(open('$OWN_AGENT/settings.json'));print(c['defaultProvider'],c['defaultModel'],c['packages'][0])")" \
+  "claude-sdk claude-sonnet-5-5 npm:x" "install never overwrites a startup model the owner already chose"
 # A settings.json holding other keys but no default gains one and loses nothing.
 printf '{"packages":["npm:y"]}\n' > "$OWN_AGENT/settings.json"
 PI_HARNESS_TEST_AGENT_DIR="$OWN_AGENT" PI_HARNESS_DEFAULT_MODEL=claude-sdk/claude-haiku-5-5 bash "$ROOT/install.sh" >/dev/null
-assert_eq "$(python3 -c "import json;c=json.load(open('$OWN_AGENT/settings.json'));print(c['defaultProvider'],c['defaultModel'],c['packages'])")" \
-  "claude-sdk claude-haiku-5-5 ['npm:y']" "install adds the (overridable) startup model beside existing keys"
+assert_eq "$(python3 -c "import json;c=json.load(open('$OWN_AGENT/settings.json'));print(c['defaultProvider'],c['defaultModel'],c['packages'][0])")" \
+  "claude-sdk claude-haiku-5-5 npm:y" "install adds the (overridable) startup model beside existing keys"
 # Unparseable settings stop the install untouched, as claude-sdk.json does.
 printf '{not json\n' > "$OWN_AGENT/settings.json"
 PI_HARNESS_TEST_AGENT_DIR="$OWN_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
@@ -316,7 +316,9 @@ assert_eq "$(readlink "$DL_AGENT/plugins/docledger")" "$DL_PLUG" "install links 
 assert_eq "$(readlink "$DL_AGENT/skills/docledger")" "$DL_AGENT/plugins/docledger/skills/docledger" "the docledger skill goes through that link"
 assert_eq "$(readlink "$DL_AGENT/skills/mq-docledger")" "$DL_AGENT/plugins/docledger/skills/mq-docledger" "the mq-docledger skill goes through that link"
 assert_eq "$(grep -c "$DL_PLUG" "$ROOT/policy/cc-hooks.tsv")" "0" "the hook table never names the plugin's real location"
-assert_eq "$(grep -c 'plugins/docledger' "$ROOT/policy/cc-hooks.tsv")" "1" "the hook table reaches the plugin only through the agent-dir link"
+# docledger has no hook since its commit 445e39c, so the table has no docledger row.
+# Goes red when: a row that calls a docledger script comes back while that script is gone.
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'docledger')" "0" "the hook table has no docledger row (docledger ships no hook)"
 PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT" bash "$ROOT/install.sh" 2>&1 | grep -c "docledger" | { read n; assert_eq "$n" "0" "a second install says nothing about docledger links (idempotent)"; }
 ln -sfn /nonexistent/stale "$DL_AGENT/plugins/docledger"
 PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
@@ -354,5 +356,45 @@ assert_eq "$(cat "$RG_SRC/provider.ts")" "export const changed = 1;" "...leaving
 printf '{"contextInjection":{"retain":false},"lsp":{"enabled":false}}\n' > "$FIXHOME/.pi-lens/config.json"
 PI_HARNESS_TEST_AGENT_DIR="$RG_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
 assert_eq "$(lens_retain)$(python3 -c "import json;print(json.load(open('$FIXHOME/.pi-lens/config.json'))['lsp']['enabled'])")" "FalseFalse" "install keeps an owner's own retain choice and every other pi-lens key"
+
+# --- the package set (policy/pi-packages.json) ---
+# Goes red when: install stops pinning the package set, so a package can update
+# itself and change the system prompt or tool hash the transport reuses its
+# process on. Fixture values differ from the manifest on purpose.
+PK_AGENT="$FIXHOME/pkg-agent"; mkdir -p "$PK_AGENT"
+printf '%s\n' '{"packages":["npm:mine@1.0.0","npm:pi-lens",{"source":"npm:pi-code@1.0.0","extensions":["extensions/all.ts"]},"npm:pi-lens@9.9.9"],"notices":{"cacheMisses":false,"other":1}}' > "$PK_AGENT/settings.json"
+PK_OUT="$(PI_HARNESS_TEST_AGENT_DIR="$PK_AGENT" bash "$ROOT/install.sh" 2>&1)"
+pk() { python3 -c "import json;c=json.load(open('$PK_AGENT/settings.json'));$1"; }
+assert_eq "$(pk "print(c['packages'][0])")" "npm:mine@1.0.0" "install keeps an owner's own package, first, as it was"
+assert_eq "$(pk "print(c['packages'][1])")" "npm:pi-lens@4.5.3" "install pins an unpinned package in its own place"
+assert_eq "$(pk "print(c['packages'][2])")" "$(python3 -c "import json;print([e for e in json.load(open('$ROOT/policy/pi-packages.json'))['packages'] if isinstance(e,dict) and e['source'].startswith('npm:pi-code@')][0])")" \
+  "install replaces an entry with a different version and filter by the manifest's"
+assert_eq "$(pk "print(sum(1 for e in c['packages'] if (e if isinstance(e,str) else e['source']).startswith('npm:pi-lens')))")" "1" \
+  "install drops a second entry for the same package"
+assert_eq "$(pk "print(len(c['packages']))")" "$(python3 -c "import json;print(len(json.load(open('$ROOT/policy/pi-packages.json'))['packages'])+1)")" \
+  "install adds every manifest package that was missing"
+assert_eq "$(pk "print(all('@' in (e if isinstance(e,str) else e['source'])[5:] for e in c['packages'][1:]))")" "True" \
+  "every package from the manifest carries an exact version"
+assert_eq "$(pk "print(c['notices'])")" "{'cacheMisses': False, 'other': 1}" "install never overwrites an owner's notice setting"
+assert_eq "$(printf '%s' "$PK_OUT" | grep -c 'settings.json packages: replaced npm:pi-lens with npm:pi-lens@4.5.3')" "1" "install says which entry it replaced, with both versions"
+PK_SUM="$(md5 -q "$PK_AGENT/settings.json" 2>/dev/null || md5sum "$PK_AGENT/settings.json")"
+PK_OUT2="$(PI_HARNESS_TEST_AGENT_DIR="$PK_AGENT" bash "$ROOT/install.sh" 2>&1)"
+assert_eq "$(md5 -q "$PK_AGENT/settings.json" 2>/dev/null || md5sum "$PK_AGENT/settings.json")" "$PK_SUM" "a second install leaves settings.json unchanged"
+assert_eq "$(printf '%s' "$PK_OUT2" | grep -c 'settings.json packages match')" "1" "...and says the packages match"
+printf '{"packages":"npm:x"}\n' > "$PK_AGENT/settings.json"
+PI_HARNESS_TEST_AGENT_DIR="$PK_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$([ $? -ne 0 ] && echo stopped || echo continued)$(cat "$PK_AGENT/settings.json")" 'stopped{"packages":"npm:x"}' \
+  "install stops, file untouched, when packages is not a list"
+assert_eq "$(python3 -c "import json;print(json.load(open('$SETTINGS'))['notices']['cacheMisses'])")" "True" \
+  "install turns on cache-miss notices where nothing was set"
+
+# --- the advisor model ---
+ADV="$FIXHOME/.config/rpiv-advisor/advisor.json"
+assert_eq "$(python3 -c "import json;print(json.load(open('$ADV'))['modelKey'])")" \
+  "$(python3 -c "import json;print(json.load(open('$ROOT/policy/pi-packages.json'))['advisor']['modelKey'])")" "install sets the advisor model where none was set"
+assert_eq "$(python3 -c "import json;print('_comment' in json.load(open('$ADV')))")" "False" "...without the manifest's comment"
+printf '{"modelKey":"claude-sdk/claude-haiku-5-5","x":1}\n' > "$ADV"
+bash "$ROOT/install.sh" >/dev/null 2>&1
+assert_eq "$(cat "$ADV")" '{"modelKey":"claude-sdk/claude-haiku-5-5","x":1}' "install never overwrites an advisor model the owner chose"
 
 assert_summary

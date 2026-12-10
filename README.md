@@ -10,6 +10,16 @@ hub-and-spoke orchestrator over a shared on-disk workspace.
   `install.sh` sets it up and gives pi a Claude startup model
   (`PI_HARNESS_DEFAULT_MODEL`, default `claude-sdk/claude-opus-5-5`) where settings
   have none.
+- **Packages**: `policy/pi-packages.json` lists the pi packages that this kit uses,
+  each at an exact version. `install.sh` merges the list into `settings.json`. A
+  listed package replaces the same package there, and packages you added stay. If no
+  advisor model is set, `install.sh` sets one. pi installs a missing package on its
+  next start. `bin/pi-packages-check` compares the list with the live agent dir and
+  prints one line per drift. Each schema load of `tool_search` changes the tool hash,
+  so the check also reports `tool_search` as a drift.
+- **Census and bench**: `census/measure.mjs` counts what happens in the pi sessions on
+  this machine, and `bench/` compares pi with Claude Code on real fix commits. See
+  `census/README.md`.
 - **Lanes** — `bin/lane` creates a worktree per job and `bin/dispatch` hands it to a
   builder under the brief/report protocol (`policy/BRIEF-TEMPLATE.md`).
   `lane rm <name> [project-issue]` runs the repo's
@@ -32,6 +42,8 @@ results over 2000 tokens making up more than 25% of input tokens.
 ## Docs
 
 - [`docs/HUB.md`](docs/HUB.md) — the orchestrator's instructions; start here.
+- [`policy/ADMISSION.md`](policy/ADMISSION.md): the rule for adding a pi package, the
+  owner of each tool and command, and the trial a new package must pass.
 
 ## Design history
 

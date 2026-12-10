@@ -27,6 +27,65 @@ json.dump(cfg, open(tmp, "w"), indent=2); os.replace(tmp, path)
 print(f"claude-sdk.json -> {shim}")
 PY
 
+# The package set: policy/pi-packages.json, pinned. The transport reuses its
+# live Claude Code process only while the system prompt and the declared tool
+# hash stay the same, so an unpinned package that updates itself can drop the
+# prompt cache with no error. A manifest entry replaces the settings.json
+# entry for the same package (same name, any version or filter); packages the
+# owner added stay, in place. Settings under "settings" are only filled in,
+# never overwritten. pi installs a configured package on its next start.
+python3 - "$AGENT/settings.json" "$ROOT/policy/pi-packages.json" "$ROOT/lib" <<'PY'
+import json, os, sys
+path, manifest_path = sys.argv[1], sys.argv[2]
+sys.path.insert(0, sys.argv[3]); import pispec
+manifest = json.load(open(manifest_path))
+cfg = {}
+if os.path.exists(path):
+    try:
+        with open(path) as f: cfg = json.load(f)
+    except Exception as e:
+        sys.exit(f"install: {path} is not valid JSON ({e}); fix or move it, then re-run. Nothing was changed.")
+    if not isinstance(cfg, dict):
+        sys.exit(f"install: {path} is valid JSON but not an object; fix or move it, then re-run. Nothing was changed.")
+
+name = pispec.key
+
+packages = cfg.get("packages")
+if packages is None: packages = []
+if not isinstance(packages, list):
+    sys.exit(f"install: {path} has a \"packages\" value that is not a list; fix it, then re-run. Nothing was changed.")
+wanted = {name(e): e for e in manifest["packages"]}
+merged, placed, changes = [], set(), []
+for e in packages:
+    n = name(e)
+    if n in wanted and n not in placed:
+        if e != wanted[n]:
+            src = pispec.source
+            changes.append(f"replaced {src(e)} with {src(wanted[n])}" + ("" if src(e) != src(wanted[n]) else " (filter)"))
+        merged.append(wanted[n]); placed.add(n)
+    elif n not in wanted:
+        merged.append(e)
+    else:
+        changes.append(f"dropped a second entry for {n}")
+for n, e in wanted.items():
+    if n not in placed: merged.append(e); changes.append(f"added {n}")
+cfg["packages"] = merged
+
+def fill(dst, src, prefix):
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict): fill(dst[k], v, prefix + k + ".")
+        elif k not in dst: dst[k] = v; changes.append(f"set {prefix}{k}")
+fill(cfg, manifest.get("settings", {}), "")
+
+if changes:
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+    os.replace(tmp, path)
+    for c in changes: print(f"settings.json packages: {c}")
+else:
+    print("settings.json packages match policy/pi-packages.json")
+PY
+
 # The startup model. With no default in settings.json pi picks one
 # "automatically", and with a GEMINI_API_KEY in the environment that is a
 # Google model: measured, every session opened on google/gemini-4-argon and
@@ -62,6 +121,38 @@ else:
     os.replace(tmp, path)
     print(f"settings.json startup model -> {model}")
 PY
+
+# The advisor model (@moguw/pi-advisor reads rpiv-advisor/advisor.json).
+# Filled in only when no model is set: a choice made with /advisor stays.
+python3 - "$ROOT/policy/pi-packages.json" <<'PY'
+import json, os, sys
+want = {k: v for k, v in json.load(open(sys.argv[1])).get("advisor", {}).items() if not k.startswith("_")}
+if not want: sys.exit(0)
+xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+xdg = os.path.expanduser(xdg) if xdg in ("~",) or xdg.startswith("~/") else xdg
+base = xdg if xdg and os.path.isabs(xdg) else os.path.join(os.path.expanduser("~"), ".config")
+path = os.path.join(base, "rpiv-advisor", "advisor.json")
+cfg = {}
+if os.path.exists(path):
+    try:
+        with open(path) as f: cfg = json.load(f)
+    except Exception as e:
+        print(f"WARNING: {path} is not valid JSON ({e}); advisor model left alone.", file=sys.stderr); sys.exit(0)
+    if not isinstance(cfg, dict):
+        print(f"WARNING: {path} is not a JSON object; advisor model left alone.", file=sys.stderr); sys.exit(0)
+if cfg.get("modelKey"):
+    print(f"advisor keeps its model ({cfg['modelKey']})"); sys.exit(0)
+cfg.update(want)
+os.makedirs(os.path.dirname(path), exist_ok=True)
+tmp = path + ".tmp"
+with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+os.replace(tmp, path)
+print(f"advisor model -> {want.get('modelKey')}")
+PY
+
+# The destructive-command row in policy/cc-hooks.tsv does nothing until
+# cc-safety-net is on PATH. Not installed here: it is a global npm tool.
+command -v cc-safety-net >/dev/null 2>&1 || echo "note: cc-safety-net is not installed; the destructive-command guard is off until you run: npm i -g cc-safety-net"
 
 # The provider must never drop the model's own replies. Measured 2026-11-24: a
 # message pi-lens adds to one request (it is not in pi's transcript) makes
@@ -110,6 +201,11 @@ if os.path.exists(provider):                      # absent package: nothing to g
     else:
         # Not fatal: the package may have fixed it another way. Said out loud so it is checked.
         print(f"WARNING: pi-claude-subscription resume guard NOT applied: {provider} changed shape. See https://github.com/jkeskikangas/pi-claude-subscription/issues/7", file=sys.stderr)
+else:
+    # policy/pi-packages.json lists the package, and pi installs it on its next
+    # start. Pinned to the version this patch was tested on, pi does not reinstall
+    # it later (it reinstalls only when the installed version misses the spec).
+    print("note: pi-claude-subscription is not installed yet; start pi once, then re-run install.sh to apply the resume guard")
 PY
 
 # Item 5: `[ ! -e dest ]` follows symlinks, so a DANGLING link (the kit
@@ -164,7 +260,10 @@ if [ -n "$DOCLEDGER" ]; then
   for skill in docledger mq-docledger; do
     [ -d "$DOCLEDGER/skills/$skill" ] && link_symlink "$AGENT/plugins/docledger/skills/$skill" "$AGENT/skills/$skill" "$skill"
   done
-  if [ -z "${PI_HARNESS_SKIP_MCP:-}" ]; then
+  # docledger dropped src/cli.ts in its commit 445e39c (see policy/cc-hooks.tsv), so
+  # register its MCP server only while that file exists: an entry for a missing
+  # file makes pi start a broken server on every launch.
+  if [ -z "${PI_HARNESS_SKIP_MCP:-}" ] && [ -f "$DOCLEDGER/src/cli.ts" ]; then
     pi mcp list 2>/dev/null | grep -q '^docledger:' || pi mcp add docledger -- bun run "$AGENT/plugins/docledger/src/cli.ts" mcp
     echo "docledger registered"
   fi

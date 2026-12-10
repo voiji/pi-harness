@@ -160,6 +160,13 @@ run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.t
 # limitswap pick --record-pid, or the limitswap rows in policy/cc-hooks.tsv
 # stop passing --harness pi with that same process ID.
 run_unit "     limitswap wiring"                     "$ROOT/test/unit/limitswap-wiring.test.sh" 1
+# Goes red when: the package checker misses a package that is absent, unpinned,
+# filtered differently or installed at another version, or misses tool_search.
+run_unit "     pi package pins and tool_search"      "$ROOT/test/unit/pi-packages.test.sh" 2
+# Goes red when: an installed manifest package trips an admission signal with
+# no row in policy/pi-admission-exceptions.tsv, two packages own one tool or
+# command, a row goes stale, or the scan stops catching a planted setActiveTools.
+run_unit "     pi package admission"                 "$ROOT/test/unit/admission.test.sh" 5
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh" 55 "$ROOT/test/unit/install.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --
@@ -240,6 +247,12 @@ assert_eq "$WRAP_AFTER" "$WRAP_BEFORE" \
 if [ "$OFFLINE" = "1" ]; then assert_summary; exit $?; fi
 
 echo "live checks"
+
+# Goes red when: the real agent dir drifts from policy/pi-packages.json (a
+# package self-updated, was removed, or settings.json lost a pin) or something
+# turned tool_search on. The checker prints one line per mismatch.
+PKG_OUT="$("$ROOT/bin/pi-packages-check" 2>&1)"; PKG_RC=$?
+assert_eq "$PKG_RC:$PKG_OUT" "0:" "   pi packages match their pins and tool_search is off"
 
 # acct_list returns every directory matching the naming convention,
 # including a stale/never-logged-in one on this machine

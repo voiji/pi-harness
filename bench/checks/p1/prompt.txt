@@ -1,0 +1,12 @@
+Solve one issue in this repository (pdfleap). Work only in the current directory, on the branch that is checked out.
+
+The issue: in Edit text, edit a span, save, then try to edit again. The second edit cannot reach the font picker, because the toolbar has lost its target span. A save from Edit text composes the pending edit into the worker document and bumps `docVersion`, while `pristineDoc` stays the same document. After that bump, `editUi.focusedSpanId` and `editUi.lastFocusedSpanId` are cleared.
+
+Expected: a `docVersion` bump that leaves the document alone keeps the focused span and the last focused span, and builds no second edit tool. A bump that brings a different document still adopts it as today.
+
+Done means:
+- a jsdom test that pins the expected behavior (a focused span survives `session.notifyLiveMutation()` on the same document, and only one tool is built), which fails without your fix;
+- the unit tests for the files you change pass (`bunx vitest run <files>`), and `bun run check` reports no new errors;
+- the work is in one commit on the current branch. Do not push.
+
+Follow the repository's own conventions (CLAUDE.md). Your final answer is a short summary: the cause, what you changed, the check results with their counts, and anything you left undone.

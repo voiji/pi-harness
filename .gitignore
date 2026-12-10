@@ -12,3 +12,4 @@ node_modules/
 .beads/proxieddb/
 *.gate.lock*
 .DS_Store
+__pycache__/

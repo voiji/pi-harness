@@ -1,0 +1,87 @@
+p1-claude-1      PASS hidden=0 full=0 commits=1 dirty=0 sec=813 turns=33 | 5 files changed, 80 insertions(+), 5 deletions(-)
+    claude-haiku-5-5   in=    1584 cr=        0 cw=       0 out=    21 $0.00
+    claude-opus-5-5    in=      56 cr=  2936992 cw=  134770 out= 13336 $1.92
+    claude-fable-5-2   in=  244276 cr=        0 cw=       0 out= 18689 $2.70
+    tools {'Bash': 24, 'Edit': 8, 'Read': 3, 'Grep': 1, 'StructuredOutput': 1}
+p1-claude-2      PASS hidden=0 full=0 commits=1 dirty=0 sec=1318 turns=32 | 4 files changed, 71 insertions(+), 12 deletions(-)
+    claude-haiku-5-5   in=    1584 cr=        0 cw=       0 out=    20 $0.00
+    claude-opus-5-5    in=      58 cr=  3211757 cw=  110706 out= 17184 $1.86
+    claude-fable-5-2   in=  248770 cr=        0 cw=       0 out= 19133 $2.76
+    tools {'Bash': 26, 'Edit': 5, 'Read': 3, 'StructuredOutput': 1}
+p1-pi-1          PASS hidden=0 full=0 commits=1 dirty=0 sec=450 turns=18 | 2 files changed, 37 insertions(+), 2 deletions(-)
+    claude-opus-5-5    in=      36 cr=  1198197 cw=   63694 out=  6810 $0.89
+    advisor            in=     104 cr=   157009 cw=   62248 out=  2761 $1.42
+    tools {'bash': 10, 'read': 4, 'advisor': 2, 'edit': 2}
+p1-pi-2          PASS hidden=0 full=0 commits=1 dirty=0 sec=316 turns=16 | 2 files changed, 37 insertions(+), 1 deletion(-)
+    claude-opus-5-5    in=      32 cr=  1037772 cw=   64244 out=  6677 $0.86
+    advisor            in=      36 cr=    54194 cw=   24899 out=  1191 $0.57
+    tools {'bash': 15, 'edit': 2, 'advisor': 1}
+p2-claude-1      FAIL hidden=1 full=1 commits=1 dirty=0 sec=711 turns=20 | 3 files changed, 166 insertions(+), 12 deletions(-)
+    claude-haiku-5-5   in=    1730 cr=        0 cw=       0 out=    22 $0.00
+    claude-opus-5-5    in=      32 cr=  1468285 cw=   84944 out= 12248 $1.22
+    claude-fable-5-2   in=  107248 cr=        0 cw=       0 out=  6901 $1.13
+    tools {'Read': 5, 'StructuredOutput': 1, 'Bash': 12, 'Edit': 4, 'Write': 1}
+p2-claude-2      FAIL hidden=1 full=1 commits=0 dirty=0 sec=26 turns=4 | 
+    claude-haiku-5-5   in=    1730 cr=        0 cw=       0 out=    19 $0.00
+    claude-opus-5-5    in=       8 cr=   164208 cw=   43137 out=  2144 $0.42
+    tools {'ToolSearch': 1, 'Write': 1}
+p2-pi-1          FAIL hidden=0 full=1 commits=1 dirty=0 sec=308 turns=17 | 3 files changed, 131 insertions(+), 10 deletions(-)
+    claude-opus-5-5    in=      34 cr=  1165435 cw=   83823 out=  9880 $1.10
+    advisor            in=     100 cr=    87466 cw=   57516 out=  2914 $1.32
+    tools {'bash': 12, 'read': 2, 'advisor': 2, 'edit': 3, 'lens_diagnostics': 1}
+p2-pi-2          FAIL hidden=0 full=1 commits=1 dirty=0 sec=310 turns=20 | 3 files changed, 106 insertions(+), 11 deletions(-)
+    claude-opus-5-5    in=      42 cr=  1379840 cw=   67121 out=  9156 $1.00
+    advisor            in=     134 cr=   153257 cw=   56280 out=  2284 $1.28
+    tools {'bash': 11, 'read': 4, 'advisor': 2, 'edit': 4, 'bg_run': 1, 'bg_status': 1}
+r1-claude-1      PASS hidden=0 full=0 commits=1 dirty=0 sec=651 turns=35 | 6 files changed, 90 insertions(+), 15 deletions(-)
+    claude-haiku-5-5   in=    1610 cr=        0 cw=       0 out=    22 $0.00
+    claude-opus-5-5    in=      70 cr=  4070448 cw=  122020 out= 25359 $2.29
+    claude-fable-5-2   in=  258682 cr=        0 cw=       0 out= 15561 $2.69
+    tools {'Read': 4, 'StructuredOutput': 2, 'Bash': 31, 'Edit': 2}
+r1-claude-2      PASS hidden=0 full=0 commits=1 dirty=0 sec=409 turns=33 | 6 files changed, 77 insertions(+), 15 deletions(-)
+    claude-haiku-5-5   in=    1610 cr=        0 cw=       0 out=    24 $0.00
+    claude-opus-5-5    in=      60 cr=  3308186 cw=  109647 out= 18345 $1.90
+    claude-fable-5-2   in=  109198 cr=        0 cw=       0 out=  6282 $1.12
+    tools {'Bash': 30, 'Edit': 2, 'Read': 1, 'Grep': 2, 'StructuredOutput': 1}
+r1-pi-1          PASS hidden=0 full=0 commits=1 dirty=0 sec=340 turns=25 | 6 files changed, 80 insertions(+), 16 deletions(-)
+    claude-opus-5-5    in=      52 cr=  1743094 cw=   70013 out= 12704 $1.16
+    advisor            in=     104 cr=   149568 cw=   71559 out=  4288 $1.68
+    tools {'bash': 20, 'read': 1, 'advisor': 2, 'edit': 3, 'bg_run': 1}
+r1-pi-2          PASS hidden=0 full=0 commits=1 dirty=0 sec=343 turns=33 | 6 files changed, 77 insertions(+), 15 deletions(-)
+    claude-opus-5-5    in=      68 cr=  2496633 cw=   93310 out= 12354 $1.49
+    advisor            in=     102 cr=   116330 cw=   60242 out=  3456 $1.41
+    tools {'bash': 23, 'read': 4, 'advisor': 2, 'edit': 4, 'bg_run': 2, 'bg_status': 1}
+s1-claude-1      PASS hidden=0 full=0 commits=1 dirty=0 sec=666 turns=40 | 5 files changed, 98 insertions(+), 2 deletions(-)
+    claude-haiku-5-5   in=    1612 cr=        0 cw=       0 out=    26 $0.00
+    claude-opus-5-5    in=      78 cr=  4599158 cw=  123886 out= 19259 $2.29
+    claude-fable-5-2   in=  267220 cr=        0 cw=       0 out= 23767 $3.09
+    tools {'Bash': 36, 'Read': 6, 'Edit': 2, 'StructuredOutput': 2}
+s1-claude-2      PASS hidden=0 full=0 commits=1 dirty=0 sec=699 turns=45 | 3 files changed, 124 insertions(+), 1 deletion(-)
+    claude-haiku-5-5   in=    1612 cr=        0 cw=       0 out=    26 $0.00
+    claude-opus-5-5    in=      84 cr=  4964684 cw=  128156 out= 19547 $2.40
+    claude-fable-5-2   in=  242156 cr=        0 cw=       0 out= 17255 $2.63
+    tools {'Bash': 36, 'Read': 3, 'Edit': 5}
+s1-pi-1          PASS hidden=0 full=0 commits=1 dirty=0 sec=225 turns=30 | 2 files changed, 66 insertions(+)
+    claude-opus-5-5    in=      62 cr=  2217882 cw=   74777 out= 10263 $1.25
+    advisor            in=      72 cr=   120913 cw=   61503 out=  3326 $1.43
+    tools {'bash': 20, 'read': 1, 'advisor': 2, 'edit': 2, 'codemode': 1, 'bg_run': 1, 'bg_status': 2}
+s1-pi-2          PASS hidden=0 full=0 commits=1 dirty=0 sec=152 turns=20 | 2 files changed, 68 insertions(+), 1 deletion(-)
+    claude-opus-5-5    in=      40 cr=  1389442 cw=   67968 out=  9024 $1.00
+    advisor            in=      36 cr=    56807 cw=   28892 out=  1952 $0.69
+    tools {'bash': 16, 'read': 1, 'edit': 1, 'bg_run': 1, 'advisor': 1}
+s2-claude-1      PASS hidden=0 full=0 commits=1 dirty=0 sec=221 turns=22 | 2 files changed, 71 insertions(+), 12 deletions(-)
+    claude-haiku-5-5   in=    1621 cr=        0 cw=       0 out=    19 $0.00
+    claude-opus-5-5    in=      44 cr=  2068260 cw=   88620 out= 10907 $1.34
+    tools {'Read': 2, 'StructuredOutput': 1, 'Bash': 21}
+s2-claude-2      PASS hidden=0 full=0 commits=1 dirty=0 sec=208 turns=17 | 2 files changed, 62 insertions(+), 8 deletions(-)
+    claude-haiku-5-5   in=    1621 cr=        0 cw=       0 out=    19 $0.00
+    claude-opus-5-5    in=      34 cr=  1544642 cw=   87947 out= 11054 $1.23
+    tools {'Bash': 16, 'Read': 1, 'Grep': 2, 'StructuredOutput': 1}
+s2-pi-1          PASS hidden=0 full=0 commits=1 dirty=0 sec=154 turns=21 | 2 files changed, 64 insertions(+), 8 deletions(-)
+    claude-opus-5-5    in=      42 cr=  1404111 cw=   65062 out=  9148 $0.98
+    advisor            in=      36 cr=    55190 cw=   23508 out=   701 $0.52
+    tools {'bash': 13, 'read': 5, 'edit': 2, 'bg_run': 1, 'bg_status': 1, 'advisor': 1}
+s2-pi-2          PASS hidden=0 full=0 commits=1 dirty=0 sec=165 turns=19 | 2 files changed, 59 insertions(+), 8 deletions(-)
+    claude-opus-5-5    in=      38 cr=  1278736 cw=   64834 out= 10619 $0.99
+    advisor            in=      36 cr=    52996 cw=   22559 out=  1523 $0.54
+    tools {'bash': 13, 'read': 5, 'edit': 2, 'bg_run': 1, 'advisor': 1}

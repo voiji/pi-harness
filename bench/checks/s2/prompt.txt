@@ -1,0 +1,15 @@
+Solve one issue in this repository (ai-router). Work only in the current directory, on the branch that is checked out.
+
+The issue: for a local engine whose generation shows no token, the router remembers when the current generation started, so that a call waiting in the engine queue is exempt from the stall limit for a bounded time counted from that start. The start time gets lost in two cases:
+
+1. Call A generates, and call B waits behind it. When A ends, B gets the turn and starts its generation. The start time of B's generation is then lost, so a later call C in the queue counts its exemption from its own arrival instead of from the start of B's generation, and reports a stall too late.
+2. The same, but a third call that waited in the queue while A generated (and so heard B's start from the queue) is aborted by its caller and leaves. That also loses the start time of B's generation.
+
+Expected: in both cases a later call in the queue counts from the start of the generation that is running, so with the five-limit bound it reports the queue stall and moves to the cloud at the right moment.
+
+Done means:
+- tests that pin both cases, which fail without your fix;
+- `bun test tests/`, `bun run typecheck` and `bun run lint` pass;
+- the work is in one commit on the current branch. Do not push.
+
+Follow the repository's own conventions (CLAUDE.md). Your final answer is a short summary: the cause, what you changed, the check results with their counts, and anything you left undone.
