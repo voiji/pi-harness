@@ -265,7 +265,10 @@ if [ -n "$DOCLEDGER" ]; then
   for skill in docledger mq-docledger; do
     [ -d "$DOCLEDGER/skills/$skill" ] && link_symlink "$AGENT/plugins/docledger/skills/$skill" "$AGENT/skills/$skill" "$skill"
   done
-  if [ -z "${PI_HARNESS_SKIP_MCP:-}" ]; then
+  # docledger dropped src/cli.ts in its commit 445e39c (see policy/cc-hooks.tsv), so
+  # register its MCP server only while that file exists: an entry for a missing
+  # file makes pi start a broken server on every launch.
+  if [ -z "${PI_HARNESS_SKIP_MCP:-}" ] && [ -f "$DOCLEDGER/src/cli.ts" ]; then
     pi mcp list 2>/dev/null | grep -q '^docledger:' || pi mcp add docledger -- bun run "$AGENT/plugins/docledger/src/cli.ts" mcp
     echo "docledger registered"
   fi
