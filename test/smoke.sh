@@ -366,9 +366,10 @@ else
 fi
 
 # Goes red when: jcodemunch is not registered exactly once in `pi mcp
-# list` -- not run via install.sh here (forbidden against the real ~/.pi),
+# list`. Counts the server's own `jcodemunch:` row only: pi lists the
+# launch command (`uvx jcodemunch-mcp`) under it, so a bare match counted 2 -- not run via install.sh here (forbidden against the real ~/.pi),
 # so this is expected to be red on an uninstalled machine; see report.
-assert_eq "$(pi mcp list 2>/dev/null | grep -c jcodemunch || true)" "1" "10 jcodemunch registered"
+assert_eq "$(pi mcp list 2>/dev/null | grep -c '^jcodemunch:' || true)" "1" "10 jcodemunch registered"
 
 # Live: two lanes, two accounts, each resolving its own pinned account, and
 # each lane's step dispatchable through the real bd mechanism. bin/board is
