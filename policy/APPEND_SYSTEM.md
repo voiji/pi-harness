@@ -47,6 +47,12 @@ both is refused. Use the cheapest row that fits:
   override it there (`Model:`, `Thinking:`, `Model reason:`), never in the
   spawn call; `bin/lanes routes` scores overrides against the table.
 - The root orchestrator runs on Fable and the table governs children only.
+- Lanes share one machine. Before you start a whole-suite run or another
+  lane, read `uptime`; when load is above the core count, wait or run the
+  lane's own tests only. A run that timed out under load is not retried
+  unchanged.
+- Stop only processes you started, by PID. Never `pkill` by pattern: it
+  kills other lanes' runs.
 
 ## Issues and memory
 
