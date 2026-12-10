@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# The pi package admission scan (policy/ADMISSION.md). One function, so the
+# real run and the fixture self-test in test/unit/admission.test.sh share one
+# code path. Written for bash 3.2: no associative arrays, no mapfile.
+#
+#   admission_scan <manifest.json> <agent dir> <exceptions.tsv>
+#
+# Prints one tab-separated record per line:
+#   SCANNED   <pkg>  <installed version>  <pinned version>
+#   ABSENT    <pkg>  <expected dir>
+#   HIT       <pkg>  <signal>  <file>:<line>   allowlisted hit
+#   VIOLATION <pkg>  <signal>  <file>:<line>   hit with no allowlist row
+#   STALE     <pkg>  <signal>  <reason>        allowlist row that matched nothing
+#   UNRESOLVED <pkg> tool|command  <expression>
+#   OWNER     tool|command  <name>  <pkg>
+#
+# Signals: system-prompt, set-active-tools, context-handler, pi-ai-complete,
+# duplicate-tool:<name>, duplicate-command:<name>. The allowlist keys on
+# (package, signal), never on a file or line, because src/ and dist/ copies
+# of one call would otherwise need two rows.
+
+# admission_manifest <manifest> -> "<name>\t<pinned version>\t<filter1>\t<filter2>..."
+admission_manifest() {
+  python3 - "$1" <<'PY'
+import json, sys
+for p in json.load(open(sys.argv[1]))["packages"]:
+    src = p if isinstance(p, str) else p["source"]
+    if not src.startswith("npm:"):
+        continue
+    spec = src[4:]
+    at = spec.rfind("@")
+    name, ver = (spec[:at], spec[at+1:]) if at > 0 else (spec, "")
+    filt = [] if isinstance(p, str) else p.get("extensions", [])
+    print("\t".join([name, ver] + filt))
+PY
+}
+
+# admission_files <pkg dir> [filter...] -> the source files to scan, one per line.
+# With a filter, pi loads only those leaf files, so the scan starts there and
+# follows relative imports ("./x", "../x") until no new file turns up. A bare
+# import of another package (for example @cc-mem/core) is not followed.
+admission_files() {
+  local dir="$1"; shift
+  if [ "$#" -eq 0 ]; then
+    # Run find from inside the package: the package itself sits under a
+    # node_modules directory, so an absolute path would match the exclusion.
+    (cd "$dir" && find . -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.mts' -o -name '*.cts' \
+        -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) \
+      -not -path '*/node_modules/*' -not -name '*.d.ts' -not -name '*.d.mts' \
+      -not -path '*/test/*' -not -path '*/tests/*' -not -path '*/__tests__/*' \
+      -not -name '*.test.*' -not -name '*.spec.*') | sed "s|^\\./|$dir/|" | sort
+    return 0
+  fi
+  local todo="" seen="" f rel base cand c
+  # The caller may split the filter on tabs. Restore the default here, or the
+  # import list below stays one word and no import is followed.
+  local IFS=' 	
+'
+  for f in "$@"; do todo="$todo$dir/$f
+"; done
+  while [ -n "$todo" ]; do
+    f="${todo%%
+*}"; todo="${todo#*
+}"
+    [ -f "$f" ] || continue
+    case "
+$seen" in *"
+$f
+"*) continue ;; esac
+    seen="$seen$f
+"
+    base="$(dirname "$f")"
+    for rel in $(perl -ne 'while(/(?:from|import)\s*\(?\s*["\x27](\.{1,2}\/[^"\x27]+)["\x27]/g){print "$1\n"}' "$f"); do
+      cand=""
+      for c in "$base/$rel" "$base/$rel.ts" "$base/$rel.js" "$base/$rel/index.ts" "$base/$rel/index.js"; do
+        [ -f "$c" ] && { cand="$c"; break; }
+      done
+      [ -n "$cand" ] && todo="$todo$(cd "$(dirname "$cand")" && pwd)/$(basename "$cand")
+"
+    done
+  done
+  printf '%s' "$seen" | sort
+}
+
+# admission_signals <file>... -> "<file>\t<signal>\t<line>" for signals 2-5.
+admission_signals() {
+  perl -0777 -ne '
+    my $t = $_;
+    my $f = $ARGV;
+    sub ln { my ($s, $p) = @_; return 1 + (substr($s, 0, $p) =~ tr/\n//); }
+    # A match on a line that starts a // or /* */ comment is prose: skip it.
+    sub incomment { my ($s, $p) = @_; my $b = rindex($s, "\n", $p - 1) + 1;
+      my $pre = substr($s, $b, $p - $b); return $pre =~ m{^\s*(?://|/\*|\*)}; }
+    # 2. a returned systemPrompt, across lines: `return { systemPrompt: x }`,
+    # `return { ...e, systemPrompt }` and the arrow form `=> ({ systemPrompt })`.
+    while ($t =~ /(?:\breturn\s*|=>\s*\(\s*)\{[^{}]*?\bsystemPrompt\s*[:,}]/g) { next if incomment($t, $-[0]); print "$f\tsystem-prompt\t", ln($t, $-[0]), "\n" }
+    # 3. a call to setActiveTools; a `typeof x.setActiveTools` probe is not a call.
+    while ($t =~ /\bsetActiveTools\s*(?:\?\.\s*)?\(/g) { next if incomment($t, $-[0]); print "$f\tset-active-tools\t", ln($t, $-[0]), "\n" }
+    # 4. a context or context_with_system handler on pi.
+    while ($t =~ /\.on\(\s*["\x27`](?:context|context_with_system)["\x27`]/g) { next if incomment($t, $-[0]); print "$f\tcontext-handler\t", ln($t, $-[0]), "\n" }
+    # 5. a pi-ai complete or completeSimple call, in a file that imports pi-ai.
+    if ($t =~ /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["\x27][^"\x27]*pi-ai(?:\/[^"\x27]*)?["\x27]/) {
+      # A method definition (`complete() {`, `complete(a: T): U {`) is not a call.
+      while ($t =~ /(?<![\w\$])(?<!function )complete(?:Simple)?\s*\((?![^()]*\)\s*(?::[^{};=()]*)?\{)/g) { next if incomment($t, $-[0]); print "$f\tpi-ai-complete\t", ln($t, $-[0]), "\n" }
+    }
+  ' "$@"
+}
+
+# admission_owners <file>... -> "tool|command\t<name>" or "unresolved-tool|unresolved-command\t<expr>".
+# A name given as a constant is looked up once in the same package's files.
+admission_owners() {
+  perl -0777 -e '
+    my $all = ""; my @texts;
+    for my $f (@ARGV) { open(my $h, "<", $f) or next; local $/; my $x = <$h>; push @texts, $x; $all .= $x . "\n"; }
+    my %out;
+    sub resolve {
+      my ($expr) = @_;
+      my ($last) = $expr =~ /([A-Za-z_\$][\w\$]*)$/;
+      return undef unless defined $last;
+      return $1 if $all =~ /\b\Q$last\E\s*[:=]\s*["\x27`]([\w.:\/-]+)["\x27`]/;
+      return undef;
+    }
+    for my $t (@texts) {
+      while ($t =~ /registerTool\s*\(\s*(?:\w+\s*\(\s*)?(\{.{0,600}?\bname\s*:\s*(?:["\x27`]([\w.:\/-]+)["\x27`]|([A-Za-z_\$][\w\$.]*))|[A-Za-z_\$][\w\$.]*)/sg) {
+        if (defined $2) { $out{"tool\t$2"} = 1 }
+        elsif (defined $3) { my $r = resolve($3); $out{defined $r ? "tool\t$r" : "unresolved-tool\t$3"} = 1 }
+        else { my $e = $1; $e =~ s/\s+/ /g; $out{"unresolved-tool\t$e"} = 1 }
+      }
+      while ($t =~ /registerCommand\s*\(\s*(?:["\x27`]([\w.:\/-]+)["\x27`]|([A-Za-z_\$][\w\$.]*))/g) {
+        if (defined $1) { $out{"command\t$1"} = 1 }
+        else { my $r = resolve($2); $out{defined $r ? "command\t$r" : "unresolved-command\t$2"} = 1 }
+      }
+    }
+    print "$_\n" for sort keys %out;
+  ' "$@"
+}
+
+admission_scan() { # <manifest> <agent dir> <exceptions.tsv>
+  local manifest="$1" agent="$2" allow="$3" nm="$2/npm/node_modules"
+  local line name pin rest dir inst sig loc kind val f ownout sigout files
+  local -a farr
+  local hits="" owners="" seenpkgs=""
+  local tab="	"
+  local mlist
+  mlist="$(admission_manifest "$manifest")"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    name="${line%%$tab*}"; rest="${line#*$tab}"; pin="${rest%%$tab*}"
+    if [ "$rest" = "$pin" ]; then rest=""; else rest="${rest#*$tab}"; fi
+    dir="$nm/$name"
+    if [ ! -d "$dir" ]; then printf 'ABSENT\t%s\t%s\n' "$name" "$dir"; continue; fi
+    inst="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version",""))' "$dir/package.json" 2>/dev/null)"
+    printf 'SCANNED\t%s\t%s\t%s\n' "$name" "$inst" "$pin"
+    seenpkgs="$seenpkgs$name
+"
+    # shellcheck disable=SC2086
+    if [ -n "$rest" ]; then
+      files="$(IFS="$tab"; admission_files "$dir" $rest)"
+    else
+      files="$(admission_files "$dir")"
+    fi
+    [ -n "$files" ] || continue
+    farr=()
+    while IFS= read -r f; do farr+=("$f"); done <<< "$files"
+    # Strings and here-strings only: bash 3.2 leaks a descriptor for each
+    # process substitution in a loop, and the scan ran out of them.
+    sigout="$(admission_signals "${farr[@]}")"
+    while IFS="$tab" read -r f sig loc; do
+      [ -n "$sig" ] && hits="$hits$name$tab$sig$tab${f#"$nm"/}:$loc
+"
+    done <<< "$sigout"
+    ownout="$(admission_owners "${farr[@]}")"
+    while IFS="$tab" read -r kind val; do
+      [ -n "$kind" ] || continue
+      case "$kind" in
+        unresolved-*) printf 'UNRESOLVED\t%s\t%s\t%s\n' "$name" "${kind#unresolved-}" "$val" ;;
+        *) owners="$owners$kind$tab$val$tab$name
+" ;;
+      esac
+    done <<< "$ownout"
+  done <<< "$mlist"
+
+  # Signal 1: one owner per tool name and per command, across manifest packages.
+  printf '%s' "$owners" | sort -u | while IFS="$tab" read -r kind val name; do
+    [ -n "$kind" ] && printf 'OWNER\t%s\t%s\t%s\n' "$kind" "$val" "$name"
+  done
+  hits="$hits$(printf '%s' "$owners" | sort -u | awk -F'\t' '
+    { k=$1 FS $2; n[k]++; who[k]=who[k] (who[k]?",":"") $3; pk[k, n[k]]=$3 }
+    END { for (k in n) if (n[k] > 1) { split(k, a, FS); for (i=1;i<=n[k];i++) printf "%s\tduplicate-%s:%s\t%s\n", pk[k,i], a[1], a[2], "owners " who[k] } }')
+"
+
+  # Verdict per hit, then the allowlist rows that matched nothing.
+  local allowkeys
+  allowkeys="$(grep -v '^#' "$allow" 2>/dev/null | awk -F'\t' 'NF>=2 && $1!="" {print $1 "\t" $2}')"
+  printf '%s' "$hits" | sort -u | while IFS="$tab" read -r name sig loc; do
+    [ -n "$name" ] || continue
+    if printf '%s\n' "$allowkeys" | grep -qxF "$name$tab$sig"; then
+      printf 'HIT\t%s\t%s\t%s\n' "$name" "$sig" "$loc"
+    else
+      printf 'VIOLATION\t%s\t%s\t%s\n' "$name" "$sig" "$loc"
+    fi
+  done
+  grep -v '^#' "$allow" 2>/dev/null | while IFS="$tab" read -r name sig reason; do
+    [ -n "$name" ] && [ -n "$sig" ] || continue
+    printf '%s' "$seenpkgs" | grep -qxF "$name" || {
+      printf '%s' "$(admission_manifest "$manifest" | cut -f1)" | grep -qxF "$name" ||
+        printf 'STALE\t%s\t%s\t%s\n' "$name" "$sig" "package is not in the manifest"
+      continue
+    }
+    printf '%s' "$hits" | cut -f1,2 | grep -qxF "$name$tab$sig" ||
+      printf 'STALE\t%s\t%s\t%s\n' "$name" "$sig" "no hit for this row any more"
+  done
+}

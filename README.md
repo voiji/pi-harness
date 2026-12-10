@@ -42,6 +42,8 @@ results over 2000 tokens making up more than 25% of input tokens.
 ## Docs
 
 - [`docs/HUB.md`](docs/HUB.md) — the orchestrator's instructions; start here.
+- [`policy/ADMISSION.md`](policy/ADMISSION.md): the rule for adding a pi package, the
+  owner of each tool and command, and the trial a new package must pass.
 
 ## Design history
 

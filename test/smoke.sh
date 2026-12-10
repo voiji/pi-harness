@@ -159,6 +159,10 @@ run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.t
 # Goes red when: the package checker misses a package that is absent, unpinned,
 # filtered differently or installed at another version, or misses tool_search.
 run_unit "     pi package pins and tool_search"      "$ROOT/test/unit/pi-packages.test.sh" 2
+# Goes red when: an installed manifest package trips an admission signal with
+# no row in policy/pi-admission-exceptions.tsv, two packages own one tool or
+# command, a row goes stale, or the scan stops catching a planted setActiveTools.
+run_unit "     pi package admission"                 "$ROOT/test/unit/admission.test.sh" 5
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh" 55 "$ROOT/test/unit/install.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --
