@@ -14,7 +14,9 @@ hub-and-spoke orchestrator over a shared on-disk workspace.
   each at an exact version. `install.sh` merges the list into `settings.json`. A
   listed package replaces the same package there, and packages you added stay. If no
   advisor model is set, `install.sh` sets one. pi installs a missing package on its
-  next start.
+  next start. `bin/pi-packages-check` compares the list with the live agent dir and
+  prints one line per drift. Each schema load of `tool_search` changes the tool hash,
+  so the check also reports `tool_search` as a drift.
 - **Lanes** — `bin/lane` creates a worktree per job and `bin/dispatch` hands it to a
   builder under the brief/report protocol (`policy/BRIEF-TEMPLATE.md`).
   `lane rm <name> [project-issue]` runs the repo's
