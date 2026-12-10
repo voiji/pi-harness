@@ -72,7 +72,8 @@ PY
 #   1. pi-lens re-sends its added messages unchanged (contextInjection.retain),
 #      so the newest resume point keeps matching. Only an absent key is set.
 #   2. the provider refuses an older resume point when assistant messages would
-#      be dropped. Upstream: docs/upstream/pi-claude-subscription-resume-drops-assistant.md
+#      be dropped. Upstream:
+#      https://github.com/jkeskikangas/pi-claude-subscription/issues/7
 # Remove step 2 once the upstream issue ships in a release.
 python3 - "${HOME-}/.pi-lens/config.json" "$AGENT/npm/node_modules/pi-claude-subscription/src/provider.ts" <<'PY'
 import json, os, sys
@@ -108,7 +109,7 @@ if os.path.exists(provider):                      # absent package: nothing to g
         print("pi-claude-subscription resume guard applied")
     else:
         # Not fatal: the package may have fixed it another way. Said out loud so it is checked.
-        print(f"WARNING: pi-claude-subscription resume guard NOT applied: {provider} changed shape. See docs/upstream/pi-claude-subscription-resume-drops-assistant.md", file=sys.stderr)
+        print(f"WARNING: pi-claude-subscription resume guard NOT applied: {provider} changed shape. See https://github.com/jkeskikangas/pi-claude-subscription/issues/7", file=sys.stderr)
 PY
 
 # Item 5: `[ ! -e dest ]` follows symlinks, so a DANGLING link (the kit

@@ -3,36 +3,49 @@
 Configuration kit for running [pi](https://pi.dev) on Claude subscriptions, with a
 hub-and-spoke orchestrator over a shared on-disk workspace.
 
-Built in three sub-projects:
+## What is in it
 
-1. **Baseline** — account resolution and switching, the `claude` shim, environment
-   hygiene, jCodeMunch MCP, graphify skill.
-   Spec: [`docs/specs/2026-11-12-pi-harness-baseline-design.md`](docs/specs/2026-11-12-pi-harness-baseline-design.md)
-2. **Orchestrator kit** — `bin/lane`, `bin/dispatch`, the brief/report
-   protocol. The hub's own instructions are [`docs/HUB.md`](docs/HUB.md).
-   `lane rm <name> [project-issue]` runs the repo's `.pi/lane-done.sh <name> <project-issue> <file>...` (the mirror of `.pi/lane-setup.sh`) with the lane's brief/report/audit files before removing it; a failing hook removes nothing.
-   Spec: [`docs/specs/2026-11-18-orchestrator-kit-design.md`](docs/specs/2026-11-18-orchestrator-kit-design.md)
-   Shipped with **no verify+audit gate**: builders self-certified, so a
-   `GREEN` row meant only "the builder said so". Superseded by sub-project
-   4, below.
-3. **Headroom** — excluded with a condition; see the baseline spec.
-4. **Beads record** — moved a lane's state off the one-row-per-lane status
-   file and `bin/board` and onto `bd` (the beads CLI over dolt): `bin/lanes`,
-   `bin/verdict`, `bin/heartbeat`, `bin/parked`, and a real but
-   non-security audit gate (see "The gate is not a security boundary" in
-   `docs/HUB.md`, which this sub-project rewrote).
-   Spec: [`docs/specs/2026-11-19-beads-record-design.md`](docs/specs/2026-11-19-beads-record-design.md)
+- **Accounts** — account resolution and switching (`bin/pi-acct`), the `claude` shim
+  (`bin/claude-for-pi`), environment hygiene, jCodeMunch MCP and the graphify skill.
+  `install.sh` sets it up and gives pi a Claude startup model
+  (`PI_HARNESS_DEFAULT_MODEL`, default `claude-sdk/claude-opus-5-5`) where settings
+  have none.
+- **Lanes** — `bin/lane` creates a worktree per job and `bin/dispatch` hands it to a
+  builder under the brief/report protocol (`policy/BRIEF-TEMPLATE.md`).
+  `lane rm <name> [project-issue]` runs the repo's
+  `.pi/lane-done.sh <name> <project-issue> <file>...` (the mirror of
+  `.pi/lane-setup.sh`) with the lane's brief/report/audit files before removing it; a
+  failing hook removes nothing.
+- **The record** — a lane's state lives in `bd` (the beads CLI over dolt), read through
+  `bin/lanes`, `bin/verdict`, `bin/heartbeat` and `bin/parked`. A separate auditor
+  closes each lane's audit gate; it is workflow control, not a security boundary (see
+  "The gate is not a security boundary" in `docs/HUB.md`).
+- **Model routing** — one table, `policy/spawn-tiers.tsv`, maps a task's shape to a
+  model and a thinking level. `bin/dispatch` routes lanes by it unless the brief
+  overrides its row with a reason (`bin/lanes routes` scores the two against each
+  other), every session's policy restates it, and `extensions/spawn-guard.ts` refuses
+  a `spawn` that names neither.
 
-5. **Model routing** — one table, `policy/spawn-tiers.tsv`, maps a task's
-   shape to a model and a thinking level. `bin/dispatch` routes lanes by it
-   unless the brief overrides its row with a reason (`bin/lanes routes`
-   scores the two against each other),
-   every session's policy restates it, and `extensions/spawn-guard.ts`
-   refuses a `spawn` that names neither. `install.sh` also gives pi a Claude
-   startup model (`PI_HARNESS_DEFAULT_MODEL`, default
-   `claude-sdk/claude-opus-5-5`) where settings have none.
+Not included: wiring headroom into pi. Revisit when a measured pi session shows tool
+results over 2000 tokens making up more than 25% of input tokens.
 
-Measured groundwork: [`docs/2026-11-12-spike-findings.md`](docs/2026-11-12-spike-findings.md).
+## Docs
+
+- [`docs/HUB.md`](docs/HUB.md) — the orchestrator's instructions; start here.
+
+## Design history
+
+The design specs, implementation plans, reviews and spike notes were removed from the
+tree; they are in git history at commit `243fbe1` under `docs/`. Comments in the code
+and tests that cite "spec fact N", "spec section N", "review finding N" or the
+"workspace spec" refer to those files, for example:
+
+```sh
+git show 243fbe1:docs/specs/2026-11-24-workspace-design.md
+git ls-tree -r --name-only 243fbe1 docs
+```
+
+The workspace controller that `docs/HUB.md` mentions is designed there but not built.
 
 ## Verifying
 

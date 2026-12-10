@@ -59,7 +59,7 @@ building.
 
 Getting a step to a builder is two jobs, and they are kept apart because
 they have different owners once the workspace controller exists
-(`docs/specs/2026-11-24-workspace-design.md` §4.4.1):
+(the workspace design, §4.4.1; see "Design history" in the README):
 
 - **Preparing** is judgement: deciding a lane exists, writing its brief,
   creating its worktree and pouring its steps. It is always yours.
