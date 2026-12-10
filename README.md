@@ -15,6 +15,9 @@ hub-and-spoke orchestrator over a shared on-disk workspace.
   listed package replaces the same package there, and packages you added stay. If no
   advisor model is set, `install.sh` sets one. pi installs a missing package on its
   next start.
+- **Census and bench**: `census/measure.mjs` counts what happens in the pi sessions on
+  this machine, and `bench/` compares pi with Claude Code on real fix commits. See
+  `census/README.md`.
 - **Lanes** — `bin/lane` creates a worktree per job and `bin/dispatch` hands it to a
   builder under the brief/report protocol (`policy/BRIEF-TEMPLATE.md`).
   `lane rm <name> [project-issue]` runs the repo's

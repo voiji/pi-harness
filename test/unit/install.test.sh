@@ -316,7 +316,9 @@ assert_eq "$(readlink "$DL_AGENT/plugins/docledger")" "$DL_PLUG" "install links 
 assert_eq "$(readlink "$DL_AGENT/skills/docledger")" "$DL_AGENT/plugins/docledger/skills/docledger" "the docledger skill goes through that link"
 assert_eq "$(readlink "$DL_AGENT/skills/mq-docledger")" "$DL_AGENT/plugins/docledger/skills/mq-docledger" "the mq-docledger skill goes through that link"
 assert_eq "$(grep -c "$DL_PLUG" "$ROOT/policy/cc-hooks.tsv")" "0" "the hook table never names the plugin's real location"
-assert_eq "$(grep -c 'plugins/docledger' "$ROOT/policy/cc-hooks.tsv")" "1" "the hook table reaches the plugin only through the agent-dir link"
+# docledger has no hook since its commit 445e39c, so the table has no docledger row.
+# Goes red when: a row that calls a docledger script comes back while that script is gone.
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'docledger')" "0" "the hook table has no docledger row (docledger ships no hook)"
 PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT" bash "$ROOT/install.sh" 2>&1 | grep -c "docledger" | { read n; assert_eq "$n" "0" "a second install says nothing about docledger links (idempotent)"; }
 ln -sfn /nonexistent/stale "$DL_AGENT/plugins/docledger"
 PI_HARNESS_TEST_AGENT_DIR="$DL_AGENT" bash "$ROOT/install.sh" >/dev/null 2>&1

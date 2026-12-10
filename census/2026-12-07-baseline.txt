@@ -1,0 +1,718 @@
+pi session census: ~/.pi/agent/sessions
+A turn is one assistant message. Read every count next to its denominator.
+
+~/my-dev/ai/repo-gates
+------------------------------------
+  sessions                                             8 (2 pi-actors children)
+  turns (assistant messages)                           1192
+  cache-read share of prompt tokens                    97.6%
+  cold turns (prompt >= 20k, cache share < 50%)        24 of 1176 large turns
+  edit calls                                           14
+  write calls                                          106
+    failed edit: schema validation                     1
+  compactions                                          0
+  successful writes                                    106
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  106
+  blind spot: codemode calls                           15
+  blind spot: spawn calls                              132
+
+~/my-dev/rea-cli
+------------------------------
+  sessions                                             10 (9 pi-actors children)
+  turns (assistant messages)                           754
+  cache-read share of prompt tokens                    97.6%
+  cold turns (prompt >= 20k, cache share < 50%)        11 of 754 large turns
+  edit calls                                           0
+  write calls                                          10
+  compactions                                          0
+  successful writes                                    10
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  10
+  blind spot: codemode calls                           9
+
+~/my-dev/ai/repo-gates-bggate
+-------------------------------------------
+  sessions                                             10 (10 pi-actors children)
+  turns (assistant messages)                           467
+  cache-read share of prompt tokens                    97.7%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 459 large turns
+  edit calls                                           28
+  write calls                                          30
+    failed write: schema validation                    2
+    failed edit: schema validation                     1
+  compactions                                          0
+  successful writes                                    28
+    path read earlier                                  1
+    path written/edited earlier, never read            1
+    first touch of path (new file or blind overwrite)  26
+  blind spot: codemode calls                           1
+
+~/my-dev/utils/pi-harness
+---------------------------------------
+  sessions                                             6 (0 pi-actors children)
+  turns (assistant messages)                           421
+  cache-read share of prompt tokens                    95.4%
+  cold turns (prompt >= 20k, cache share < 50%)        16 of 401 large turns
+  edit calls                                           7
+  write calls                                          5
+  compactions                                          1
+    pi (reason not recorded)                           1
+  re-read within 5 turns after compaction              0 of 1 paths read before
+  successful writes                                    5
+    path read earlier                                  1
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+  blind spot: spawn calls                              14
+
+~/my-dev/apps/bookshelf
+-------------------------------------
+  sessions                                             15 (12 pi-actors children)
+  turns (assistant messages)                           405
+  cache-read share of prompt tokens                    96.1%
+  cold turns (prompt >= 20k, cache share < 50%)        6 of 392 large turns
+  edit calls                                           2
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+  blind spot: spawn calls                              11
+
+~/my-dev/utils/ai-skills/docledger
+------------------------------------------------
+  sessions                                             9 (8 pi-actors children)
+  turns (assistant messages)                           293
+  cache-read share of prompt tokens                    95.3%
+  cold turns (prompt >= 20k, cache share < 50%)        9 of 293 large turns
+  edit calls                                           7
+  write calls                                          5
+    failed edit: guard: no read                        1
+  compactions                                          0
+  successful writes                                    5
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  5
+  blind spot: spawn calls                              9
+
+~/my-dev/ai/repo-gates-rg-hostlint
+------------------------------------------------
+  sessions                                             6 (6 pi-actors children)
+  turns (assistant messages)                           258
+  cache-read share of prompt tokens                    97.5%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 258 large turns
+  edit calls                                           10
+  write calls                                          4
+    failed edit: schema validation                     1
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/my-dev/ai/repo-gates-hookdir
+--------------------------------------------
+  sessions                                             6 (6 pi-actors children)
+  turns (assistant messages)                           243
+  cache-read share of prompt tokens                    97.0%
+  cold turns (prompt >= 20k, cache share < 50%)        0 of 237 large turns
+  edit calls                                           13
+  write calls                                          27
+  compactions                                          0
+  successful writes                                    27
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  27
+
+~/my-dev/moje_blogi/monkeybrain-jungle
+----------------------------------------------------
+  sessions                                             2 (0 pi-actors children)
+  turns (assistant messages)                           240
+  cache-read share of prompt tokens                    71.9%
+  cold turns (prompt >= 20k, cache share < 50%)        45 of 235 large turns
+  edit calls                                           15
+  write calls                                          14
+    failed edit: guard: no read                        2
+    failed edit: guard: modified since read/write      1
+  compactions                                          0
+  successful writes                                    14
+    path read earlier                                  4
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  10
+  blind spot: codemode calls                           3
+
+~/my-dev/ai
+-------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           233
+  cache-read share of prompt tokens                    98.7%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 233 large turns
+  edit calls                                           0
+  write calls                                          1
+  compactions                                          0
+  successful writes                                    1
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  1
+
+~/my-dev/ai/repo-gates-hermetic
+---------------------------------------------
+  sessions                                             6 (6 pi-actors children)
+  turns (assistant messages)                           220
+  cache-read share of prompt tokens                    96.8%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 220 large turns
+  edit calls                                           10
+  write calls                                          30
+    failed edit: schema validation                     2
+    failed write: schema validation                    1
+  compactions                                          0
+  successful writes                                    29
+    path read earlier                                  0
+    path written/edited earlier, never read            3
+    first touch of path (new file or blind overwrite)  26
+
+~/my-dev/ai/repo-gates-bdwarn
+-------------------------------------------
+  sessions                                             8 (8 pi-actors children)
+  turns (assistant messages)                           176
+  cache-read share of prompt tokens                    95.6%
+  cold turns (prompt >= 20k, cache share < 50%)        0 of 168 large turns
+  edit calls                                           8
+  write calls                                          14
+    failed edit: schema validation                     1
+  compactions                                          0
+  successful writes                                    14
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  14
+
+~/my-dev/utils/pi-harness-lane-done
+-------------------------------------------------
+  sessions                                             7 (7 pi-actors children)
+  turns (assistant messages)                           151
+  cache-read share of prompt tokens                    95.5%
+  cold turns (prompt >= 20k, cache share < 50%)        4 of 151 large turns
+  edit calls                                           0
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev
+----------------------
+  sessions                                             8 (5 pi-actors children)
+  turns (assistant messages)                           143
+  cache-read share of prompt tokens                    91.5%
+  cold turns (prompt >= 20k, cache share < 50%)        5 of 142 large turns
+  edit calls                                           1
+  write calls                                          0
+  compactions                                          0
+  successful writes                                    0
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  0
+  blind spot: codemode calls                           4
+
+~/my-dev/ai/repo-gates-rg-inst
+--------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           122
+  cache-read share of prompt tokens                    95.6%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 121 large turns
+  edit calls                                           1
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/my-dev/ai/repo-gates-rg-pnpm
+--------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           121
+  cache-read share of prompt tokens                    94.6%
+  cold turns (prompt >= 20k, cache share < 50%)        3 of 119 large turns
+  edit calls                                           3
+  write calls                                          4
+    failed edit: schema validation                     1
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/my-dev/ai/repo-gates-rg-skillpm
+-----------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           118
+  cache-read share of prompt tokens                    96.0%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 118 large turns
+  edit calls                                           1
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/.pi/agent/npm/node_modules/pi-lens
+--------------------------------------------------
+  sessions                                             1 (1 pi-actors children)
+  turns (assistant messages)                           116
+  cache-read share of prompt tokens                    98.6%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 116 large turns
+  edit calls                                           0
+  write calls                                          1
+  compactions                                          0
+  successful writes                                    1
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  1
+
+~/my-dev/ai/repo-gates-boardrow
+---------------------------------------------
+  sessions                                             6 (6 pi-actors children)
+  turns (assistant messages)                           107
+  cache-read share of prompt tokens                    93.9%
+  cold turns (prompt >= 20k, cache share < 50%)        0 of 101 large turns
+  edit calls                                           2
+  write calls                                          13
+  compactions                                          0
+  successful writes                                    13
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  13
+  blind spot: codemode calls                           1
+
+~/my-dev/ai/repo-gates-rg-npmstub
+-----------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           101
+  cache-read share of prompt tokens                    97.6%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 100 large turns
+  edit calls                                           1
+  write calls                                          9
+  compactions                                          0
+  successful writes                                    9
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  9
+
+~/my-dev/ai/repo-gates-digest
+-------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           98
+  cache-read share of prompt tokens                    94.6%
+  cold turns (prompt >= 20k, cache share < 50%)        0 of 94 large turns
+  edit calls                                           1
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev/ai/repo-gates-owndeps
+--------------------------------------------
+  sessions                                             5 (5 pi-actors children)
+  turns (assistant messages)                           97
+  cache-read share of prompt tokens                    94.3%
+  cold turns (prompt >= 20k, cache share < 50%)        0 of 92 large turns
+  edit calls                                           3
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev/ai/repo-gates-rg-lows2
+---------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           96
+  cache-read share of prompt tokens                    97.0%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 96 large turns
+  edit calls                                           6
+  write calls                                          2
+    failed edit: schema validation                     1
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev/ai/repo-gates-general
+--------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           94
+  cache-read share of prompt tokens                    94.6%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 94 large turns
+  edit calls                                           11
+  write calls                                          5
+  compactions                                          0
+  successful writes                                    5
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  5
+
+~/my-dev/ai/repo-gates-rg-trunk
+---------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           90
+  cache-read share of prompt tokens                    95.5%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 90 large turns
+  edit calls                                           4
+  write calls                                          5
+  compactions                                          0
+  successful writes                                    5
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  5
+
+~/my-dev/ai/repo-gates-nosync
+-------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           83
+  cache-read share of prompt tokens                    95.7%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 83 large turns
+  edit calls                                           0
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            1
+    first touch of path (new file or blind overwrite)  3
+
+~/my-dev/utils/worktrees/pi-harness/dewy-loft/pi-harness
+----------------------------------------------------------------------
+  sessions                                             1 (0 pi-actors children)
+  turns (assistant messages)                           81
+  cache-read share of prompt tokens                    97.7%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 81 large turns
+  edit calls                                           16
+  write calls                                          0
+    failed edit: guard: no read                        2
+  compactions                                          0
+  successful writes                                    0
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  0
+
+~/my-dev/ai/repo-gates-rg-jsx
+-------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           80
+  cache-read share of prompt tokens                    95.8%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 80 large turns
+  edit calls                                           5
+  write calls                                          3
+  compactions                                          0
+  successful writes                                    3
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  3
+
+~/my-dev/ai/repo-gates-rg-pwport
+----------------------------------------------
+  sessions                                             1 (1 pi-actors children)
+  turns (assistant messages)                           79
+  cache-read share of prompt tokens                    98.0%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 79 large turns
+  edit calls                                           0
+  write calls                                          6
+  compactions                                          0
+  successful writes                                    6
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  6
+
+~/my-dev/utils/pi-harness-rm-stamps
+-------------------------------------------------
+  sessions                                             4 (4 pi-actors children)
+  turns (assistant messages)                           70
+  cache-read share of prompt tokens                    93.5%
+  cold turns (prompt >= 20k, cache share < 50%)        3 of 69 large turns
+  edit calls                                           1
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev/apps/pdfleap
+-----------------------------------
+  sessions                                             4 (0 pi-actors children)
+  turns (assistant messages)                           68
+  cache-read share of prompt tokens                    91.1%
+  cold turns (prompt >= 20k, cache share < 50%)        7 of 67 large turns
+  edit calls                                           2
+  write calls                                          0
+    failed edit: guard: no read                        1
+  compactions                                          0
+  successful writes                                    0
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  0
+
+~/my-dev/ai/repo-gates-rg-bdopt
+---------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           65
+  cache-read share of prompt tokens                    96.1%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 65 large turns
+  edit calls                                           0
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/my-dev/ai/repo-gates-rg-shim2
+---------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           64
+  cache-read share of prompt tokens                    94.8%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 63 large turns
+  edit calls                                           1
+  write calls                                          9
+    failed write: schema validation                    2
+  compactions                                          0
+  successful writes                                    7
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  7
+
+~/my-dev/ai/repo-gates-rg-tsx
+-------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           63
+  cache-read share of prompt tokens                    95.6%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 63 large turns
+  edit calls                                           2
+  write calls                                          3
+    failed edit: schema validation                     1
+  compactions                                          0
+  successful writes                                    3
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  3
+
+~/my-dev/utils/worktrees/pi-harness/russet-daisy/pi-harness
+-------------------------------------------------------------------------
+  sessions                                             1 (0 pi-actors children)
+  turns (assistant messages)                           54
+  cache-read share of prompt tokens                    97.5%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 54 large turns
+  edit calls                                           3
+  write calls                                          0
+  compactions                                          0
+  successful writes                                    0
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  0
+
+~/my-dev/ai/repo-gates-ci
+---------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           53
+  cache-read share of prompt tokens                    94.1%
+  cold turns (prompt >= 20k, cache share < 50%)        0 of 51 large turns
+  edit calls                                           0
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+  blind spot: spawn calls                              1
+
+~/my-dev/ai/repo-gates-rg-shim
+--------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           52
+  cache-read share of prompt tokens                    95.7%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 52 large turns
+  edit calls                                           0
+  write calls                                          1
+  compactions                                          0
+  successful writes                                    1
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  1
+
+~/my-dev/ai/repo-gates-rg-drifthook
+-------------------------------------------------
+  sessions                                             1 (1 pi-actors children)
+  turns (assistant messages)                           51
+  cache-read share of prompt tokens                    97.3%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 51 large turns
+  edit calls                                           5
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/my-dev/ai/repo-gates-rg-ciskip
+----------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           49
+  cache-read share of prompt tokens                    95.7%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 49 large turns
+  edit calls                                           0
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev/ai/repo-gates-rg-pkgjson
+-----------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           47
+  cache-read share of prompt tokens                    95.3%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 47 large turns
+  edit calls                                           2
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/my-dev/ai/worktrees/repo-gates/ivory-horizon/repo-gates
+-----------------------------------------------------------------------
+  sessions                                             1 (0 pi-actors children)
+  turns (assistant messages)                           44
+  cache-read share of prompt tokens                    96.9%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 42 large turns
+  edit calls                                           2
+  write calls                                          0
+  compactions                                          0
+  successful writes                                    0
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  0
+
+~/my-dev/ai/repo-gates-rg-skilllow
+------------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           43
+  cache-read share of prompt tokens                    94.6%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 43 large turns
+  edit calls                                           0
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev/ai/repo-gates-rg-words
+---------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           43
+  cache-read share of prompt tokens                    93.9%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 43 large turns
+  edit calls                                           0
+  write calls                                          2
+  compactions                                          0
+  successful writes                                    2
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  2
+
+~/my-dev/ai/repo-gates-rg-parkedpath
+--------------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           41
+  cache-read share of prompt tokens                    94.7%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 41 large turns
+  edit calls                                           0
+  write calls                                          3
+  compactions                                          0
+  successful writes                                    3
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  3
+
+~/my-dev/ai/repo-gates-ownborrow
+----------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           39
+  cache-read share of prompt tokens                    92.4%
+  cold turns (prompt >= 20k, cache share < 50%)        2 of 39 large turns
+  edit calls                                           0
+  write calls                                          4
+  compactions                                          0
+  successful writes                                    4
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  4
+
+~/my-dev/ai/repo-gates-rg-oxcfg
+---------------------------------------------
+  sessions                                             2 (2 pi-actors children)
+  turns (assistant messages)                           37
+  cache-read share of prompt tokens                    95.0%
+  cold turns (prompt >= 20k, cache share < 50%)        1 of 37 large turns
+  edit calls                                           0
+  write calls                                          1
+  compactions                                          0
+  successful writes                                    1
+    path read earlier                                  0
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  1
+
+(11 projects with no edit, write, or compaction are not shown.)
+
+ALL PROJECTS, main sessions
+---------------------------
+  sessions                                             61 (0 pi-actors children)
+  turns (assistant messages)                           2513
+  cache-read share of prompt tokens                    94.1%
+  cold turns (prompt >= 20k, cache share < 50%)        120 of 2448 large turns
+  edit calls                                           54
+  write calls                                          129
+    failed edit: guard: no read                        5
+    failed edit: guard: modified since read/write      1
+  compactions                                          1
+    pi (reason not recorded)                           1
+  re-read within 5 turns after compaction              0 of 1 paths read before
+  successful writes                                    129
+    path read earlier                                  5
+    path written/edited earlier, never read            0
+    first touch of path (new file or blind overwrite)  124
+  blind spot: codemode calls                           31
+  blind spot: spawn calls                              166
+
+ALL PROJECTS, pi-actors children
+--------------------------------
+  sessions                                             160 (160 pi-actors children)
+  turns (assistant messages)                           5233
+  cache-read share of prompt tokens                    96.7%
+  cold turns (prompt >= 20k, cache share < 50%)        72 of 5177 large turns
+  edit calls                                           133
+  write calls                                          230
+    failed edit: schema validation                     9
+    failed write: schema validation                    5
+    failed edit: guard: no read                        1
+  compactions                                          0
+  successful writes                                    225
+    path read earlier                                  1
+    path written/edited earlier, never read            5
+    first touch of path (new file or blind overwrite)  219
+  blind spot: spawn calls                              1
+  blind spot: codemode calls                           2
+
+No route log at ~/.pi/agent/claude-sdk-routes.log. Set PI_CLAUDE_SDK_DEBUG to that path before you start pi.

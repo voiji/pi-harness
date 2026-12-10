@@ -1,0 +1,16 @@
+Solve one issue in this repository (pdfleap). Work only in the current directory, on the branch that is checked out.
+
+The issue: in the workspace top bar (`src/workspace/TopBar.svelte`), `canUndo` stays true while an earlier undo waits on the session's serializer. A fast double click on Undo therefore queues two undos, and the second one reverses an older action than the one the user saw. Redo has the same problem.
+
+Expected:
+- While an undo or redo started from the top bar is still running, both the Undo and the Redo button are disabled, and both click handlers return early, so two rapid clicks walk the journal once. The check must hold in the handler itself, because two clicks in the same task land before the `disabled` attribute re-renders.
+- While that walk runs, the hint element of the button (`data-testid="workspace-undo-hint"` or `workspace-redo-hint`) has the title `Wait for the current undo or redo to finish`. When the walk settles, the buttons are enabled again and the next click goes through.
+- The Redo handler refuses a click while a history guard is reported, the same way the Undo handler does, and not only through the `disabled` attribute.
+- Cmd+Z keeps its current behavior.
+
+Done means:
+- tests in `tests/workspace/topbar.test.ts` that pin these behaviors for both undo and redo, which fail without your fix;
+- the unit tests for the files you change pass (`bunx vitest run <files>`), and `bun run check` reports no new errors;
+- the work is in one commit on the current branch. Do not push.
+
+Follow the repository's own conventions (CLAUDE.md). Your final answer is a short summary: the cause, what you changed, the check results with their counts, and anything you left undone.

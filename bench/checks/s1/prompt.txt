@@ -1,0 +1,12 @@
+Solve one issue in this repository (ai-router). Work only in the current directory, on the branch that is checked out.
+
+The issue: a caller can abort a call from inside a listener of the `call-stalled` or `call-slow` event (for example `events.on('call-stalled', () => controller.abort(reason))`). Today the limit wins over that abort. The attempt is recorded as stalled or slow, so the router may try the next candidate for a caller that has already left, or the call rejects with the slow error instead of the abort reason. This holds for `doGenerate` and for `doStream` before its first token.
+
+Expected: an abort from such a listener wins, as every other caller abort does. The call rejects with the abort reason. The event order for the attempt is `attempt-start`, then the limit event, then `attempt-aborted`. No other candidate is tried, the model is not marked unhealthy, and no timer is left pending.
+
+Done means:
+- tests that pin the expected behavior for `call-stalled` (generate and stream) and for `call-slow`, which fail without your fix;
+- `bun test tests/`, `bun run typecheck` and `bun run lint` pass;
+- the work is in one commit on the current branch. Do not push.
+
+Follow the repository's own conventions (CLAUDE.md). Your final answer is a short summary: the cause, what you changed, the check results with their counts, and anything you left undone.

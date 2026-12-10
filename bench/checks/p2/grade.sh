@@ -1,0 +1,1 @@
+../common-grade.sh

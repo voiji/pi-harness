@@ -1,0 +1,12 @@
+Solve one issue in this repository (roosty). Work only in the current directory, on the branch that is checked out.
+
+The issue: when the Guide is told a break is "Half a minute" (30 seconds), five Categories have no library Block short enough, so the Guide can propose nothing for them. The slice 9b plan deferred this as "short variants are content" (docs/superpowers/plans/2026-11-19-daybreak-slice-9b-guide.md, "Not in this slice"), and src/domain/library-facts.test.ts pins the gap in its "fit matrix" test.
+
+Close the gap with content: add short library Blocks so that, for a user who needs nothing and has a 30-second break, every Category except `voice` has a Block that fits. `voice` stays unserved (the plan's decision D5). Do not change what `fits` or `lengthOf` mean, and do not shorten or remove an existing Block.
+
+Done means:
+- the fit-matrix test for "Half a minute" states the new truth (only `voice` unserved), and every other test and check that the new Blocks affect is updated to match;
+- `bun run verify` passes;
+- the work is in one commit on the current branch. Do not push.
+
+Follow the repository's own conventions (CLAUDE.md, CONTEXT.md). Your final answer is a short summary: what you added, the verify result with its counts, and anything you left undone.
