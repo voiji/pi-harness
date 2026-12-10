@@ -134,7 +134,7 @@ assert_eq "$(PI_HARNESS_CC_HOOKS=off PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" 
 assert_eq "$(PI_HARNESS_CC_HOOKS= PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "8" "...and without it all eight handlers are registered"
 assert_eq "$(PI_HARNESS_CC_HOOKS_TABLE="$FIX/nope.tsv" node "$FIX/off.ts" 2>&1)" "0" "an unreadable table registers nothing"
 # The shipped table, and neither jcodemunch session hook (see the table's own comment).
-assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "9" "the shipped table has nine rows (six hooks, the question block, two safety-net rows)"
+assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "12" "the shipped table has twelve rows (six hooks, the question block, two safety-net rows, three limitswap rows)"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'docledger')" "0" "no row runs docledger, which has had no hook entry point since its strip"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'block-owed-verification' )" "1" "the verification guard is shipped once..."
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep 'block-owed-verification' | cut -f3)" "all,closed" "...and fails closed"

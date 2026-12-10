@@ -29,3 +29,9 @@ SubagentStart	-	child	$HOME/.local/bin/jcodemunch-mcp hook-subagent-start
 # docledger has no hook since its commit 445e39c ("Strip to the minimum"): its src/cli.ts and Stop hook are gone,
 # so its PostToolUse and Stop rows were removed here. Use the current docledger as the skill (`/skill:docledger`,
 # linked from ~/.pi/agent/skills) or the CI gate (`bun <docledger>/src/gate.ts`), which makes a model call.
+# limitswap: the pause notice when no Claude account has room, and a note on spawn when a child moves to
+# another account. claude-for-pi records the account per Pi process, and $PPID here is that Pi process.
+# Inert until limitswap is installed.
+env	LIMITSWAP_BIN	all	$(command -v limitswap)
+PreToolUse	spawn	all	"$LIMITSWAP_BIN" hook pretool --harness pi --pi-pid $PPID
+PostToolUse	.*	all	"$LIMITSWAP_BIN" hook post --harness pi --pi-pid $PPID

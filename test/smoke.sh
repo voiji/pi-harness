@@ -156,6 +156,10 @@ run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guar
 # Goes red when: the Claude Code hook bridge stops blocking on exit 2 / deny,
 # stops appending additionalContext, mis-maps a tool, or fails closed on a hook bug.
 run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.test.sh" 4
+# Goes red when: claude-for-pi stops passing its parent's process ID to
+# limitswap pick --record-pid, or the limitswap rows in policy/cc-hooks.tsv
+# stop passing --harness pi with that same process ID.
+run_unit "     limitswap wiring"                     "$ROOT/test/unit/limitswap-wiring.test.sh" 1
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh" 55 "$ROOT/test/unit/install.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --
