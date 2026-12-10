@@ -12,6 +12,9 @@ DISPATCH_OPUS='claude-sdk/claude-opus-5-5'
 # the repo and contains no copy of this kit, and `spawn` cannot hand it an
 # environment variable.
 DISPATCH_KIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# The builder's task names the database by BEADS_KIT_ROOT. Loaded here so this
+# file does not depend on its caller's load order. Safe to load twice.
+. "$DISPATCH_KIT_ROOT/lib/beads.sh"
 
 # The routing table is DATA, shared with the spawn guard extension and the
 # policy text, so the three cannot drift apart silently: only rows marked
@@ -119,9 +122,11 @@ dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>think
   # context pays for anything it inlines into a spawn call. It carries exactly
   # the three things a builder cannot derive from where it stands -- which
   # issue is its, how to reach the database (absolute, because the lane
-  # worktree holds no copy of this kit), and which actor it is. `spawn` has no
+  # worktree holds no copy of this kit; lib/beads.sh's BEADS_KIT_ROOT, the
+  # main checkout, so a kit run from a linked worktree still reaches it), and
+  # which actor it is. `spawn` has no
   # `env` argument, so none of these can arrive any other way.
   printf '%s\t%s\t%s\t%s\tRead %s and execute it. Your issue is %s. Talk to the tracker only through: BD="bd -C %s --actor %s". When done run: %s/bin/verdict %s %s GREEN "<n> of <m>" %q -- or RED with the same counts form. Counts must carry a denominator. Your answer to me is that one verdict line and nothing else.\n' \
     "$lane" "$model" "$thinking" "$dir" "$absbrief" "$issue" \
-    "$DISPATCH_KIT_ROOT" "$lane" "$DISPATCH_KIT_ROOT" "$lane" "$issue" "$report"
+    "$BEADS_KIT_ROOT" "$lane" "$DISPATCH_KIT_ROOT" "$lane" "$issue" "$report"
 }

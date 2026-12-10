@@ -19,6 +19,16 @@ assert_summary() {
   [ "$ASSERT_FAIL" -eq 0 ] && [ "$ASSERT_SKIP" -eq 0 ]
 }
 
+# The checkout that holds the kit's database: the main worktree, which
+# `git worktree list` always prints first. A suite run from a linked worktree
+# must aim bd there (ph-12xe). Derived here from git's list on purpose, not
+# from lib/beads.sh, so the suites check that file instead of repeating it.
+kit_db_root() { # <kit root>
+  local main
+  main="$(git -C "${1-}" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  printf '%s\n' "${main:-${1-}}"
+}
+
 # Is the committed export current for the BOARD (tickets, parked items)?
 # Lane steps (ids `<prefix>-mol-*`) are left out of the comparison: every
 # hub of every project writes them into this one database, while the export
@@ -30,7 +40,7 @@ assert_summary() {
 # cannot compare nothing to nothing and pass.
 export_board_state() { # <kit root>
   local root="${1-}" live
-  live="$(bd -C "$root" --actor hub export 2>/dev/null | grep -Ev '^\{"_type":"[a-z]*","id":"[^"]*-mol-')"
+  live="$(bd -C "$(kit_db_root "$root")" --actor hub export 2>/dev/null | grep -Ev '^\{"_type":"[a-z]*","id":"[^"]*-mol-')"
   [ -n "$live" ] || { echo empty; return 0; }
   if [ "$live" = "$(grep -Ev '^\{"_type":"[a-z]*","id":"[^"]*-mol-' "$root/.beads/export.jsonl" 2>/dev/null)" ]; then
     echo identical

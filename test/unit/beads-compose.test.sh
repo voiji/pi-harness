@@ -54,7 +54,7 @@ trap cleanup EXIT
 # legitimately reach 0 (it did on 2026-12-10), so it is only required to be
 # a number read with rc 0.
 kit_count() { # <status> -> count | nonzero rc on any failure, never ""
-  bd -C "$ROOT" --actor hub list --status "$1" --json 2>/dev/null | python3 -c 'import json,sys
+  bd -C "$(kit_db_root "$ROOT")" --actor hub list --status "$1" --json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin); print(len(d if isinstance(d,list) else d.get("issues",[])))' 2>/dev/null
 }
 kit_count_grounded() { # <label> <count> <minimum> -> prints "measurable" or "unmeasurable(<value>)"
@@ -138,7 +138,7 @@ assert_eq "$(L ready | awk -F'\t' -v i="$BUILD" '$1==i{print "listed"}')" "" \
 TASK="$(printf '%s' "$SPAWN" | cut -f5)"
 assert_eq "$(printf '%s' "$TASK" | grep -c "$FIX/auth.brief.md")" "1" \
   "3. the task names the brief by absolute path"
-assert_eq "$(printf '%s' "$TASK" | grep -c "bd -C $ROOT")" "1" \
+assert_eq "$(printf '%s' "$TASK" | grep -c "bd -C $(kit_db_root "$ROOT") ")" "1" \
   "3. the task aims bd at the kit, not at the lane's cwd"
 assert_eq "$(printf '%s' "$TASK" | grep -c -- "--actor auth")" "1" \
   "3. the task carries the lane's own --actor"

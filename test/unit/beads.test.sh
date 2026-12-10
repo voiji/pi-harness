@@ -148,8 +148,8 @@ assert_eq "$([ -n "$RULING_MARKERS" ] && [ "$RULING_MARKERS" -ge 25 ] && echo su
 # bd's own worktree resolution (fact 1) even though it exists.
 assert_eq "$(PI_HARNESS_BEADS_DIR="$FIX/elsewhere" beads_dir)" "$FIX/elsewhere" \
   "beads_dir honours the override"
-assert_eq "$(cd "$FIX" && unset PI_HARNESS_BEADS_DIR; beads_dir)" "$ROOT" \
-  "beads_dir defaults to the kit root, NOT the caller's cwd"
+assert_eq "$(cd "$FIX" && unset PI_HARNESS_BEADS_DIR; beads_dir)" "$(kit_db_root "$ROOT")" \
+  "beads_dir defaults to the kit root (the main checkout, ph-12xe), NOT the caller's cwd"
 
 # --- the vocabulary is closed, and counts carry a denominator ---
 beads_valid_verdict GREEN;        assert_status 0 $? "GREEN is a verdict"
@@ -455,7 +455,7 @@ assert_eq "$(grep -ci 'bd prime' "$ROOT/policy/BRIEF-TEMPLATE.md")" "0" \
 # Goes red when: bd prime's output grows past the recorded baseline without
 # anyone noticing, or the baseline file itself goes missing.
 BASELINE_FILE="$ROOT/.beads/prime.baseline"
-PRIME_NOW="$(unset PI_HARNESS_BEADS_DIR; bd -C "$ROOT" --actor hub prime 2>/dev/null | wc -c | tr -d ' ')"
+PRIME_NOW="$(unset PI_HARNESS_BEADS_DIR; bd -C "$(kit_db_root "$ROOT")" --actor hub prime 2>/dev/null | wc -c | tr -d ' ')"
 PRIME_BASE="$(grep -E '^[0-9]+$' "$BASELINE_FILE" 2>/dev/null | tail -1)"
 assert_eq "$([ -n "$PRIME_BASE" ] && echo recorded || echo missing)" "recorded" \
   "a prime-size baseline is recorded in the committed .beads/prime.baseline"

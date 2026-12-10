@@ -31,7 +31,20 @@ BEADS_CONDITION_PREFIX='CONDITION:'
 # this kit. The owner's brief said "no endless loops".
 BEADS_ROUND_CAP=5
 
-BEADS_KIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# The checkout that holds the database. A linked git worktree of the kit has
+# no database of its own (.beads/embeddeddolt is not in git), and
+# `bd -C <worktree>` does not follow the worktree link: measured with bd 1.3.4,
+# a worktree under $HOME resolved to ~/.beads instead of the kit (ph-12xe).
+# So a linked worktree maps to its main checkout. Anything else maps to itself.
+beads_main_checkout() { # <dir>
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
+  case "$common" in
+    */.git) printf '%s\n' "${common%/.git}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+BEADS_KIT_ROOT="$(beads_main_checkout "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)")"
 
 # Overridable so suites run against a mktemp rig. Deliberately NOT
 # $PWD-derived: see reason 1 above.
