@@ -16,7 +16,8 @@
     "the conversation uncached once.",
     "settings: filled in only where settings.json has no value (bin/pi-setup). Without a startup model pi picks one",
     "itself, and with a GEMINI_API_KEY set that is a Google model (bd memory pi-startup-default-must-be-bundled).",
-    "Measured 2026-12-11: claude-bridge/claude-sonnet-5-5 as the default held on a fresh agent dir, with no auth.json."
+    "Measured 2026-12-11: claude-bridge/claude-opus-5-5 as the default held on a fresh agent dir, with no auth.json,",
+    "and bootstrap.sh from an empty HOME ran a turn on it with no --model."
   ],
   "packages": [
     "npm:pi-claude-bridge@0.13.3",

@@ -3,6 +3,20 @@
 Configuration kit for running [pi](https://pi.dev) on Claude subscriptions, with a
 hub-and-spoke orchestrator over a shared on-disk workspace.
 
+## Install
+
+One command gives you pi with the core set (below):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/voiji/pi-harness/main/bootstrap.sh | bash
+```
+
+`bootstrap.sh` needs curl, tar and python3. If pi is missing, it runs pi's own
+installer. It puts this kit in `~/.local/share/pi-harness`, runs `pi-setup core`, starts
+pi once to download the packages, and runs `pi-setup doctor`. The bridge uses Claude
+Code's login: if you have not logged in, run `claude auth login`. To take it back, run
+`~/.local/share/pi-harness/bin/pi-setup undo` and delete that folder.
+
 ## What is in it
 
 - **Accounts** — account resolution and switching (`bin/pi-acct`), the `claude` shim
@@ -74,7 +88,7 @@ The workspace controller that `docs/HUB.md` mentions is designed there but not b
 
 ## Verifying
 
-- `bash test/smoke.sh --offline` — 17 checks, no API calls, gates every change. One of
+- `bash test/smoke.sh --offline`: 24 checks, no API calls, gates every change. One of
   them, `test/unit/compose.test.sh`, walks `docs/HUB.md`'s whole Preparing and Dispatch procedure
   end to end against the real binaries with a stub in place of `pi`/`claude`; it is the
   check that fails if the pieces stop fitting together.

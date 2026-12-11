@@ -173,6 +173,14 @@ run_unit "     pi package pins and tool_search"      "$ROOT/test/unit/pi-package
 # no row in policy/pi-admission-exceptions.tsv, two packages own one tool or
 # command, a row goes stale, or the scan stops catching a planted setActiveTools.
 run_unit "     pi package admission"                 "$ROOT/test/unit/admission.test.sh" 5
+# Goes red when: pi-setup replaces or reorders a package the user has, writes
+# half of a startup-model pair, undo removes an item the user changed, or
+# doctor reports a conflict, an unscannable source or a missing transport wrong.
+run_unit "     pi-setup (core, undo, doctor)"        "$ROOT/test/unit/pi-setup.test.sh" 4
+# Goes red when: bootstrap.sh skips pi's installer when pi is missing, runs it
+# when pi is there, overwrites a git checkout at the kit path, writes anything
+# before its python3 check, or skips the start that downloads the packages.
+run_unit "     bootstrap (one command, offline)"     "$ROOT/test/unit/bootstrap.test.sh" 4
 run_unit "     HUB.md end to end (composition)"  "$ROOT/test/unit/compose.test.sh" 55 "$ROOT/test/unit/install.test.sh"
 
 # beads record: a lane's state is a database row now, not a status file --
