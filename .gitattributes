@@ -1,0 +1,5 @@
+# The beads export records the creator email of older issues. The clean filter swaps it for the
+# GitHub noreply address before it reaches git. Set it once per clone:
+#   git config filter.noreply-email.clean "sed 's/<your email>/<noreply address>/g'"
+#   git config filter.noreply-email.smudge cat
+.beads/export.jsonl filter=noreply-email
