@@ -1,6 +1,6 @@
 """The one parser for pi package specs in policy/pi-packages.json.
 
-install.sh, lib/packages.sh and test/lib/admission.sh import it, so the three
+install.sh, lib/packages.sh, lib/admission.sh and lib/pisetup.py import it, so they
 cannot disagree on what a package's name or pinned version is.
 """
 

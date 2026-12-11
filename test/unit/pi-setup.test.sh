@@ -145,4 +145,41 @@ assert_eq "$(printf '%s' "$OUT" | grep -c 'problem: no Claude transport')" "1" "
 OUT="$(setup "$FIX/nowhere" doctor)"; rc=$?
 assert_status 2 "$rc" "doctor: a missing settings.json exits 2"
 
+# --- goodies: names resolve to the owner's pins, one place for each pin ------
+# Goes red when: a goodie names a package the owner set does not pin, the owner
+# profile plus ownerOnly drifts from policy/pi-packages.json, or add writes an
+# entry other than the pinned one (version or filter).
+GOODIES="$ROOT/policy/goodies.json"; PINS="$ROOT/policy/pi-packages.json"
+assert_eq "$(python3 - "$GOODIES" "$PINS" "$ROOT/lib" "$CORE" <<'PY2'
+import json, sys
+sys.path.insert(0, sys.argv[3]); from pispec import key
+g, pins = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+core = {key(e) for e in json.load(open(sys.argv[4]))["packages"]}
+pinned = {key(e) for e in pins["packages"]}
+named = ["npm:" + p for spec in g["goodies"].values() for p in spec["packages"]]
+profile = ["npm:" + p for n in g["profiles"]["owner"] for p in g["goodies"][n]["packages"]]
+owner_only = {"npm:" + p for p in g["ownerOnly"]}
+bad = [n for n in named if n not in pinned]
+dups = sorted({n for n in named if named.count(n) > 1})
+# The owner set is the owner profile, ownerOnly, and the core packages it shares (pi-code).
+drift = sorted(pinned ^ (set(profile) | owner_only | (core & pinned)))
+print("ok" if not (bad or dups or drift) else f"unpinned={bad} in-two-goodies={dups} profile-drift={drift}")
+PY2
+)" "ok" "goodies: every goodie package is pinned once; owner profile + ownerOnly + shared core packages = the owner set"
+
+G="$FIX/goodies"; mkdir -p "$G"
+OUT="$(setup "$G" add web status)"
+assert_eq "$(json_get "$G/settings.json" 'd["packages"]')" "$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["packages"]; f=lambda n: [e for e in p if (e if isinstance(e,str) else e["source"]).split("@")[0]==n]; print(json.dumps(f("npm:pi-web-access")+f("npm:pi-extensions")))' "$PINS")" \
+  "goodies: add writes the pinned entries, the pi-extensions filter included"
+OUT="$(setup "$G" add nope)"; rc=$?
+assert_status 1 "$rc" "goodies: an unknown name exits 1"
+assert_eq "$(json_get "$G/settings.json" 'len(d["packages"])')" "2" "goodies: an unknown name writes nothing"
+OUT="$(setup "$G" add owner)"
+assert_eq "$(json_get "$G/settings.json" 'len(d["packages"])')" "$(python3 -c 'import json,sys; g=json.load(open(sys.argv[1])); print(sum(len(g["goodies"][n]["packages"]) for n in g["profiles"]["owner"]))' "$GOODIES")" \
+  "goodies: the owner profile adds every goodie once, keeping the two already there"
+OUT="$(setup "$G" list)"
+assert_eq "$(printf '%s\n' "$OUT" | awk '$2=="added"' | wc -l | tr -d ' ')" "$(json_get "$GOODIES" 'len(d["goodies"])')" "goodies: list marks every added goodie"
+OUT="$(setup "$G" undo)"
+assert_eq "$([ -e "$G/settings.json" ] && echo left || echo gone)" "gone" "goodies: undo removes all of them"
+
 assert_summary

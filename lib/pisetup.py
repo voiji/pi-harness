@@ -1,6 +1,8 @@
 """Add-only setup of a pi package set into a pi agent dir, with a record and an undo.
 
     pisetup.py apply <manifest.json> <agent dir> [--dry-run]
+    pisetup.py add <goodies.json> <pins.json> <agent dir> <goodie or profile>... [--dry-run]
+    pisetup.py list <goodies.json> <pins.json> <agent dir>
     pisetup.py undo <agent dir> [--dry-run]
 
 apply adds to <agent dir>/settings.json what the manifest lists and the file does not have:
@@ -14,7 +16,12 @@ undo removes each recorded item that still has the recorded value, and leaves an
 user changed since (it says which). It deletes settings.json only when apply created it and
 nothing else is left in it. Then it deletes the record.
 
-Exit codes: 0 done (or nothing to do), 1 an input file cannot be used (nothing was written).
+add takes goodies (policy/goodies.json): each names packages, and the pinned entry of each
+comes from <pins.json> (policy/pi-packages.json), so a pin lives in one place. It then adds
+them exactly as apply does, into the same record.
+
+Exit codes: 0 done (or nothing to do), 1 an input file or a goodie name cannot be used
+(nothing was written).
 """
 import json
 import os
@@ -58,10 +65,70 @@ def label(entry):
     return src + (" (filtered)" if isinstance(entry, dict) else "")
 
 
+def load_manifest(path, what):
+    data = load_object(path, what)
+    if data is None:
+        fail(f"{path} does not exist.")
+    return data
+
+
 def apply(manifest_path, agent, dry):
-    manifest = load_object(manifest_path, "a package manifest")
-    if manifest is None:
-        fail(f"{manifest_path} does not exist.")
+    return apply_manifest(load_manifest(manifest_path, "a package manifest"), agent, dry)
+
+
+def goodie_set(goodies, names):
+    """Goodie and profile names -> goodie names, in order, without repeats."""
+    known, profiles, out = goodies.get("goodies", {}), goodies.get("profiles", {}), []
+    for n in names:
+        if n in profiles:
+            expanded = profiles[n]
+        elif n in known:
+            expanded = [n]
+        else:
+            fail(f"no goodie or profile named {n!r} (see: pi-setup list).")
+        out += [g for g in expanded if g not in out]
+    return out
+
+
+def pinned(pins, pkg):
+    """The owner set's entry for an npm package name (pin and filter included)."""
+    hits = [e for e in pins.get("packages", []) if pispec.key(e) == "npm:" + pkg]
+    if len(hits) != 1:
+        fail(f"{pkg} has {len(hits)} entries in the pinned set, not one.")
+    return hits[0]
+
+
+def add(goodies_path, pins_path, agent, names, dry):
+    goodies = load_manifest(goodies_path, "the goodies list")
+    pins = load_manifest(pins_path, "the pinned package set")
+    chosen = goodie_set(goodies, names)
+    if not chosen:
+        fail("name at least one goodie (see: pi-setup list).")
+    manifest = {"packages": []}
+    for g in chosen:
+        spec = goodies["goodies"][g]
+        manifest["packages"] += [pinned(pins, p) for p in spec.get("packages", [])]
+        if spec.get("trial") != "bridge":
+            print(f"note: {g} is not trialed on pi-claude-bridge yet (trial: {spec.get('trial')})")
+    return apply_manifest(manifest, agent, dry)
+
+
+def list_goodies(goodies_path, pins_path, agent):
+    goodies = load_manifest(goodies_path, "the goodies list")
+    pins = load_manifest(pins_path, "the pinned package set")
+    cfg = load_object(os.path.join(agent, "settings.json"), "pi settings") or {}
+    have = {pispec.key(e) for e in cfg.get("packages", []) if isinstance(cfg.get("packages"), list)}
+    for g, spec in goodies.get("goodies", {}).items():
+        keys = [pispec.key(pinned(pins, p)) for p in spec.get("packages", [])]
+        mark = "added" if all(k in have for k in keys) else "-"
+        trial = "" if spec.get("trial") == "bridge" else "  (not trialed on the bridge)"
+        print(f"{g:<14} {mark:<6} {spec.get('about', '')}{trial}")
+    for name, members in goodies.get("profiles", {}).items():
+        print(f"profile {name}: {' '.join(members)}")
+    return 0
+
+
+def apply_manifest(manifest, agent, dry):
     settings_path = os.path.join(agent, "settings.json")
     record_path = os.path.join(agent, RECORD)
     cfg = load_object(settings_path, "pi settings")
@@ -170,6 +237,10 @@ def main(argv):
     args = [a for a in argv if a != "--dry-run"]
     if len(args) == 3 and args[0] == "apply":
         return apply(args[1], args[2], dry)
+    if len(args) >= 4 and args[0] == "add":
+        return add(args[1], args[2], args[3], args[4:], dry)
+    if len(args) == 4 and args[0] == "list":
+        return list_goodies(args[1], args[2], args[3])
     if len(args) == 2 and args[0] == "undo":
         return undo(args[1], dry)
     print(__doc__.split("\n\n")[1], file=sys.stderr)

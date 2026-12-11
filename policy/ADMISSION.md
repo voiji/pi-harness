@@ -71,6 +71,9 @@ pi-web-access and `@moguw/pi-advisor` came in after the rule, but their source c
 set, the core set, and the two composed (`admission_compose` in `lib/admission.sh`).
 The composed set is what a user gets who installs the core set on top of the owner's
 goodies. All three share one exceptions file, and a row is stale only when no set uses it.
+The goodies in `policy/goodies.json` take their entries from the owner's set, so any mix
+of the core set and goodies is a part of the composed set. Signal 1 (two packages own one
+tool or command) cannot appear in a part when it is absent from the whole.
 The test reads every package from `<agent dir>/npm/node_modules/<name>`. It fails on a hit that has no
 row in the exceptions file, and on a row that matches no hit. Signal 1 hits show as
 `duplicate-tool:<name>` or `duplicate-command:<name>`. If a package is not

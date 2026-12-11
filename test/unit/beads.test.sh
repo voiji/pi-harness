@@ -388,10 +388,12 @@ assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
 # bridge release carries PR #316 or another fix for its issue #57.
 # Same day, + 1 = 20: ph-w3rs.9 (pi-code hooks and plugins in the core set), until a
 # bridge release has provider.disableAllHooks (PR #317).
+# Same day, + 1 = 21: ph-w3rs.10 (kit extensions, lanes and dispatch as goodies),
+# until ph-w3rs.8 and ph-w3rs.9 are closed or someone else asks for them.
 KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
 assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
-assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "20" \
-  "the kit holds exactly 20 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25 + 3 on 2026-12-10 + 2 on 2026-12-11)"
+assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "21" \
+  "the kit holds exactly 21 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25 + 3 on 2026-12-10 + 3 on 2026-12-11)"
 
 # ===== the hub's context carries the record =====
 # The orchestrator's context is the bottleneck, so ~1.4k tokens of prime is a

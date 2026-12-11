@@ -44,6 +44,15 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   `pi-setup undo` removes those items again, except the ones you changed since.
   `pi-setup doctor` runs the admission rule over the packages you have installed.
   `install.sh` is for the owner's set and is not needed for the core set.
+- **Goodies**: `policy/goodies.json` splits the owner's other packages into opt-in
+  goodies, for example `advisor`, `web`, `subagents`, `plan` and `lens`. `pi-setup list`
+  shows them, and `pi-setup add web advisor` adds them the same add-only way as the core
+  set. The undo is the same too. `pi-setup add owner` adds the whole owner profile. A
+  goodie takes its pinned version from `policy/pi-packages.json`. You do not need a
+  goodie for your Claude Code MCP servers (jCodeMunch, for example) or skills
+  (graphify, docledger): the core set loads them from your Claude Code config. Lanes,
+  dispatch, the spawn guard and `claude-acct` are for the owner's set only, for now
+  (ticket ph-w3rs.10).
 - **Census and bench**: `census/measure.mjs` counts what happens in the pi sessions on
   this machine, and `bench/` compares pi with Claude Code on real fix commits. See
   `census/README.md`.

@@ -1,0 +1,43 @@
+{
+  "_comment": [
+    "Opt-in goodies on top of the core set: `pi-setup add <goodie>...`, `pi-setup list`.",
+    "A goodie names packages only. The pinned version and filter of each come from policy/pi-packages.json (the",
+    "owner's set), so a pin lives in one place. pi-setup adds them the way it adds the core set: only what",
+    "settings.json does not have, recorded, undone by `pi-setup undo`.",
+    "trial: the transport the goodie last passed a trial on. Anything but \"bridge\" makes pi-setup say it is not",
+    "trialed on the bridge. Each first passed on pi-claude-subscription in the owner's set (policy/pi-packages.json).",
+    "Bridge trial 2026-12-11: core set plus all twelve goodies in one fresh agent dir, pi 1.9.0, claude-haiku-5-5,",
+    "three turns in one session: all answers right (recall of a codeword included), no load errors, cache read",
+    "99.8% and 99.9% from turn 2; doctor found no conflict. On-demand tool changes (web_enable, /advisor) were",
+    "not called; policy/pi-admission-exceptions.tsv lists them.",
+    "profiles.owner is the owner's set: its goodies, ownerOnly and the core packages it shares (pi-code) together",
+    "equal policy/pi-packages.json (test/unit/pi-setup.test.sh checks it). ownerOnly packages serve the owner's own",
+    "transport and accounts.",
+    "Not goodies, with the reason (ticket ph-w3rs.5):",
+    "  jCodeMunch, docledger, graphify and other Claude Code MCP servers, skills and plugin skills: the core set",
+    "  already loads them from the user's Claude Code config (pi-code mcp and skills parts).",
+    "  census/ and bench/: scripts run from the kit folder; nothing to install.",
+    "  lanes, dispatch, bd, claude-acct, spawn-guard, cc-hooks: the owner's install.sh only, until ph-w3rs.10."
+  ],
+  "goodies": {
+    "advisor":    { "about": "a second opinion from a stronger model before the model acts (/advisor picks the model)", "packages": ["@moguw/pi-advisor"], "trial": "bridge" },
+    "web":        { "about": "web search, URL fetch, GitHub clone, PDF and video reading", "packages": ["pi-web-access"], "trial": "bridge" },
+    "subagents":  { "about": "spawn child agents on any model and get their reports back", "packages": ["pi-actors"], "trial": "bridge" },
+    "plan":       { "about": "read-only plan mode with an approve-then-execute gate", "packages": ["@pify/plan-mode"], "trial": "bridge" },
+    "background": { "about": "long commands run in the background and wake pi when done", "packages": ["pi-background"], "trial": "bridge" },
+    "goals":      { "about": "/goal: goal planning with progress and a completion auditor", "packages": ["pi-goal-x"], "trial": "bridge" },
+    "memory":     { "about": "Claude Code's auto memory in pi", "packages": ["@cc-mem/pi"], "trial": "bridge" },
+    "lens":       { "about": "LSP, linter, formatter and type-check feedback after edits", "packages": ["pi-lens"], "trial": "bridge" },
+    "pretty":     { "about": "highlighted file reads, colored bash output, tree listings", "packages": ["@heyhuynhgiabuu/pi-pretty"], "trial": "bridge" },
+    "status":     { "about": "terminal tab status, session recap, usage display", "packages": ["pi-extensions"], "trial": "bridge" },
+    "web-guidance": { "about": "current web platform best practices for the model", "packages": ["modern-web-guidance"], "trial": "bridge" },
+    "ponytail":   { "about": "write less code: a terse senior-developer mode", "packages": ["@dietrichgebert/ponytail"], "trial": "bridge" }
+  },
+  "ownerOnly": {
+    "pi-claude-subscription": "the owner's transport until ph-w3rs.8; the core set uses pi-claude-bridge",
+    "pi-t3code-sticky-prefix": "keeps the claude-acct account prefix when T3 Code delegates; serves claude-acct only"
+  },
+  "profiles": {
+    "owner": ["advisor", "web", "subagents", "plan", "background", "goals", "memory", "lens", "pretty", "status", "web-guidance", "ponytail"]
+  }
+}
