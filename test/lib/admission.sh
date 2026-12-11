@@ -141,6 +141,36 @@ admission_owners() {
   ' "$@"
 }
 
+# admission_compose <manifest A> <manifest B> -> one manifest on stdout: every
+# package of both, in A's order then B's new ones. A package in both keeps A's
+# pin and takes the union of both "extensions" filters; when either side lists
+# it unfiltered, it stays unfiltered. This is the set a user gets who installs
+# B (the core set) on top of A.
+admission_compose() {
+  python3 - "$1" "$2" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib" && pwd)" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[3]); from pispec import source, split
+a = json.load(open(sys.argv[1]))["packages"]
+b = json.load(open(sys.argv[2]))["packages"]
+name = lambda p: split(source(p))[0]
+bmap = {name(p): p for p in b}
+out = []
+for p in a:
+    q = bmap.get(name(p))
+    if q is None:
+        out.append(p)
+    elif isinstance(p, dict) and isinstance(q, dict):
+        merged = dict(p)
+        merged["extensions"] = sorted(set(p.get("extensions", [])) | set(q.get("extensions", [])))
+        out.append(merged)
+    else:
+        out.append(source(p))
+names = {name(p) for p in a}
+out += [p for p in b if name(p) not in names]
+json.dump({"packages": out}, sys.stdout, indent=1)
+PY
+}
+
 admission_scan() { # <manifest> <agent dir> <exceptions.tsv>
   local manifest="$1" agent="$2" allow="$3" nm="$2/npm/node_modules"
   local line name pin rest dir inst sig loc kind val f ownout sigout files

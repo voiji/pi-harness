@@ -22,6 +22,11 @@ hub-and-spoke orchestrator over a shared on-disk workspace.
   next start. `bin/pi-packages-check` compares the list with the live agent dir and
   prints one line per drift. Each schema load of `tool_search` changes the tool hash,
   so the check also reports `tool_search` as a drift.
+- **Core set**: `policy/pi-packages.core.json` is the smaller set for a daily `claude`
+  user. Its transport is `pi-claude-bridge`. It adds the pi-code parts that read your
+  Claude Code files: CLAUDE.md `@imports`, `.claude/rules`, MCP servers, commands,
+  skills and the `env` block. `install.sh` does not install it yet. The admission
+  test checks it alone and composed with the set above.
 - **Census and bench**: `census/measure.mjs` counts what happens in the pi sessions on
   this machine, and `bench/` compares pi with Claude Code on real fix commits. See
   `census/README.md`.

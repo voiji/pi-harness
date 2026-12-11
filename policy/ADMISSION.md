@@ -5,9 +5,11 @@ lists who owns each surface today and the trial that a new package must pass.
 
 ## Why there is a rule
 
-pi reaches the model through `pi-claude-subscription`. That package runs Claude Code as
-a child process. It reuses the live process only while three things match: the system
-prompt, a hash of the declared tools, and the message chain. A package that changes the
+In the owner's set, pi reaches the model through `pi-claude-subscription`. That package
+runs Claude Code as a child process. It reuses the live process only while three things
+match: the system prompt, a hash of the declared tools, and the message chain. In the core
+set (`policy/pi-packages.core.json`), `pi-claude-bridge` does the same job. It re-sends the
+conversation uncached when pi's prompt or tool set changes. A package that changes the
 system prompt or the tool set breaks the prompt cache (the stored prefix that makes the
 next request cheap). Two packages that own the same tool or command conflict in silence.
 
@@ -30,7 +32,7 @@ section "Admission rule".
 
 ## Owners
 
-The table matches the manifest on 2026-12-10.
+The table matches the manifests on 2026-12-11.
 
 | Surface | Owner |
 |---|---|
@@ -42,7 +44,8 @@ The table matches the manifest on 2026-12-10.
 | System prompt | pi-claude-subscription for `claude-sdk` models. `extensions/claude-acct.ts` for `claude-acct` models, through the package's own `applyClaudePrompt`, so the text is the same |
 | System prompt sections | `@cc-mem/pi` (memory index), ponytail (`ponytail` section) |
 | Request transforms (`context` handlers) | pi-actors, pi-lens, pi-goal-x, and no others |
-| Claude Code hooks | `extensions/cc-hooks.ts` |
+| Claude Code hooks | `extensions/cc-hooks.ts` in the owner's set. In the core set, the Claude Code child of `pi-claude-bridge` runs the user's `~/.claude/settings.json` hooks, except on tool events, until a bridge release has `provider.disableAllHooks` (PR #317) and pi-code's hooks part joins |
+| Claude Code config: CLAUDE.md `@imports` and other memory files, `.claude/rules`, Claude MCP servers, commands, skills, settings `env` and flags | pi-code leaf files, core set only |
 | Web search and fetch (`web_search`, `fetch_content`, `source_check`, `get_search_content`, `web_enable`, `/search`, `/websearch`, `/curator`, `/google-account`) | pi-web-access |
 | `question` tool, `/rewind`, `/context`, `ultrathink` | pi-code leaf files |
 | Memory tools (`memory_list`, `memory_write`, `memory_edit`, `memory_delete`) | `@cc-mem/pi` |
@@ -64,8 +67,11 @@ pi-web-access and `@moguw/pi-advisor` came in after the rule, but their source c
 
 ## The gate
 
-`test/unit/admission.test.sh` runs the rule on this machine. It reads every package in
-the manifest from `<agent dir>/npm/node_modules/<name>`. It fails on a hit that has no
+`test/unit/admission.test.sh` runs the rule on this machine for three sets: the owner's
+set, the core set, and the two composed (`admission_compose` in `test/lib/admission.sh`).
+The composed set is what a user gets who installs the core set on top of the owner's
+goodies. All three share one exceptions file, and a row is stale only when no set uses it.
+The test reads every package from `<agent dir>/npm/node_modules/<name>`. It fails on a hit that has no
 row in the exceptions file, and on a row that matches no hit. Signal 1 hits show as
 `duplicate-tool:<name>` or `duplicate-command:<name>`. If a package is not
 installed, the test prints a NOTE line and skips that package. For pi-code and

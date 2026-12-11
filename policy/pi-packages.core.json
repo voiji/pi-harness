@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "The core set: what a daily `claude` user installs with one command to get a Claude Code equivalent in pi.",
+    "It is not the owner's set (policy/pi-packages.json): the owner stays on pi-claude-subscription until",
+    "ph-w3rs.8. The core set composes with the owner's goodies, so it takes only the pi-code parts that no",
+    "goodie owns (policy/ADMISSION.md, Owners). test/unit/admission.test.sh scans this file too.",
+    "Transport: pi-claude-bridge (owner decision 2026-12-10, ticket ph-w3rs.1).",
+    "pi-code parts: question, git-checkpoint, context-usage and thinking as in the owner's set, plus the parts",
+    "that read the user's Claude Code config and that the bridge's Claude Code child does not load:",
+    "context-imports (CLAUDE.md @imports and Claude's other memory files), claude-rules (.claude/rules),",
+    "mcp (the user's MCP servers; the bridge child runs with strictMcpConfig), commands, skills,",
+    "env-settings and settings-flags. Left out: output-styles (the bridge forces the default style),",
+    "hooks and plugins (the bridge child already runs ~/.claude/settings.json hooks, so their non-tool events",
+    "would fire twice; they join when a bridge release has provider.disableAllHooks, PR #317).",
+    "Cost to know: each newly applied path-scoped rule changes the system prompt, and the bridge then re-sends",
+    "the conversation uncached once."
+  ],
+  "packages": [
+    "npm:pi-claude-bridge@0.13.3",
+    {
+      "source": "npm:pi-code@1.10.2",
+      "extensions": [
+        "extensions/question.ts",
+        "extensions/git-checkpoint.ts",
+        "extensions/context-usage.ts",
+        "extensions/thinking.ts",
+        "extensions/context-imports.ts",
+        "extensions/claude-rules.ts",
+        "extensions/mcp/index.ts",
+        "extensions/commands.ts",
+        "extensions/skills.ts",
+        "extensions/env-settings.ts",
+        "extensions/settings-flags.ts"
+      ]
+    }
+  ]
+}

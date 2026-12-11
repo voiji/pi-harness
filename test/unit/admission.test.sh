@@ -14,32 +14,63 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 MANIFEST="$ROOT/policy/pi-packages.json"
+CORE="$ROOT/policy/pi-packages.core.json"
 ALLOW="$ROOT/policy/pi-admission-exceptions.tsv"
 TAB="	"
 
 # --- the real packages -----------------------------------------------------
 AGENT="$(pi_agent_dir)" || { echo "NOTE agent dir: $(pi_agent_dir_error)"; AGENT="$FIX/no-agent"; }
+# Three sets share one allowlist: the owner's set, the core set a new user
+# installs, and the two composed (core on top of the owner's goodies). A hit
+# in any of them needs a row; a row is stale only when no set uses it.
+admission_compose "$MANIFEST" "$CORE" > "$FIX/composed.json"
 OUT="$(admission_scan "$MANIFEST" "$AGENT" "$ALLOW")"
+OUT_CORE="$(admission_scan "$CORE" "$AGENT" "$ALLOW")"
+OUT_COMPOSED="$(admission_scan "$FIX/composed.json" "$AGENT" "$ALLOW")"
+ALL="$(printf '%s\n%s\n%s\n' "$OUT" "$OUT_CORE" "$OUT_COMPOSED")"
 scanned="$(printf '%s\n' "$OUT" | grep -c '^SCANNED')"
 absent="$(printf '%s\n' "$OUT" | grep -c '^ABSENT')"
 echo "  scanned $scanned manifest packages under $AGENT/npm/node_modules, $absent absent"
-printf '%s\n' "$OUT" | awk -F'\t' '$1=="ABSENT" {print "  NOTE skipped " $2 ": not installed at " $3}'
-printf '%s\n' "$OUT" | awk -F'\t' '$1=="SCANNED" && $3!=$4 {print "  NOTE " $2 ": installed " $3 ", manifest pins " $4 " (the scan read the installed copy)"}'
-printf '%s\n' "$OUT" | awk -F'\t' '$1=="UNRESOLVED" {print "  NOTE " $2 ": a " $3 " name the scan cannot read: " $4}'
+printf '%s\n' "$ALL" | awk -F'\t' '$1=="ABSENT" {print "  NOTE skipped " $2 ": not installed at " $3}' | sort -u
+printf '%s\n' "$ALL" | awk -F'\t' '$1=="SCANNED" && $3!=$4 {print "  NOTE " $2 ": installed " $3 ", manifest pins " $4 " (the scan read the installed copy)"}' | sort -u
+printf '%s\n' "$ALL" | awk -F'\t' '$1=="UNRESOLVED" {print "  NOTE " $2 ": a " $3 " name the scan cannot read: " $4}' | sort -u
 
-# Goes red when: an installed manifest package returns a systemPrompt, calls
-# setActiveTools, adds a context or context_with_system handler, calls pi-ai
-# complete, or registers a tool or command that another manifest package
-# also registers (signal 1, a duplicate-tool:<name> or duplicate-command:<name>
-# hit), and policy/pi-admission-exceptions.tsv has no row for it.
-violations="$(printf '%s\n' "$OUT" | awk -F'\t' '$1=="VIOLATION" {print "    " $2 " " $3 " at " $4}')"
-assert_eq "$violations" "" "every signal hit in an installed package has an allowlist row"
+# Goes red when: an installed package of any of the three sets returns a
+# systemPrompt, calls setActiveTools, adds a context or context_with_system
+# handler, calls pi-ai complete, or registers a tool or command that another
+# package of the same set also registers (signal 1, a duplicate-tool:<name> or
+# duplicate-command:<name> hit), and policy/pi-admission-exceptions.tsv has no
+# row for it.
+violations="$(printf '%s\n' "$ALL" | awk -F'\t' '$1=="VIOLATION" {print "    " $2 " " $3 " at " $4}' | sort -u)"
+assert_eq "$violations" "" "every signal hit in an installed package of the owner, core or composed set has an allowlist row"
 
-# Goes red when: an allowlist row matches no hit any more (the package fixed
-# it, or left the manifest). A row with nothing to excuse must be removed, so
-# the list cannot grow stale.
-stale="$(printf '%s\n' "$OUT" | awk -F'\t' '$1=="STALE" {print "    " $2 " " $3 ": " $4}')"
-assert_eq "$stale" "" "every allowlist row still matches a hit"
+# Goes red when: an allowlist row matches no hit in any of the three sets (the
+# package fixed it, or left every manifest). A row with nothing to excuse must
+# be removed, so the list cannot grow stale.
+stale="$(printf '%s\n' "$ALL" | awk -F'\t' '$1=="STALE" {print $2 "\t" $3}' | sort | uniq -c | awk '$1==3 {print "    " $2 " " $3}')"
+assert_eq "$stale" "" "every allowlist row still matches a hit in some set"
+
+# Goes red when: composing drops a package or a filter entry of either set.
+composed_check="$(python3 - "$MANIFEST" "$CORE" "$FIX/composed.json" "$ROOT/lib" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[4]); from pispec import source, split
+def table(f):
+    out = {}
+    for p in json.load(open(f))["packages"]:
+        name = split(source(p))[0]
+        out[name] = set(p.get("extensions", [])) if isinstance(p, dict) else None
+    return out
+o, c, m = table(sys.argv[1]), table(sys.argv[2]), table(sys.argv[3])
+bad = [n for n in list(o) + list(c) if n not in m]
+for n in m:
+    want = set()
+    for t in (o, c):
+        if n in t and t[n] is not None: want |= t[n]
+    if want and m[n] != want: bad.append(n)
+print(" ".join(sorted(set(bad))))
+PY
+)"
+assert_eq "$composed_check" "" "the composed set keeps every package and filter entry of both sets"
 
 # --- the fixture: the gate goes red on a planted signal --------------------
 FAGENT="$FIX/agent"; NM="$FAGENT/npm/node_modules"
