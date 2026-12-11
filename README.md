@@ -44,6 +44,11 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   `pi-setup undo` removes those items again, except the ones you changed since.
   `pi-setup doctor` runs the admission rule over the packages you have installed.
   `install.sh` is for the owner's set and is not needed for the core set.
+  One limit, measured on the bridge: an MCP tool that `tool_search` loads can be
+  called from your next message, not in the same answer. Set `"alwaysLoad": true` on a
+  server in your Claude MCP config to declare its tools up front, or start pi with
+  `ENABLE_TOOL_SEARCH=false` for all servers. The second costs prompt size (measured:
+  50k to 91k tokens on the owner's servers).
 - **Goodies**: `policy/goodies.json` splits the owner's other packages into opt-in
   goodies, for example `advisor`, `web`, `subagents`, `plan` and `lens`. `pi-setup list`
   shows them, and `pi-setup add web advisor` adds them the same add-only way as the core

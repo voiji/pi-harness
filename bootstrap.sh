@@ -18,6 +18,7 @@
 #   PI_HARNESS_HOME       where the kit goes (default ${XDG_DATA_HOME:-~/.local/share}/pi-harness)
 #   PI_HARNESS_REF        the branch or tag to download (default main)
 #   PI_HARNESS_SRC        a local checkout to copy instead of downloading
+#   PI_HARNESS_TARBALL    where <ref> is downloaded from (default the GitHub tarball URL)
 #   PI_HARNESS_PI_INSTALLER  pi's installer, a URL or a file (default https://pi.dev/install.sh)
 #   PI_CODING_AGENT_DIR   pi's own: the agent dir (default ~/.pi/agent)
 #
@@ -27,7 +28,7 @@
 # packages configured waits for stdin to close (bd memory pi-print-stdin).
 set -euo pipefail
 
-REPO_TARBALL="https://codeload.github.com/voiji/pi-harness/tar.gz"
+REPO_TARBALL="${PI_HARNESS_TARBALL:-https://codeload.github.com/voiji/pi-harness/tar.gz}"
 
 say() { printf 'bootstrap: %s\n' "$*"; }
 die() { printf 'bootstrap: %s\n' "$*" >&2; exit 1; }
@@ -63,8 +64,10 @@ install_pi() {
     http://*|https://*) curl -fsSL "$src" -o "$script" </dev/null || die "could not download $src" ;;
     *) cp "$src" "$script" ;;
   esac
-  # The installer asks its questions on /dev/tty, not stdin.
-  sh "$script" </dev/null || { rm -f "$script"; die "pi's installer failed; see its output above."; }
+  # The installer asks its questions on /dev/tty, not stdin. Its output goes
+  # through cat: with stdout not a terminal it skips its last question, "start
+  # pi now?", which would open pi before the core set is in place.
+  sh "$script" </dev/null | cat || { rm -f "$script"; die "pi's installer failed; see its output above."; }
   rm -f "$script"
   PI="$(find_pi)"
   [ -n "$PI" ] || die "pi's installer finished, but no pi was found on PATH or in $(agent_dir)/bin."

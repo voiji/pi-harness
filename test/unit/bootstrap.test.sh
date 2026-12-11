@@ -90,6 +90,19 @@ assert_eq "$([ -e "$H/.pi" ] || [ -e "$H/.local" ] && echo wrote || echo clean)"
 H="$FIX/h4"
 OUT="$(boot "$H" PI_HARNESS_PI_INSTALLER="$FIX/failing-installer.sh")"; RC=$?
 assert_eq "$RC" "1" "installer fails: exits 1"
+assert_eq "$(printf '%s\n' "$OUT" | grep -c "pi's installer failed")" "1" "installer fails: says the installer failed (its exit status survives the pipe)"
 assert_eq "$([ -e "$H/.pi/agent/settings.json" ] && echo wrote || echo clean)" "clean" "installer fails: no settings are written"
+
+# --- the download path: the kit comes from a tarball URL ---------------------
+# Goes red when: the tarball is unpacked at the wrong depth, loses the
+# executable bit, or the download branch stops running pi-setup.
+H="$FIX/h5"; mkdir -p "$FIX/tarballs"
+git -C "$ROOT" archive --format=tar.gz --prefix=pi-harness-main/ HEAD > "$FIX/tarballs/main"
+OUT="$(mkdir -p "$H"; env HOME="$H" PATH="$BASEPATH" PI_HARNESS_TARBALL="file://$FIX/tarballs" PI_HARNESS_PI_INSTALLER="$FIX/installer.sh" bash < "$BOOT" 2>&1)"; RC=$?
+assert_eq "$RC" "0" "download: exits 0"
+assert_eq "$([ -x "$H/.local/share/pi-harness/bin/pi-setup" ] && echo yes || echo no)" "yes" \
+  "download: bin/pi-setup is unpacked at the kit root and executable"
+assert_eq "$(json_get "$H/.pi/agent/settings.json" 'd["defaultProvider"]')" '"claude-bridge"' \
+  "download: pi-setup core ran from the downloaded kit"
 
 assert_summary
