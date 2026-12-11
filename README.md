@@ -53,13 +53,13 @@ results over 2000 tokens making up more than 25% of input tokens.
 ## Design history
 
 The design specs, implementation plans, reviews and spike notes were removed from the
-tree; they are in git history at commit `243fbe1` under `docs/`. Comments in the code
+tree; they are in git history at commit `a3def6b` under `docs/`. Comments in the code
 and tests that cite "spec fact N", "spec section N", "review finding N" or the
 "workspace spec" refer to those files, for example:
 
 ```sh
-git show 243fbe1:docs/specs/2026-11-24-workspace-design.md
-git ls-tree -r --name-only 243fbe1 docs
+git show a3def6b:docs/specs/2026-11-24-workspace-design.md
+git ls-tree -r --name-only a3def6b docs
 ```
 
 The workspace controller that `docs/HUB.md` mentions is designed there but not built.

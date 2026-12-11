@@ -1,5 +1,6 @@
-# The beads export records the creator email of older issues. The clean filter swaps it for the
-# GitHub noreply address before it reaches git. Set it once per clone:
-#   git config filter.noreply-email.clean "sed 's/<your email>/<noreply address>/g'"
+# The beads export records the creator email of older issues and home paths in lane notes. The
+# clean filter swaps them for the GitHub noreply address and ~/ before they reach git. Set it once
+# per clone:
+#   git config filter.noreply-email.clean "sed -e 's/<your email>/<noreply address>/g' -e 's#<your home>/#~/#g'"
 #   git config filter.noreply-email.smudge cat
 .beads/export.jsonl filter=noreply-email

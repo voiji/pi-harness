@@ -309,7 +309,7 @@ fi
 # BEGIN/END markers), not appended here at install time. Appending it here
 # used to target $ROOT/.git/hooks/pre-commit, which `bd init` never
 # populates -- core.hooksPath points git at .beads/hooks/ instead (git
-# stopped reading .git/hooks/ as of 54c08e3) -- so that append silently
+# stopped reading .git/hooks/ as of 4b16659) -- so that append silently
 # never ran, and install.sh printed nothing to say so. This call now only
 # installs/upgrades bd's own chained hooks; the refresh block survives
 # every run because it sits outside bd's markers (verified: bd hooks

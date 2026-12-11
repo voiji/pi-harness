@@ -87,7 +87,7 @@ assert_eq "$(export_board_state "$ROOT")" \
 # --- Critical fix (whole-branch review): the refresh line must live on
 # the hooks path git ACTUALLY reads, not merely in a tracked file that
 # looks right. `bd init` points core.hooksPath at .beads/hooks/ (git
-# stopped reading .git/hooks/ as of 54c08e3) -- install.sh used to append
+# stopped reading .git/hooks/ as of 4b16659) -- install.sh used to append
 # the refresh into $ROOT/.git/hooks/pre-commit, a file `bd init` never
 # creates, guarded by `[ -f "$HOOK" ]`, so the append silently never ran
 # and install.sh printed nothing. One assertion here would have caught
@@ -384,10 +384,12 @@ assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
 # after 1.5.1 can rerun S12 with an injected limit.
 # Same day, + 2 = 18: ph-2utw (change-notes) and ph-of2k (compact-restore),
 # each until the session census crosses its threshold.
+# 2026-12-11, + 1 = 19: ph-w3rs.8 (move claude-acct onto pi-claude-bridge), until a
+# bridge release carries PR #316 or another fix for its issue #57.
 KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
 assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
-assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "18" \
-  "the kit holds exactly 18 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25 + 3 on 2026-12-10)"
+assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "19" \
+  "the kit holds exactly 19 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25 + 3 on 2026-12-10 + 1 on 2026-12-11)"
 
 # ===== the hub's context carries the record =====
 # The orchestrator's context is the bottleneck, so ~1.4k tokens of prime is a
