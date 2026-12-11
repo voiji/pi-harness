@@ -636,4 +636,24 @@ GATE_RESOLVE_HITS="$(cd "$ROOT" && grep -rlF -- 'gate resolve' bin lib 2>/dev/nu
 assert_eq "$GATE_RESOLVE_HITS" "0" \
   "no source file in the kit calls bd gate's resolve verb (the ownership-check bypass beads_gate_ready defends against)"
 
+# ===== the committed board carries no personal data =====
+# Goes red when: the noreply-email clean filter (.gitattributes) is not set up
+# in this clone, so the staged export carries a home path or a creator email.
+# git skips an unconfigured filter without a word, so this is the only alarm.
+# Reads the index copy: it is what the next commit takes.
+if git -C "$ROOT" cat-file -e :.beads/export.jsonl 2>/dev/null; then
+  LEAK="$(git -C "$ROOT" show :.beads/export.jsonl | python3 -c '
+import json, re, sys
+bad = set()
+for line in sys.stdin:
+    if "/Users/" in line or "/home/" in line: bad.add("home path")
+    try: owner = json.loads(line).get("owner", "")
+    except Exception: continue
+    if owner and not owner.endswith("@users.noreply.github.com"): bad.add("owner address")
+print(" ".join(sorted(bad)))')"
+  assert_eq "$LEAK" "" "the staged board export holds no home path and no owner address outside users.noreply.github.com"
+else
+  assert_skip "the staged board export holds no personal data" "no .beads/export.jsonl in the index"
+fi
+
 assert_summary

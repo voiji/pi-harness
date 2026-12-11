@@ -68,7 +68,7 @@ pi-web-access and `@moguw/pi-advisor` came in after the rule, but their source c
 ## The gate
 
 `test/unit/admission.test.sh` runs the rule on this machine for three sets: the owner's
-set, the core set, and the two composed (`admission_compose` in `test/lib/admission.sh`).
+set, the core set, and the two composed (`admission_compose` in `lib/admission.sh`).
 The composed set is what a user gets who installs the core set on top of the owner's
 goodies. All three share one exceptions file, and a row is stale only when no set uses it.
 The test reads every package from `<agent dir>/npm/node_modules/<name>`. It fails on a hit that has no
@@ -106,7 +106,7 @@ Do these steps in order. Do not install the package globally until step 6.
 2. Run the gate's scan on the package source. Write a manifest that lists only the new
    package, in the format of `policy/pi-packages.json`. Then run this command from the
    kit root:
-   `bash -c '. test/lib/admission.sh; admission_scan <manifest> <dir> policy/pi-admission-exceptions.tsv'`.
+   `bash -c '. lib/admission.sh; admission_scan <manifest> <dir> policy/pi-admission-exceptions.tsv'`.
    `<dir>` is the folder that holds `npm/node_modules/<name>`. For a project install,
    find it under the scratch project's `.pi` folder. If the scan prints a VIOLATION,
    stop, or write the reason for an exception row first.

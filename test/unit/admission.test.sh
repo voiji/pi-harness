@@ -10,7 +10,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"   # pins python3 so it resolves regardless of cwd
 . "$ROOT/lib/accounts.sh"   # pi_agent_dir
-. "$ROOT/test/lib/admission.sh"
+. "$ROOT/lib/admission.sh"
 
 FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 MANIFEST="$ROOT/policy/pi-packages.json"

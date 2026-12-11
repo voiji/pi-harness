@@ -291,7 +291,7 @@ link_symlink "$ROOT/extensions/claude-acct.ts" "$AGENT/extensions/pi-harness-cla
 # docs/HUB.md's Preparing and Dispatch procedure -- exited 127 and the documented
 # workflow did not run at all. Every command the docs name is linked here.
 # BIN_DIR is overridable so the suite can point it at a fixture.
-PI_HARNESS_COMMANDS='pi-acct lane dispatch parked verdict heartbeat lanes'
+PI_HARNESS_COMMANDS='pi-acct lane dispatch parked verdict heartbeat lanes pi-setup'
 BIN_DIR="${PI_HARNESS_BIN_DIR:-${HOME-}/.local/bin}"
 if [ -d "$BIN_DIR" ]; then
   for cmd in $PI_HARNESS_COMMANDS; do

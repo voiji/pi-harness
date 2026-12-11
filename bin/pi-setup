@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Adds a pi package set to your own pi setup without replacing anything you
+# already have, and checks the mix you end up with.
+#
+#   pi-setup [core] [--dry-run]   add the core set (policy/pi-packages.core.json)
+#   pi-setup undo [--dry-run]     remove what pi-setup added and you did not change
+#   pi-setup doctor               scan your installed packages for conflicts
+#
+# The agent dir is pi's own (~/.pi/agent, or PI_CODING_AGENT_DIR). The record
+# of what was added is <agent dir>/pi-harness-setup.json; lib/pisetup.py says
+# what counts as "added" and what undo leaves alone.
+#
+# doctor runs the admission rule (policy/ADMISSION.md) over the packages in
+# your settings.json. Exit codes: 0 no conflict, 1 a conflict or no Claude
+# transport, 2 doctor could not read your setup.
+set -uo pipefail
+# Resolve this script's real location so it works when symlinked onto PATH.
+# The block below is a copy of pi-acct's; it cannot move to lib/ because it is
+# what finds lib/. test/unit/pi-acct.test.sh asserts every copy stays identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+ROOT="$(cd "$HERE/.." && pwd -P)"
+. "$ROOT/lib/accounts.sh"
+. "$ROOT/lib/admission.sh"
+
+AGENT="$(pi_agent_dir)" || { printf 'pi-setup: %s\n' "$(pi_agent_dir_error)" >&2; exit 2; }
+DRY=""
+CMD="core"
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY="--dry-run" ;;
+    core|undo|doctor) CMD="$a" ;;
+    -h|--help) sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) printf 'pi-setup: unknown argument %s (see pi-setup --help)\n' "$a" >&2; exit 2 ;;
+  esac
+done
+
+doctor() {
+  local settings="$AGENT/settings.json" out tab="	" rc=0
+  [ -f "$settings" ] || { echo "doctor: $settings does not exist; run pi-setup first" >&2; return 2; }
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d,dict)' "$settings" 2>/dev/null ||
+    { echo "doctor: $settings is not a JSON object" >&2; return 2; }
+  out="$(admission_scan "$settings" "$AGENT" "$ROOT/policy/pi-admission-exceptions.tsv")"
+  echo "doctor: $settings"
+
+  # Not scanned: sources the scan cannot read (git:, local paths) and packages
+  # pi has not installed yet. Never reported as clean.
+  python3 - "$settings" "$ROOT/lib" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2]); from pispec import source
+for p in json.load(open(sys.argv[1])).get("packages", []):
+    s = source(p)
+    if not s.startswith("npm:"): print(f"  not scanned: {s} (only npm packages can be scanned)")
+PY
+  printf '%s\n' "$out" | awk -F'\t' '$1=="ABSENT" {print "  not scanned: " $2 " (not installed yet; start pi once)"}'
+
+  local conflicts known
+  conflicts="$(printf '%s\n' "$out" | awk -F'\t' '$1=="VIOLATION" {print "  conflict: " $2 " " $3 " at " $4}')"
+  known="$(printf '%s\n' "$out" | awk -F'\t' '$1=="HIT" {print "  known: " $2 " " $3 " at " $4}')"
+  [ -n "$known" ] && { echo "known hits (listed in policy/pi-admission-exceptions.tsv; the row says why it is accepted):"; printf '%s\n' "$known"; }
+  printf '%s\n' "$out" | awk -F'\t' '$1=="UNRESOLVED" {print "  note: " $2 " registers a " $3 " whose name the scan cannot read (" $4 ")"}'
+  if [ -n "$conflicts" ]; then
+    echo "conflicts (no row in policy/pi-admission-exceptions.tsv):"; printf '%s\n' "$conflicts"; rc=1
+  fi
+
+  # A Claude transport, and a startup model so pi does not pick one itself.
+  python3 - "$settings" "$ROOT/lib" <<'PY' || rc=1
+import json, sys
+sys.path.insert(0, sys.argv[2]); from pispec import key
+cfg = json.load(open(sys.argv[1]))
+names = {key(p) for p in cfg.get("packages", [])}
+transports = sorted(n[4:] for n in names & {"npm:pi-claude-bridge", "npm:pi-claude-subscription"})
+if not cfg.get("defaultProvider"):
+    print("  warning: no startup model (defaultProvider/defaultModel); pi will pick one itself")
+if not transports:
+    print("  problem: no Claude transport (pi-claude-bridge) in your packages"); sys.exit(1)
+print(f"  transport: {', '.join(transports)}")
+PY
+  [ "$rc" -eq 0 ] && echo "doctor: no conflict found"
+  return "$rc"
+}
+
+case "$CMD" in
+  core) python3 "$ROOT/lib/pisetup.py" apply "$ROOT/policy/pi-packages.core.json" "$AGENT" $DRY ;;
+  undo) python3 "$ROOT/lib/pisetup.py" undo "$AGENT" $DRY ;;
+  doctor) doctor ;;
+esac

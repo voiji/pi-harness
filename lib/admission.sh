@@ -21,7 +21,7 @@
 
 # admission_manifest <manifest> -> "<name>\t<pinned version>\t<filter1>\t<filter2>..."
 admission_manifest() {
-  python3 - "$1" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib" && pwd)" <<'PY'
+  python3 - "$1" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[2]); from pispec import source, split
 for p in json.load(open(sys.argv[1]))["packages"]:
@@ -147,7 +147,7 @@ admission_owners() {
 # it unfiltered, it stays unfiltered. This is the set a user gets who installs
 # B (the core set) on top of A.
 admission_compose() {
-  python3 - "$1" "$2" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib" && pwd)" <<'PY'
+  python3 - "$1" "$2" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[3]); from pispec import source, split
 a = json.load(open(sys.argv[1]))["packages"]
