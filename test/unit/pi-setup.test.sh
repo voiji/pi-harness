@@ -29,9 +29,31 @@ assert_eq "$(json_get "$A/settings.json" 'len(d["packages"])')" "$core_count" \
 assert_eq "$(json_get "$A/settings.json" 'd["defaultProvider"] + "/" + d["defaultModel"]')" '"claude-bridge/claude-opus-5-5"' \
   "fresh dir: the startup model is set to the core set's bridge model"
 assert_eq "$([ -f "$A/pi-harness-setup.json" ] && echo yes || echo no)" "yes" "fresh dir: a record is written"
+# Goes red when: setup leaves the bridge's Claude Code child running the hooks that
+# pi-code's hooks part also runs.
+assert_eq "$(json_get "$A/claude-bridge.json" 'd')" '{"provider": {"disableAllHooks": true}}' \
+  "fresh dir: claude-bridge.json turns the bridge child's hooks off"
 OUT="$(setup "$A" undo)"
-assert_eq "$([ -e "$A/settings.json" ] || [ -e "$A/pi-harness-setup.json" ] && echo left || echo gone)" "gone" \
-  "fresh dir: undo removes the settings.json setup created, and the record"
+assert_eq "$([ -e "$A/settings.json" ] || [ -e "$A/pi-harness-setup.json" ] || [ -e "$A/claude-bridge.json" ] && echo left || echo gone)" "gone" \
+  "fresh dir: undo removes the settings.json and claude-bridge.json setup created, and the record"
+
+# --- a claude-bridge.json the user has: add the key, undo restores it ---------
+# Goes red when: setup overwrites the user's bridge config or its own value, or undo
+# removes a key the user had or leaves the one setup added.
+CB="$FIX/bridge-config"; mkdir -p "$CB"
+printf '{"provider": {"strictMcpConfig": false}, "askClaude": {"enabled": false}}\n' > "$CB/claude-bridge.json"
+cp "$CB/claude-bridge.json" "$FIX/cb-before.json"
+setup "$CB" >/dev/null
+assert_eq "$(json_get "$CB/claude-bridge.json" 'd["provider"]')" '{"strictMcpConfig": false, "disableAllHooks": true}' \
+  "bridge config: setup adds disableAllHooks next to the user's provider keys"
+setup "$CB" undo >/dev/null
+assert_eq "$(same "$CB/claude-bridge.json" "$FIX/cb-before.json")" "same" "bridge config: undo restores the user's file"
+CB2="$FIX/bridge-config-own"; mkdir -p "$CB2"
+printf '{"provider": {"disableAllHooks": false}}\n' > "$CB2/claude-bridge.json"
+OUT="$(setup "$CB2")"
+assert_eq "$(json_get "$CB2/claude-bridge.json" 'd["provider"]["disableAllHooks"]')" "false" "bridge config: the user's own value stays"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'kept your claude-bridge.json provider.disableAllHooks = false')" "1" \
+  "bridge config: setup says it kept the user's value"
 
 # --- an existing setup: only additions, undo restores it exactly ------------
 # Goes red when: setup replaces or reorders a package the user has, overwrites
@@ -148,6 +170,31 @@ PY
 OUT="$(setup "$G" doctor)"; rc=$?
 assert_status 1 "$rc" "doctor: no Claude transport exits 1"
 assert_eq "$(printf '%s' "$OUT" | grep -c 'problem: no Claude transport')" "1" "doctor: says the transport is missing"
+
+# --- doctor: Claude Code hooks run in exactly one place ------------------------
+# Goes red when: doctor stays quiet while hooks run twice (pi-code and the bridge
+# child) or never (the child off, pi-code's hooks part not loaded).
+HK="$FIX/hooks"; BS="$HK/npm/node_modules/pi-claude-bridge/src"; mkdir -p "$BS"
+printf '{"name":"pi-claude-bridge","version":"0.13.3"}\n' > "$BS/../package.json"
+printf 'export const x = { autoMemoryEnabled: false };\n' > "$BS/config.ts"
+hk_settings() { printf '{"packages": ["npm:pi-claude-bridge@0.13.3", {"source": "npm:pi-code@1.10.2", "extensions": [%s]}], "defaultProvider": "claude-bridge", "defaultModel": "claude-opus-5-5"}\n' "$1" > "$HK/settings.json"; }
+hk_settings '"extensions/hooks/index.ts"'
+printf '{"provider": {"disableAllHooks": true}}\n' > "$HK/claude-bridge.json"
+OUT="$(setup "$HK" doctor)"; rc=$?
+assert_status 1 "$rc" "doctor hooks: a bridge that ignores disableAllHooks exits 1"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'does not read provider.disableAllHooks')" "1" "doctor hooks: says the bridge ignores the switch"
+printf 'export const x = { disableAllHooks: true };\n' > "$BS/config.ts"
+OUT="$(setup "$HK" doctor)"; rc=$?
+assert_status 0 "$rc" "doctor hooks: pi-code's hooks part with the child's hooks off exits 0"
+assert_eq "$(printf '%s' "$OUT" | grep -c '^  hooks: run by pi-code$')" "1" "doctor hooks: says pi-code runs them"
+rm "$HK/claude-bridge.json"
+OUT="$(setup "$HK" doctor)"; rc=$?
+assert_status 1 "$rc" "doctor hooks: hooks part with the child's hooks on exits 1"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'both run your Claude Code hooks')" "1" "doctor hooks: says they run twice"
+printf '{"provider": {"disableAllHooks": true}}\n' > "$HK/claude-bridge.json"; hk_settings '"extensions/skills.ts"'
+OUT="$(setup "$HK" doctor)"; rc=$?
+assert_status 1 "$rc" "doctor hooks: the child's hooks off with no hooks part exits 1"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'your hooks never run')" "1" "doctor hooks: says they never run"
 
 OUT="$(setup "$FIX/nowhere" doctor)"; rc=$?
 assert_status 2 "$rc" "doctor: a missing settings.json exits 2"

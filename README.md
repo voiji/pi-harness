@@ -46,7 +46,9 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   pull requests, `test/online/bridge-fork.sh` fails, and the set goes back to npm.
   The core set adds the pi-code parts that read your
   Claude Code files: CLAUDE.md `@imports`, `.claude/rules`, MCP servers, commands,
-  skills and the `env` block. `bin/pi-setup` adds it to your own pi setup and
+  skills, the `env` block, hooks and plugins. pi runs your hooks on its own events, so
+  setup sets `provider.disableAllHooks` in `claude-bridge.json`, and the bridge's
+  Claude Code process does not run them a second time. `bin/pi-setup` adds it to your own pi setup and
   changes nothing you already have. It records what it added, and
   `pi-setup undo` removes those items again, except the ones you changed since.
   `pi-setup doctor` runs the admission rule over the packages you have installed.

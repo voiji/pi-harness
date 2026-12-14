@@ -97,6 +97,39 @@ if not cfg.get("defaultProvider"):
 if not transports:
     print("  problem: no Claude transport (pi-claude-bridge) in your packages"); sys.exit(1)
 print(f"  transport: {', '.join(transports)}")
+
+# Claude Code hooks must run in exactly one place. pi-code's hooks part runs them on
+# pi's events; the bridge's Claude Code child runs them too unless its config sets
+# provider.disableAllHooks, which only a bridge with PR #317 (the fork) reads.
+import os
+from pispec import source, install_dir
+agent = os.path.dirname(sys.argv[1])
+bridge = next((p for p in cfg.get("packages", []) if key(p) == "npm:pi-claude-bridge"), None)
+if bridge is not None:
+    code = next((p for p in cfg.get("packages", []) if key(p) == "npm:pi-code"), None)
+    hooks_part = code is not None and (not isinstance(code, dict) or "extensions/hooks/index.ts" in code.get("extensions", []))
+    try:
+        off = json.load(open(os.path.join(agent, "claude-bridge.json"))).get("provider", {}).get("disableAllHooks") is True
+    except (OSError, ValueError, AttributeError):
+        off = False
+    src_dir = os.path.join(agent, install_dir(source(bridge)) or "", "src")
+    reads = None
+    if os.path.isdir(src_dir):
+        reads = any("disableAllHooks" in open(os.path.join(src_dir, f), errors="replace").read()
+                    for f in os.listdir(src_dir) if f.endswith(".ts"))
+    if hooks_part and off and reads is False:
+        print("  problem: your pi-claude-bridge does not read provider.disableAllHooks, so Claude Code hooks"
+              " run twice (pi-code and the bridge). Use the core set's bridge: pi-setup undo, remove your"
+              " pi-claude-bridge entry, then pi-setup core"); sys.exit(1)
+    if hooks_part and not off:
+        print("  problem: pi-code's hooks part and the bridge both run your Claude Code hooks; set"
+              " provider.disableAllHooks to true in claude-bridge.json"); sys.exit(1)
+    if off and not hooks_part:
+        print("  problem: claude-bridge.json turns Claude Code hooks off, and pi-code's hooks part is not"
+              " loaded, so your hooks never run. Add extensions/hooks/index.ts to your pi-code entry,"
+              " or remove provider.disableAllHooks"); sys.exit(1)
+    if hooks_part:
+        print("  hooks: run by pi-code" + ("" if reads else " (bridge not downloaded yet; start pi once)"))
 PY
   [ "$rc" -eq 0 ] && echo "doctor: no conflict found"
   return "$rc"

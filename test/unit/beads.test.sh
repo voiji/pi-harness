@@ -392,10 +392,12 @@ assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
 # until ph-w3rs.8 and ph-w3rs.9 are closed or someone else asks for them.
 # 2026-12-14, - 2 = 19: ph-w3rs.8 and ph-w3rs.9 undeferred on the owner's decision to
 # take the bridge from the fork with #316 and #317 (test/online/bridge-fork.sh).
+# Same day, + 1 = 20: ph-w3rs.11 (owner set's hooks through pi-code), split from
+# ph-w3rs.9, until the owner's set loads pi-code's hooks part.
 KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
 assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
-assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "19" \
-  "the kit holds exactly 19 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25 + 3 on 2026-12-10 + 3 on 2026-12-11 - 2 on 2026-12-14)"
+assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "20" \
+  "the kit holds exactly 20 parked items (15 ported + 2 from the fix wave's review - 2 + 1 on 2026-11-24 + 1 - 2 on 2026-11-25 + 3 on 2026-12-10 + 3 on 2026-12-11 - 2 + 1 on 2026-12-14)"
 
 # ===== the hub's context carries the record =====
 # The orchestrator's context is the bottleneck, so ~1.4k tokens of prime is a

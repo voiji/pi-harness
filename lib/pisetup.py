@@ -10,6 +10,8 @@ apply adds to <agent dir>/settings.json what the manifest lists and the file doe
     another version or filter is the user's choice: it stays, and the run says so.
   - a key under the manifest's "settings" that has no value yet. defaultProvider and
     defaultModel are one choice: when either is set, neither is written.
+  - under the manifest's "files", a dotted key ("provider.disableAllHooks") in another JSON
+    file of the agent dir (claude-bridge.json) that has no value yet.
 Each addition goes into <agent dir>/pi-harness-setup.json. A second run adds to the record.
 
 undo removes each recorded item that still has the recorded value, and leaves an item the
@@ -169,6 +171,33 @@ def apply_manifest(manifest, agent, dry):
         record["items"].append({"kind": "setting", "key": k, "value": v})
         added.append(f"set {k} = {json.dumps(v)}")
 
+    file_writes = {}
+    for fname, keys in manifest.get("files", {}).items():
+        if fname.startswith("_"):
+            continue
+        fpath = os.path.join(agent, fname)
+        data = load_object(fpath, fname)
+        fcreated = data is None
+        data = {} if fcreated else data
+        for dotted, v in keys.items():
+            node, parts, made = data, dotted.split("."), []
+            for i, part in enumerate(parts[:-1]):
+                if part not in node:
+                    node[part] = {}
+                    made.append(".".join(parts[: i + 1]))
+                if not isinstance(node[part], dict):
+                    fail(f"{fpath} has a {'.'.join(parts[: i + 1])} value that is not an object; fix it, then re-run.")
+                node = node[part]
+            if parts[-1] in node:
+                if node[parts[-1]] != v:
+                    kept.append(f"kept your {fname} {dotted} = {json.dumps(node[parts[-1]])}")
+                continue
+            node[parts[-1]] = v
+            record["items"].append({"kind": "file-key", "file": fname, "key": dotted, "value": v,
+                                    "createdParents": made, "fileCreated": fcreated and fname not in file_writes})
+            added.append(f"set {dotted} = {json.dumps(v)} in {fname}")
+            file_writes[fname] = data
+
     for line in added + kept:
         print(line)
     if same:
@@ -181,6 +210,8 @@ def apply_manifest(manifest, agent, dry):
         return 0
     os.makedirs(agent, exist_ok=True)
     write_json(settings_path, cfg)
+    for fname, data in file_writes.items():
+        write_json(os.path.join(agent, fname), data)
     write_json(record_path, record)
     print(f"recorded in {record_path}; undo with: pi-setup undo")
     return 0
@@ -216,6 +247,31 @@ def undo(agent, dry):
                 print(f"removed {k}")
             else:
                 print(f"left {k}: it is gone or you changed it")
+    files = {}
+    for item in record.get("items", []):
+        if item.get("kind") != "file-key":
+            continue
+        fname, parts = item["file"], item["key"].split(".")
+        if fname not in files:
+            files[fname] = [load_object(os.path.join(agent, fname), fname), False]
+        data = files[fname][0]
+        node = data
+        for part in parts[:-1]:
+            node = node.get(part) if isinstance(node, dict) else None
+        if isinstance(node, dict) and parts[-1] in node and node[parts[-1]] == item["value"]:
+            del node[parts[-1]]
+            print(f"removed {item['key']} from {fname}")
+            # Parents this setup created go too, deepest first, while they are empty.
+            for parent in reversed(item.get("createdParents", [])):
+                ps, holder = parent.split("."), data
+                for part in ps[:-1]:
+                    holder = holder.get(part, {})
+                if holder.get(ps[-1]) == {}:
+                    del holder[ps[-1]]
+        else:
+            print(f"left {item['key']} in {fname}: it is gone or you changed it")
+        files[fname][1] = files[fname][1] or item.get("fileCreated", False)
+
     if isinstance(packages, list) and not packages and record.get("packagesKeyCreated"):
         cfg.pop("packages", None)
 
@@ -227,6 +283,14 @@ def undo(agent, dry):
         print("removed settings.json (setup created it)")
     else:
         write_json(settings_path, cfg)
+    for fname, (data, fcreated) in files.items():
+        if data is None:
+            continue
+        if fcreated and not data:
+            os.remove(os.path.join(agent, fname))
+            print(f"removed {fname} (setup created it)")
+        else:
+            write_json(os.path.join(agent, fname), data)
     os.remove(record_path)
     print(f"pi keeps the downloaded package files under {os.path.join(agent, 'npm')}; they no longer load")
     return 0
