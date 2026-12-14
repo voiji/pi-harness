@@ -188,6 +188,37 @@ it during a long test run. The hub calls `bin/dispatch` (which takes the
 lease automatically) and, once a report arrives, `bin/heartbeat stop <issue>`.
 The builder never calls `bin/heartbeat` itself.
 
+### A tester for the verify step
+
+By default the builder closes `verify` itself, after `build`. When a lane's
+change is a running program whose behavior the builder would judge in its
+own favor, give `verify` to a tester instead, a different actor in a fresh
+context:
+
+1. Write `lanes/<name>-verify.brief.md` from one of the three templates:
+   `policy/VERIFY-TERMINAL.md` (a CLI or TUI, in tmux),
+   `policy/VERIFY-WEB.md` (a web app, in Playwright) or
+   `policy/VERIFY-API.md` (HTTP, GraphQL, gRPC, WebSocket). Its `Issue:` is
+   the lane's verify step. The file name makes the actor: `bin/dispatch`
+   claims the step for `<name>-verify`, so the builder cannot close it.
+2. Tell the builder in its brief that it closes `build` only.
+3. When `build` closes, dispatch `verify` with that brief, exactly as in
+   Dispatch above. The `Tier:` is `feature` (Sonnet, `medium`): a tester
+   drives a program through checks the brief lists and judges them against
+   the spec, with screenshots or captures as evidence. If one lane needs
+   more judgement, override `Thinking:` with a reason. The `review` row is
+   `adhoc` and no brief can name it.
+
+A missing tool (tmux, Playwright) is a RED verdict with that reason, never
+a skipped check. A lane with no tester works exactly as before. The cost is
+one more spawn for each lane that uses one.
+
+Between the builder's `build` verdict and your dispatch of the tester,
+`verify` is open and unassigned, and `bd` lets any actor close such an
+issue. The builder never receives the verify step's id, so this is the
+same boundary as "The gate is not a security boundary" below: it holds
+against a cooperating builder only.
+
 ## When a lane ends
 
 `lane rm <name> [project-issue]` hands the lane's files to the orchestrated
@@ -223,7 +254,9 @@ is refused like an empty one.
 ## The audit gate
 
 1. The builder closes `build`, then `verify`, each through `bin/verdict`.
-   Dependency order is enforced by `bd`, not by trust.
+   Dependency order is enforced by `bd`, not by trust. With a tester (see
+   "A tester for the verify step"), the tester closes `verify` instead, and
+   the gate waits for its counted verdict in the same way.
 2. The gate still blocks `audit`, so the lane does not appear in
    `bin/lanes gated` yet. Measure the size of the change now, from the
    orchestrated repo, before the auditor reads it:

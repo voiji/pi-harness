@@ -149,6 +149,24 @@ assert_status 0 $? "2. a brief filled in from the shipped template validates"
 ( . "$ROOT/lib/brief.sh" && brief_validate "$ROOT/policy/BRIEF-TEMPLATE.md" ) >/dev/null 2>&1
 assert_status 2 $? "2. the unedited template does not validate, so it cannot be dispatched"
 
+# The three tester templates are briefs too: unedited they are refused, filled
+# in they validate, so the hub dispatches them like any other brief.
+# Goes red when: a tester template drops a required field, or ships filled in.
+for t in TERMINAL WEB API; do
+  TB="$REPO/lanes/auth-verify-$t.brief.md"
+  cp "$ROOT/policy/VERIFY-$t.md" "$TB"
+  ( . "$ROOT/lib/brief.sh" && brief_validate "$TB" ) >/dev/null 2>&1
+  assert_status 2 $? "2. the unedited VERIFY-$t.md does not validate"
+  for kv in "Objective=Search shows a result count." "Files in scope=$REPO/run" "Verify=bun dev" \
+            "Checks=1. a search shows its count" "Report=$REPORT_PATH" "Issue=$CISSUE" \
+            "Account=work" "Authorized=service"; do
+    sed -E "s|^- ${kv%%=*}:.*$|- ${kv%%=*}: ${kv#*=}|" "$TB" > "$TB.tmp" && mv -f "$TB.tmp" "$TB"
+  done
+  ( . "$ROOT/lib/brief.sh" && brief_validate "$TB" ) >/dev/null 2>&1
+  assert_status 0 $? "2. VERIFY-$t.md filled in validates"
+  rm -f "$TB"
+done
+
 # A brief whose Report is LANE-RELATIVE -- the exact shape the template used
 # to prescribe -- must never reach a builder. This is the Critical-1c defect
 # made impossible rather than merely documented: dispatch cannot emit spawn
