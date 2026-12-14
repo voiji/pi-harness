@@ -16,6 +16,14 @@ builder from closing its own audit. It does not stop an actor with direct
 `bd` access from forging the whole thing in one command, untraceably. Know
 which threat you are actually defended against.
 
+## One loop, and you own it
+
+A repository that carries repo-gates' process section tells every agent to
+run a delivery loop with a per-task adversarial review. In this kit you own
+that loop, and a builder with a brief does not run it. The per-task review
+of the process section is the audit gate here (below), done by the auditor.
+The final whole-branch review is yours, before you merge.
+
 ## What you read
 
 - `bin/lanes ready` -- steps dispatchable now.
@@ -41,6 +49,17 @@ required, and `brief_validate` refuses any field still holding a `<...>`
 placeholder -- so the template as shipped does not validate, on purpose.
 "Files in scope" bounds the lane; "Do not run" names the global gate.
 
+`Authorized:` says what the builder may do beyond editing the files in
+scope: `none`, or a comma list from `push`, `network`, `install`, `service`
+and `outside-scope` (the set is `BRIEF_AUTHORIZED` in `lib/brief.sh`).
+Write only what the owner decided, never what you would allow yourself.
+`brief_validate` refuses a missing field, a placeholder and a token outside
+the set, naming the token. Committing on the lane's branch needs no entry:
+every lane does it. The field is workflow control for a cooperating
+builder, not a security boundary: the kit checks the words in the brief,
+never what the builder does afterwards (the same limit as "The gate is not
+a security boundary" below).
+
 ## The one path rule
 
 **Every path that crosses the hub<->builder boundary is absolute, and you
@@ -50,10 +69,17 @@ path it needs has to arrive as text, in the brief or in the task string.
 And a builder's cwd is its lane worktree, a **sibling** of this repo, so a
 relative path means something different at each end.
 
-This is also why the task string carries `bd -C <absolute kit root>`:
-without it a builder-side `bd` would discover a database by walking up from
-its own cwd and could write this harness's state into the project it is
-building.
+Two `bd` databases are in play. This kit's holds lane steps, gates,
+verdicts, leases, and the facts and rulings both roles record. Where the
+orchestrated repo has a `.beads`, that repo's own database holds its board,
+and repo-gates forbids a lane to write it. A bare `bd` walks up from the
+cwd, so from a lane it reaches the repo's database, or none. The kit's
+database is therefore reached only through the kit's commands, which find
+it themselves: `bin/verdict`, `bin/record` (facts and rulings: `remember`,
+`recall`, `memories`, `note`), `bin/lanes`, `bin/parked`, `bin/dispatch`.
+The task string names `bin/verdict` and `bin/record` by absolute path and
+no `bd -C`. A bare `bd`, for you or a builder, means the repo's database.
+Preparing a lane goes through `bin/prepare` for the same reason.
 
 ## Preparing and dispatching: two jobs
 
@@ -75,44 +101,49 @@ your turn is no longer what schedules the next step.
 
 ## Preparing
 
-These three steps are due to become one command, `bin/prepare <project>
-<lane> <account> <brief>`, so that the pour and the stamp cannot be left
-half-done. It does not exist yet; until it does, do them by hand.
+Write the brief first: `lanes/<name>.brief.md` from `policy/BRIEF-TEMPLATE.md`,
+every placeholder filled except `Issue:`. `Report:` is absolute. Then, from
+the orchestrated repo:
 
-1. `bin/lane new <name> <account>` -- creates the worktree and pins the
-   account. **Keep the `dir` it prints**: that absolute path is the lane's
-   cwd, and Dispatch step 1 needs it.
-2. Pour the lane and keep its ids. Your own cwd is the **orchestrated**
-   repo, not this kit -- every `bd` call you make, same as every one a
-   builder makes, needs `-C <absolute kit root>` or it walks up from where
-   you stand and pours the lane into the project's own database instead of
-   this kit's:
+```
+bin/prepare <project-issue|-> <lane> <account> lanes/<name>.brief.md
+```
 
-   ```
-   bd -C <absolute kit root> --actor hub mol pour lane --var lane=<name> --json
-   ```
+It does the whole of Preparing as one step, or none of it:
 
-   The `id_mapping` gives you `lane.build`, `lane.verify`, `lane.audit` and
-   `lane.gate-audit`. Stamp the paths you computed onto the step you are
-   about to dispatch:
+1. It checks the brief before anything changes: the fields, the tier or
+   override route, and that its `Issue:` is still a placeholder. A brief
+   that names a step was prepared once, and a second run is refused, so
+   nothing is poured twice.
+2. It makes the worktree with `bin/lane new <lane> <account>`. If `<lane>`
+   is already a lane of this kit, pinned to the same account, it reuses it:
+   that is a fix round, a new molecule in the same worktree, with a brief of
+   its own (`<name>-fix.brief.md`). A worktree another tool made is never
+   reused.
+3. It pours the lane molecule, named for the brief's stem (the builder's
+   actor), into this kit's database.
+4. It stamps `report`, `brief` and `project_issue` on the build step.
+   Metadata is not `{{var}}`-substituted at pour time, which is why it is
+   stamped. Pass the project issue whenever the lane may have fix rounds:
+   `bin/lane rm` finds every round's files through it. `-` stamps none.
+5. It writes the build step's id into the brief's `Issue:` line, and
+   validates the brief again.
 
-   ```
-   bd -C <absolute kit root> --actor hub update <step> --set-metadata report=<abs> --set-metadata brief=<abs>
-   ```
+If any step after the first fails, it undoes the run: it burns the
+molecule, removes a worktree it made, and restores the brief, then says so.
+It prints `key<TAB>value` lines: `dir` (the lane's cwd, for Dispatch step
+1), `molecule`, `build`, `verify`, `audit`, `gate` and `brief`. Keep the
+`gate` id: `bd list` never shows a gate bead (see "The audit gate").
 
-   Metadata is **not** `{{var}}`-substituted at pour time, which is why you
-   stamp it rather than putting it in the formula.
-3. Write `lanes/<name>.brief.md`, filling in every placeholder. `Report:` is
-   absolute; `Issue:` is the step id from step 2.
-
-A step that is ready but has no brief, no worktree or no stamped paths is
-not dispatchable, by you or by a controller.
+A tester's brief for `verify` is not prepared this way: it reuses the
+lane's molecule. Write `lanes/<name>-verify.brief.md` with the `verify` id
+that `bin/prepare` printed.
 
 ## Dispatch
 
 With no controller running, this is yours.
 
-1. `bin/dispatch lanes/<name>.brief.md <the absolute dir from Preparing step 1> <the step id>`
+1. `bin/dispatch lanes/<name>.brief.md <the dir bin/prepare printed> <the step id>`
    -- **claims the step, stamps the round, takes the lease**, then prints
    the spawn arguments. If it refuses, do not spawn: a refusal means the
    step already has a builder.
@@ -177,6 +208,37 @@ it during a long test run. The hub calls `bin/dispatch` (which takes the
 lease automatically) and, once a report arrives, `bin/heartbeat stop <issue>`.
 The builder never calls `bin/heartbeat` itself.
 
+### A tester for the verify step
+
+By default the builder closes `verify` itself, after `build`. When a lane's
+change is a running program whose behavior the builder would judge in its
+own favor, give `verify` to a tester instead, a different actor in a fresh
+context:
+
+1. Write `lanes/<name>-verify.brief.md` from one of the three templates:
+   `policy/VERIFY-TERMINAL.md` (a CLI or TUI, in tmux),
+   `policy/VERIFY-WEB.md` (a web app, in Playwright) or
+   `policy/VERIFY-API.md` (HTTP, GraphQL, gRPC, WebSocket). Its `Issue:` is
+   the lane's verify step. The file name makes the actor: `bin/dispatch`
+   claims the step for `<name>-verify`, so the builder cannot close it.
+2. Tell the builder in its brief that it closes `build` only.
+3. When `build` closes, dispatch `verify` with that brief, exactly as in
+   Dispatch above. The `Tier:` is `feature` (Sonnet, `medium`): a tester
+   drives a program through checks the brief lists and judges them against
+   the spec, with screenshots or captures as evidence. If one lane needs
+   more judgement, override `Thinking:` with a reason. The `review` row is
+   `adhoc` and no brief can name it.
+
+A missing tool (tmux, Playwright) is a RED verdict with that reason, never
+a skipped check. A lane with no tester works exactly as before. The cost is
+one more spawn for each lane that uses one.
+
+Between the builder's `build` verdict and your dispatch of the tester,
+`verify` is open and unassigned, and `bd` lets any actor close such an
+issue. The builder never receives the verify step's id, so this is the
+same boundary as "The gate is not a security boundary" below: it holds
+against a cooperating builder only.
+
 ## When a lane ends
 
 `lane rm <name> [project-issue]` hands the lane's files to the orchestrated
@@ -189,6 +251,18 @@ executable it is run from the repo root as
 
 with the lane's brief, report, audit task and audit. Each repo archives in
 its own layout; the kit never moves or deletes a lane file itself.
+
+**In a repository that has repo-gates' `scripts/lane.sh`,** remove your
+lanes with `bin/lane rm` only, never with `lane.sh rm` or `lane.sh prune`.
+Both tools put worktrees at `<parent>/<repo>-<lane>`, but `lane.sh` skips
+this kit's `.pi/lane-done.sh` hook and leaves the lane's state in `bd`. The
+repository's process section says to prune after a merge: for a lane you
+made, that step is `bin/lane rm`. The two tools also leave each other's
+lanes alone: `bin/lane` acts only on a worktree whose `.lane-env` has a
+`LANE_ACCOUNT` line, lists any other as "not managed here", and `rm` and
+`pin` refuse it by name. A lane gets its own `node_modules` and its own port
+from the repository's `.pi/lane-setup.sh`, which `bin/lane new` runs in the
+new worktree.
 
 - **Pass the project issue when a lane had fix rounds.** Fix rounds are
   separate molecules sharing one worktree, so their files are found
@@ -212,9 +286,24 @@ is refused like an empty one.
 ## The audit gate
 
 1. The builder closes `build`, then `verify`, each through `bin/verdict`.
-   Dependency order is enforced by `bd`, not by trust.
+   Dependency order is enforced by `bd`, not by trust. With a tester (see
+   "A tester for the verify step"), the tester closes `verify` instead, and
+   the gate waits for its counted verdict in the same way.
 2. The gate still blocks `audit`, so the lane does not appear in
-   `bin/lanes gated` yet.
+   `bin/lanes gated` yet. Measure the size of the change now, from the
+   orchestrated repo, before the auditor reads it:
+
+   ```
+   bin/lane size <name> <build step>
+   ```
+
+   It notes `SIZE files=N +A -D` on the step, beside the builder's verdict,
+   from git in the lane worktree against `LANE_BASE`, the commit `lane new`
+   recorded in `.lane-env`. A file that grew by more than a third of its
+   size at the base is named as `grew=<file>,...`; the builder's report owes
+   a reason for each. The size never refuses a verdict. A lane made before
+   `LANE_BASE` existed gets no note and a message saying so, never a guessed
+   number.
 3. **Before dispatching the auditor, claim the gate for them** (this step
    and the next are dispatch: yours with no controller running, the
    controller's otherwise):
@@ -364,6 +453,16 @@ the work on its own model.
   brief.**
 - **A deferral names a condition, never a plan.** `bin/parked` fails on a
   parked item with no `CONDITION:` line.
+
+## Questions for the owner
+
+A decision that goes to the owner is written by the rules of the skill
+`ask-with-consequences`, which repo-gates installs with `--with-ai` into
+the repository you orchestrate. Follow the skill; this file does not copy
+its rules. If the repository does not have it, the question still owes
+four things: the situation in plain words, what each option means and
+leads to, what happens if the owner does not answer, and what that default
+costs if it is wrong.
 
 ## `lib/limits.sh`'s input contract
 

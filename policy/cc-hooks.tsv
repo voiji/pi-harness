@@ -9,7 +9,12 @@
 # command: run with sh -c, Claude-Code-shaped JSON on stdin.
 # env rows: `env<TAB>NAME<TAB>all<TAB>path` exports NAME (path shell-expanded) when that path exists;
 # rows whose command uses an unset NAME are dropped, so absent plugins cost nothing.
-PreToolUse	bash	all,closed	$HOME/.claude/hooks/block-owed-verification.sh
+# The owed-verification guard belongs to the repository: repo-gates installs it as
+# .claude/hooks/block-owed-verification.sh, and that copy is its owner. The env row finds it
+# from the session's cwd when pi starts; a repository without the file drops the closed row
+# below instead of blocking every bash call. No global copy under ~/.claude/hooks is read.
+env	OWED_VERIFY_HOOK	all	$(git rev-parse --show-toplevel 2>/dev/null)/.claude/hooks/block-owed-verification.sh
+PreToolUse	bash	all,closed	"$OWED_VERIFY_HOOK"
 # Destructive bash commands (rm -rf, git reset --hard, ...): cc-safety-net, inert until it is installed
 # (npm i -g cc-safety-net). It fails open: a broken safety net must not block all bash.
 env	CC_SAFETY_NET_BIN	all	$(command -v cc-safety-net)

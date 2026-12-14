@@ -90,8 +90,8 @@ BIN="$FIX/bin"; mkdir -p "$BIN"
 PI_HARNESS_BIN_DIR="$BIN" bash "$ROOT/install.sh" >/dev/null 2>&1
 export PATH="$BIN:$PATH"
 # board is retired (Task 9); the current command set is lane, dispatch,
-# lanes, parked, verdict, heartbeat.
-assert_eq "$(for c in lane dispatch lanes parked verdict heartbeat; do
+# lanes, parked, verdict, heartbeat, prepare, record.
+assert_eq "$(for c in lane dispatch lanes parked verdict heartbeat prepare record; do
   command -v "$c" >/dev/null 2>&1 || { echo missing; break; }; done; echo ok | tail -1)" \
   "ok" "0. every command docs/HUB.md names is on PATH after install.sh"
 
@@ -134,6 +134,7 @@ fill 'Verify'         'true'
 fill 'Report'         "$REPORT_PATH"
 fill 'Issue'          "$CISSUE"
 fill 'Account'        'work'
+fill 'Authorized'     'none'
 fill 'Done means'     "the Verify command's counts with denominators."
 # Status is no longer a brief field at all (Task 6 retired it from the
 # contract; Task 9 retired the file and the board that read it). A lane's
@@ -147,6 +148,24 @@ assert_status 0 $? "2. a brief filled in from the shipped template validates"
 # formality a hub could skip by dispatching the template as-is
 ( . "$ROOT/lib/brief.sh" && brief_validate "$ROOT/policy/BRIEF-TEMPLATE.md" ) >/dev/null 2>&1
 assert_status 2 $? "2. the unedited template does not validate, so it cannot be dispatched"
+
+# The three tester templates are briefs too: unedited they are refused, filled
+# in they validate, so the hub dispatches them like any other brief.
+# Goes red when: a tester template drops a required field, or ships filled in.
+for t in TERMINAL WEB API; do
+  TB="$REPO/lanes/auth-verify-$t.brief.md"
+  cp "$ROOT/policy/VERIFY-$t.md" "$TB"
+  ( . "$ROOT/lib/brief.sh" && brief_validate "$TB" ) >/dev/null 2>&1
+  assert_status 2 $? "2. the unedited VERIFY-$t.md does not validate"
+  for kv in "Objective=Search shows a result count." "Files in scope=$REPO/run" "Verify=bun dev" \
+            "Checks=1. a search shows its count" "Report=$REPORT_PATH" "Issue=$CISSUE" \
+            "Account=work" "Authorized=service"; do
+    sed -E "s|^- ${kv%%=*}:.*$|- ${kv%%=*}: ${kv#*=}|" "$TB" > "$TB.tmp" && mv -f "$TB.tmp" "$TB"
+  done
+  ( . "$ROOT/lib/brief.sh" && brief_validate "$TB" ) >/dev/null 2>&1
+  assert_status 0 $? "2. VERIFY-$t.md filled in validates"
+  rm -f "$TB"
+done
 
 # A brief whose Report is LANE-RELATIVE -- the exact shape the template used
 # to prescribe -- must never reach a builder. This is the Critical-1c defect
@@ -180,6 +199,19 @@ assert_eq "$(printf '%s' "$TASK_BRIEF" | cut -c1)" "/" \
 # THE seam assertion: readable from the lane, which is where the builder runs.
 assert_eq "$( (cd "$LANE_DIR" && [ -r "$TASK_BRIEF" ] && echo readable || echo unreadable) )" \
   "readable" "3. the brief is readable FROM THE LANE'S CWD (Critical 1a)"
+
+# ===== step 3b: HUB.md's Preparing, as one command, then Dispatch =====
+# The same template-filled brief, its Issue back to a placeholder, prepared by
+# the installed `prepare` from the orchestrated repo and dispatched as printed.
+# Goes red when: prepare's output no longer fits dispatch's arguments.
+mkdir -p "$CDRIG/.beads/formulas"; cp "$ROOT/.beads/formulas/lane.formula.toml" "$CDRIG/.beads/formulas/"
+sed -E 's|^- Issue:.*$|- Issue: <filled in by bin/prepare>|' "$BRIEF" > "$REPO/lanes/pp.brief.md"
+PREP="$(cd "$REPO" && prepare - pp work lanes/pp.brief.md 2>/dev/null)"
+assert_status 0 $? "3b. prepare exits 0 from the orchestrated repo"
+PP_DIR="$(awk -F'\t' '$1=="dir"{print $2}' <<<"$PREP")"; PP_BUILD="$(awk -F'\t' '$1=="build"{print $2}' <<<"$PREP")"
+PP_ARGS="$(cd "$REPO" && dispatch lanes/pp.brief.md "$PP_DIR" "$PP_BUILD" 2>&1)"
+assert_status 0 $? "3b. dispatch takes the dir and build id prepare printed"
+assert_eq "$(cut -f4 <<<"$PP_ARGS")" "$PP_DIR" "3b. the spawn cwd is the lane dir prepare printed"
 
 # ===== nothing above reached a real pi or claude =====
 assert_eq "$([ -e "$CANARY" ] && cat "$CANARY" || echo none)" "none" \

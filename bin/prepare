@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -uo pipefail
+# Preparing a lane, as one command: the worktree, the pour, the stamps on the
+# build step, and the build step's id in the brief. By hand these were four
+# steps with two hand-typed `bd -C` calls, and a hub that stopped halfway left
+# a poured lane with no stamps, or a brief that named no step. This runs from
+# the ORCHESTRATED repo (the worktree is a sibling of its checkout) and finds
+# the kit's database itself, like bin/verdict.
+#
+# Either every step lands or none does. The brief is checked before anything
+# changes. A later failure undoes what this run did: the molecule is burned,
+# a worktree this run made is removed, and the brief is restored.
+#
+# Resolve this script's real location so it works when symlinked onto PATH
+# by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not
+# exist. Measured through a symlink before this fix: bin/lane and
+# bin/dispatch printed "No such file or directory" for every lib they
+# source, and bin/board was worse -- it lost status_dir and still printed
+# a confident "0 lanes: 0 green, 0 red, ..." summary, an empty board that
+# reads as a real one. This block is a copy of pi-acct's; it cannot move
+# to lib/ because it is what finds lib/. test/unit/pi-acct.test.sh asserts
+# every copy stays identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+. "$HERE/../lib/brief.sh"; . "$HERE/../lib/dispatch.sh"; . "$HERE/../lib/beads.sh"
+. "$HERE/../lib/resolve.sh"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: prepare <project-issue|-> <lane> <account> <brief>
+  Run from the orchestrated repo. <brief> is the filled-in brief, saved as
+  <stem>.brief.md, with its Issue line still a placeholder: prepare writes the
+  build step's id there. <lane> names the worktree; a fix round names an
+  existing lane of this kit, pinned to <account>, and reuses it. `-` stamps no
+  project issue. Prints key<TAB>value lines: dir, molecule, build, verify,
+  audit, gate, brief.
+USAGE
+  exit 2
+}
+[ $# -eq 4 ] || usage
+PROJECT="$1"; LANE="$2"; ACCT="$3"; BRIEF_IN="$4"
+die() { printf 'prepare: %s\n' "$1" >&2; exit "${2:-2}"; }
+
+# ---- 1. check everything that can be checked before anything changes ----
+[ -n "$LANE" ] && [ -n "$ACCT" ] && [ -n "$PROJECT" ] || usage
+[ -f "$BRIEF_IN" ] || die "no such brief: $BRIEF_IN"
+case "$BRIEF_IN" in *.brief.md) ;; *) die "the brief must be named <stem>.brief.md (the stem is the builder's actor): $BRIEF_IN" ;; esac
+BRIEF="$(cd "$(dirname "$BRIEF_IN")" && pwd -P)/$(basename "$BRIEF_IN")"
+STEM="$(basename "$BRIEF" .brief.md)"
+case "$STEM" in ''|.*) die "the brief's stem is empty or starts with a dot: $BRIEF" ;; esac
+n="$(grep -c '^- Issue:' "$BRIEF")"
+[ "$n" = 1 ] || die "the brief needs exactly one '- Issue:' line, found $n"
+cur="$(brief_field "$BRIEF" Issue)" && ! brief_is_placeholder "$cur" &&
+  die "the brief already names step $cur: it was prepared once. Pour a new lane with a new brief, not this one"
+CHECK="$(mktemp "${TMPDIR:-/tmp}/prepare-check.XXXXXX")"
+trap 'rm -f "$CHECK"' EXIT
+sed -E 's|^- Issue:.*$|- Issue: prepare-check|' "$BRIEF" > "$CHECK"
+brief_validate "$CHECK" || die "the brief does not validate; nothing changed"
+dispatch_route "$CHECK" >/dev/null || die "the brief cannot be dispatched (tier or override); nothing changed"
+git rev-parse --show-toplevel >/dev/null 2>&1 || die "run prepare from the orchestrated repo (not in a git repo)"
+DIR="$("$HERE/lane" path "$LANE")" || die "could not compute the lane directory"
+
+# ---- 2. the worktree: a new lane, or a fix round's existing one ----
+MADE_DIR=0
+if [ -e "$DIR" ]; then
+  lane_owned "$DIR" || die "$DIR exists and is not a lane of this kit; nothing changed"
+  pinned="$(lane_pin_parse "$DIR/.lane-env" 2>/dev/null)"
+  [ "$pinned" = "$ACCT" ] || die "lane $LANE is pinned to '$pinned', not '$ACCT'; run bin/lane pin first if that is meant. Nothing changed"
+else
+  "$HERE/lane" new "$LANE" "$ACCT" >&2 || {
+    [ -e "$DIR" ] && die "bin/lane new failed and left $DIR for inspection; nothing was poured" 1
+    die "bin/lane new failed; nothing was poured" 1; }
+  MADE_DIR=1
+fi
+
+# From here a failure undoes what this run did.
+ROOTID="" BRIEF_BAK=""
+undo() {
+  local bad=0
+  if [ -n "$BRIEF_BAK" ]; then cp -p "$BRIEF_BAK" "$BRIEF" || { bad=1; printf 'prepare: could not restore %s from %s\n' "$BRIEF" "$BRIEF_BAK" >&2; }; fi
+  if [ -n "$ROOTID" ]; then
+    # `burn` asks for confirmation; the answer goes on stdin, because no kit
+    # source passes bd's force flag (ruling 13, beads.test.sh). A burn that
+    # cancels still exits 0, so the molecule's absence is the proof.
+    printf 'y\n' | beads_hub mol burn "$ROOTID" >/dev/null 2>&1
+    if beads_hub show "$ROOTID" >/dev/null 2>&1; then
+      bad=1; printf 'prepare: could not burn molecule %s; burn it by hand\n' "$ROOTID" >&2
+    fi
+  fi
+  if [ "$MADE_DIR" = 1 ]; then
+    # Plain remove, no force flag: it refuses a worktree that setup left
+    # untracked files in, and then the owner finishes it by hand. The branch
+    # was made at HEAD this run, so -d deletes it.
+    { git worktree remove "$DIR" && git branch -q -d "lane/$LANE"; } >/dev/null 2>&1 || {
+      bad=1; printf 'prepare: could not remove the new worktree %s (untracked files from setup?); remove it and branch lane/%s by hand\n' "$DIR" "$LANE" >&2; }
+  fi
+  [ "$bad" = 0 ] && printf 'prepare: undone; nothing of this run is left\n' >&2
+}
+fail() { printf 'prepare: %s\n' "$1" >&2; undo; exit 1; }
+
+# ---- 3. pour, and keep the ids ----
+POUR="$(beads_hub mol pour lane --var "lane=$STEM" --json 2>/dev/null)" || fail "bd mol pour failed"
+ids="$(printf '%s' "$POUR" | python3 -c '
+import json,sys
+d=json.load(sys.stdin); m=d.get("id_mapping") or {}
+print("\t".join([d.get("new_epic_id",""), m.get("lane.build",""), m.get("lane.verify",""), m.get("lane.audit",""), m.get("lane.gate-audit","")]))
+' 2>/dev/null)" || fail "could not read the pour's ids"
+IFS=$'\t' read -r ROOTID BUILD VERIFY AUDIT GATE <<<"$ids"
+[ -n "$ROOTID" ] || fail "the pour returned no molecule id"
+for v in BUILD VERIFY AUDIT GATE; do [ -n "${!v}" ] || fail "the pour returned no $v id"; done
+
+# ---- 4. stamp the build step: metadata is not {{var}}-substituted at pour ----
+REPORT="$(brief_field "$BRIEF" Report)" || fail "the brief lost its Report line"
+stamps=(--set-metadata "report=$REPORT" --set-metadata "brief=$BRIEF")
+[ "$PROJECT" = - ] || stamps+=(--set-metadata "project_issue=$PROJECT")
+beads_hub update "$BUILD" "${stamps[@]}" >/dev/null 2>&1 || fail "could not stamp $BUILD"
+
+# ---- 5. the build step's id into the brief, then the real check ----
+BRIEF_BAK="$(mktemp "${TMPDIR:-/tmp}/prepare-brief.XXXXXX")"
+trap 'rm -f "$CHECK" "$BRIEF_BAK"' EXIT
+cp -p "$BRIEF" "$BRIEF_BAK" || fail "could not back up the brief"
+sed -E "s|^- Issue:.*\$|- Issue: $BUILD|" "$BRIEF_BAK" > "$BRIEF.tmp.$$" && mv -f "$BRIEF.tmp.$$" "$BRIEF" ||
+  { rm -f "$BRIEF.tmp.$$"; fail "could not write the step id into the brief"; }
+[ "$(brief_field "$BRIEF" Issue)" = "$BUILD" ] || fail "the brief does not read back Issue $BUILD"
+brief_validate "$BRIEF" || fail "the prepared brief does not validate"
+
+printf 'dir\t%s\nmolecule\t%s\nbuild\t%s\nverify\t%s\naudit\t%s\ngate\t%s\nbrief\t%s\n' \
+  "$DIR" "$ROOTID" "$BUILD" "$VERIFY" "$AUDIT" "$GATE" "$BRIEF"

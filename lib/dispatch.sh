@@ -121,12 +121,12 @@ dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>think
   # The task is a POINTER to the brief, never the brief's text: the hub's own
   # context pays for anything it inlines into a spawn call. It carries exactly
   # the three things a builder cannot derive from where it stands -- which
-  # issue is its, how to reach the database (absolute, because the lane
-  # worktree holds no copy of this kit; lib/beads.sh's BEADS_KIT_ROOT, the
-  # main checkout, so a kit run from a linked worktree still reaches it), and
-  # which actor it is. `spawn` has no
+  # issue is its, which kit commands reach the kit's database (absolute,
+  # because the lane worktree holds no copy of this kit; bin/record and
+  # bin/verdict find the database themselves, so the task names no `bd -C`),
+  # and which actor it is. `spawn` has no
   # `env` argument, so none of these can arrive any other way.
-  printf '%s\t%s\t%s\t%s\tRead %s and execute it. Your issue is %s. Talk to the tracker only through: BD="bd -C %s --actor %s". When done run: %s/bin/verdict %s %s GREEN "<n> of <m>" %q -- or RED with the same counts form. Counts must carry a denominator. Your answer to me is that one verdict line and nothing else.\n' \
+  printf '%s\t%s\t%s\t%s\tRead %s and execute it. Your issue is %s. Facts and rulings go to the kit database only through: %s/bin/record %s remember|recall|note. A bare bd in your cwd reaches the database of the repository: do not write it. When done run: %s/bin/verdict %s %s GREEN "<n> of <m>" %q -- or RED with the same counts form. Counts must carry a denominator. Your answer to me is that one verdict line and nothing else.\n' \
     "$lane" "$model" "$thinking" "$dir" "$absbrief" "$issue" \
-    "$BEADS_KIT_ROOT" "$lane" "$DISPATCH_KIT_ROOT" "$lane" "$issue" "$report"
+    "$DISPATCH_KIT_ROOT" "$lane" "$DISPATCH_KIT_ROOT" "$lane" "$issue" "$report"
 }

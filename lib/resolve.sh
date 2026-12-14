@@ -21,6 +21,18 @@ lane_pin_parse() { # <file> -> name | 1 absent | 2 "ambiguous"/"malformed"/"unre
   printf '%s\n' "$n"
 }
 
+# IS THIS LANE OURS? repo-gates' scripts/lane.sh puts its worktrees at the same
+# <parent>/<repo>-<lane> path and writes a .lane-env there too, with
+# `export LANE=<name>` like ours. The proof is the account line, which
+# `bin/lane new` always writes and lane.sh never does. Any account line counts, even a
+# malformed one: that is our lane with a bad pin, not another tool's lane.
+# Removing another tool's lane here would skip its own teardown, so
+# `bin/lane rm` and `pin` refuse it by name, `list` marks it, and `bin/prepare`
+# never reuses it.
+lane_owned() { # <dir> -> 0 when this kit made the lane
+  [ -f "$1/.lane-env" ] && grep -qE "$PIN_ANY" "$1/.lane-env" 2>/dev/null
+}
+
 lane_pin_find() { # <startdir> -> path of nearest .lane-env declaring a pin, OR (rc 2) "path<TAB>ambiguous|malformed|unreadable"; rc: 0 found, 1 absent, 2 unusable pin, 3 startdir cannot be resolved
   # pwd -P: cc-sessions.ts resolves with realpathSync, so a symlinked lane
   # would otherwise be two different cwds to the two components.

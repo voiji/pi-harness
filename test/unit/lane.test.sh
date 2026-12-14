@@ -156,7 +156,11 @@ assert_eq "$(grep -c '^LANE_ACCOUNT=' "$FIX/proj-beta/.lane-env")" "0" \
 # this is the exact shape of the shipped defect: a no-op sed reporting
 # success. Asserted separately from the unwritable-file case below, which
 # the mv guard catches on its own.
-printf 'export LANE=beta\n# no account line here\n' > "$FIX/proj-beta/.lane-env"
+# Since ph-4d2w.7 a .lane-env with NO account line is another tool's lane and
+# pin refuses it before writing (tested with the foreign lane below). The
+# no-op sed is still possible on an account line the reader accepts and the
+# writer's sed does not match: an indented one.
+printf 'export LANE=beta\n  export LANE_ACCOUNT=personal\n' > "$FIX/proj-beta/.lane-env"
 NOACCT_ERR="$( (cd "$REPO" && bash "$ROOT/bin/lane" pin beta work 2>&1 >/dev/null) )"
 NOACCT_RC=$?
 assert_eq "$([ "$NOACCT_RC" -ne 0 ] && echo nonzero || echo zero)" "nonzero" \
@@ -464,6 +468,52 @@ newlane bgfail
 RMOUT="$(PI_HARNESS_BEADS_DIR="$FIX/no-such-rig" rmlane bgfail rg-76c)"; assert_status 1 $? "a bd failure makes rm exit non-zero"
 assert_eq "$([ -d "$FIX/proj-bgfail" ] && echo yes || echo no)" "yes" "a bd failure removes nothing"
 rmlane bgfail >/dev/null
+
+# --- a lane another tool made (repo-gates' scripts/lane.sh) is not ours ---
+# Goes red when: list stops marking it, or rm or pin acts on it.
+git -C "$REPO" worktree add -q -b lane/foreign "$FIX/proj-foreign" >/dev/null 2>&1
+printf 'export LANE=foreign\nexport E2E_PORT=3210\n' > "$FIX/proj-foreign/.lane-env"
+newlane kitl
+LSOUT="$(cd "$REPO" && bash "$ROOT/bin/lane" list 2>&1)"
+assert_eq "$(printf '%s\n' "$LSOUT" | grep '^foreign ' | grep -c '(not managed here)')" "1" \
+  "list shows a sibling worktree whose .lane-env has no account line as not managed here"
+assert_eq "$(printf '%s\n' "$LSOUT" | grep '^kitl ' | grep -c 'work$')" "1" \
+  "...while this kit's lanes still list their account"
+FOUT="$(rmlane foreign)"; assert_status 1 $? "rm refuses a lane this kit did not make"
+assert_eq "$(printf '%s' "$FOUT" | grep -c 'foreign at .* is not managed here')" "1" "...naming it"
+assert_eq "$([ -d "$FIX/proj-foreign" ] && echo yes || echo no)" "yes" "...and the foreign worktree survives rm"
+assert_eq "$(git -C "$REPO" branch --list lane/foreign | wc -l | tr -d ' ')" "1" "...and so does its branch"
+POUT="$(cd "$REPO" && bash "$ROOT/bin/lane" pin foreign work 2>&1)"; assert_status 1 $? "pin refuses a lane this kit did not make"
+assert_eq "$(printf '%s' "$POUT" | grep -c 'foreign at .* is not managed here')" "1" "...naming it"
+assert_eq "$(grep -c LANE_ACCOUNT "$FIX/proj-foreign/.lane-env")" "0" "...and writes no account line into it"
+assert_eq "$(rmlane kitl)" "removed lane kitl" "this kit's own lane is still removed as before"
+git -C "$REPO" worktree remove --force "$FIX/proj-foreign"; git -C "$REPO" branch -q -D lane/foreign
+
+# --- lane size: the change measured against the commit the lane started from ---
+# Goes red when: new stops recording LANE_BASE, the counts come from the wrong
+# commit, or a missing base writes a number instead of a refusal.
+newlane sz
+SZ="$FIX/proj-sz"
+assert_eq "$(sed -n 's/^export LANE_BASE=//p' "$SZ/.lane-env")" "$(git -C "$REPO" rev-parse HEAD)" \
+  "lane new records the commit it started from as LANE_BASE"
+mkstep size rg-size "$REPO/lanes/sz.brief.md"; SZI="$LASTID"
+SZOUT="$(cd "$REPO" && bash "$ROOT/bin/lane" size sz "$SZI" 2>&1)"; assert_status 0 $? "size exits 0 on a lane with no change"
+assert_eq "$SZOUT" "SIZE files=0 +0 -0" "a lane with no change gets zeros"
+# f.txt has 2 lines at the base: +3 -1 is growth of 2, more than a third.
+printf 'one\nthree\nfour\nfive\n' > "$SZ/f.txt"
+printf 'a\nb\n' > "$SZ/new.txt"; git -C "$SZ" add new.txt; git -C "$SZ" commit -qm sz
+SZOUT="$(cd "$REPO" && bash "$ROOT/bin/lane" size sz "$SZI" 2>&1)"
+assert_eq "$SZOUT" "SIZE files=2 +5 -1 grew=f.txt" \
+  "a known diff gets files=2 +5 -1, and names the file that grew by more than a third (not the new one)"
+assert_eq "$(beads_hub show "$SZI" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d; print((r.get("notes") or "").splitlines()[-1])')" \
+  "SIZE files=2 +5 -1 grew=f.txt" "the size is noted on the issue"
+assert_eq "$(beads_red_notes "$SZI")" "0" "a SIZE note is never counted as a RED round"
+sed -i.bak '/^export LANE_BASE=/d' "$SZ/.lane-env"; rm -f "$SZ/.lane-env.bak"
+SZOUT="$(cd "$REPO" && bash "$ROOT/bin/lane" size sz "$SZI" 2>&1)"; assert_status 1 $? "size exits 1 when the base is missing"
+assert_eq "$(printf '%s' "$SZOUT" | grep -c 'records no LANE_BASE; size not measured')" "1" \
+  "a missing base is reported"
+assert_eq "$(beads_hub show "$SZI" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d; print(len((r.get("notes") or "").splitlines()))')" \
+  "2" "a missing base writes no note, so no wrong number (still the two notes above)"
 unset PI_HARNESS_BEADS_DIR
 
 assert_summary

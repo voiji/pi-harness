@@ -98,6 +98,7 @@ cat > "$brief" <<EOF
 - Report: $FIX/docs/lanes/2026-11-18-auth-report.md
 - Issue: auth-1
 - Account: work
+- Authorized: none
 - Done means: counts with denominators.
 - Do not run: the global gate
 EOF
@@ -238,15 +239,17 @@ assert_status 2 $? "dispatch_spawn_args refuses an empty issue id"
 #              `bd init`; before the split it poured into the claim section's
 #              rig, but every assertion in it names the ids it poured itself)
 #   closed  -- bin/lanes fails closed against an unreachable database
-# The two rigs are initialised concurrently (bd init is ~5 s each), up front.
+#   tester  -- a verify step dispatched to a second actor (its own rig)
+# The three rigs are initialised concurrently (bd init is ~5 s each), up front.
 sect_init
 DRIG="$FIX/drig"; mkdir -p "$DRIG"
 GRIG="$FIX/grig"; mkdir -p "$GRIG"
+TRIG="$FIX/trig"; mkdir -p "$TRIG"
 dispatch_test_rig() { # <dir>
   ( cd "$1" && git init -q . && git config user.email d@e.com && git config user.name d \
       && bd init --prefix drig >/dev/null 2>&1 )
 }
-dispatch_test_rig "$DRIG" & dispatch_test_rig "$GRIG" &
+dispatch_test_rig "$DRIG" & dispatch_test_rig "$GRIG" & dispatch_test_rig "$TRIG" &
 wait
 ( sect_open
 export PI_HARNESS_BEADS_DIR="$DRIG"
@@ -264,6 +267,7 @@ cat > "$D_BRIEF" <<EOF
 - Report: $FIX/d-report.md
 - Issue: $DI
 - Account: work
+- Authorized: none
 - Done means: tests pass
 - Do not run: the global gate
 EOF
@@ -288,12 +292,15 @@ print(sum(1 for l in (r.get("notes") or "").splitlines() if l == "DISPATCH round
 assert_eq "$(beads_red_notes "$DI")" "0" "the route note is not counted as a RED"
 
 # The task string is a POINTER plus the two things a builder cannot derive:
-# which issue is its, and how to talk to the tracker. spawn has no env
-# argument, so both have to arrive as text.
+# which issue is its, and which kit commands reach the tracker. spawn has no
+# env argument, so both have to arrive as text. The actor rides on each kit
+# command (bin/record d, bin/verdict d), never on a hand-typed bd -C.
 assert_eq "$(printf '%s' "$OUT" | grep -c "$DI")" "1" \
   "the task names the builder's issue"
-assert_eq "$(printf '%s' "$OUT" | grep -c -- "--actor d")" "1" \
-  "the task carries the lane's own actor, so the builder is not the hub"
+assert_eq "$(printf '%s' "$OUT" | grep -c -- "/bin/record d remember")" "1" \
+  "the task carries the lane's own actor on bin/record, so the builder is not the hub"
+assert_eq "$(printf '%s' "$OUT" | grep -c -- "/bin/verdict d $DI")" "1" \
+  "...and on bin/verdict"
 assert_eq "$(printf '%s' "$OUT" | grep -c 'bin/verdict')" "1" \
   "the task tells the builder to end through bin/verdict"
 assert_eq "$(printf '%s' "$OUT" | grep -c 'status_write')" "0" \
@@ -398,6 +405,19 @@ TRACER_RC=$?
 assert_status 2 "$TRACER_RC" "dispatch refuses a brief whose tier fails after brief_validate"
 assert_eq "$(beads_issue_status "$TI")" "open" \
   "a brief that fails after validate leaves NO phantom claim (the step is still open)"
+
+# ===== an Authorized: token outside the closed set: no spawn args, no claim =====
+# Goes red when: brief_validate stops checking Authorized, or bin/dispatch
+# claims before it validates.
+AI_="$(beads_hub q "authorized token refused")"
+AUTH_BRIEF="$FIX/auth-bad.brief.md"
+sed 's/^- Authorized: none$/- Authorized: push, deploy/' "$D_BRIEF" > "$AUTH_BRIEF"
+AUTH_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$AUTH_BRIEF" "$FIX" "$AI_" 2>/dev/null)"; AUTH_RC=$?
+assert_status 2 "$AUTH_RC" "dispatch refuses a brief whose Authorized names a token outside the set"
+assert_eq "$AUTH_OUT" "" "a refused Authorized prints no spawn args"
+assert_eq "$(beads_issue_status "$AI_")" "open" \
+  "a refused Authorized leaves NO claim (the step is still open)"
 
 # ===== the round-CAP boundary, through the REAL bin/dispatch =====
 # Off-by-one here breaks in opposite, equally bad directions: one side of
@@ -725,6 +745,58 @@ for sub in ready gated stale; do
 done
 sect_close closed ) > "$SECT_DIR/closed.out" 2>&1 &
 
-sect_join claim gate closed
+# ===== a tester: the verify step dispatched to an actor that is not the builder =====
+# The assignee is the brief's file name, so lanes/<lane>-verify.brief.md makes
+# the tester a different actor with no change to bin/dispatch.
+# Goes red when: dispatch stops claiming verify for the brief's actor, the
+# builder can close a verify step a tester holds, or the gate stops blocking.
+( sect_open
+export PI_HARNESS_BEADS_DIR="$TRIG" PI_HARNESS_SKIP_HEARTBEAT=1
+mkdir -p "$TRIG/.beads/formulas" "$TRIG/lanes"
+cp "$ROOT/.beads/formulas/lane.formula.toml" "$TRIG/.beads/formulas/"
+T_POUR="$(beads_hub mol pour lane --var lane=tl --json 2>/dev/null)"
+T_MAP() { printf '%s' "$T_POUR" | python3 -c "import json,sys;print(json.load(sys.stdin)['id_mapping'].get('$1',''))"; }
+T_BUILD="$(T_MAP lane.build)"; T_VERIFY="$(T_MAP lane.verify)"; T_AUDIT="$(T_MAP lane.audit)"
+t_brief() { # <file> <issue>
+  cat > "$1" <<EOB
+- Objective: make tl true
+- Tier: feature
+- Files in scope: src/tl.ts
+- Verify: bun test
+- Report: $TRIG/lanes/$(basename "$1" .brief.md).report.md
+- Issue: $2
+- Account: work
+- Authorized: none
+- Done means: counts with denominators
+- Do not run: the global gate
+EOB
+}
+t_assignee() { beads_hub show "$1" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d; print(r.get("assignee") or "")'; }
+t_brief "$TRIG/lanes/tl.brief.md" "$T_BUILD"
+t_brief "$TRIG/lanes/tl-verify.brief.md" "$T_VERIFY"
+bash "$ROOT/bin/dispatch" "$TRIG/lanes/tl.brief.md" "$TRIG" "$T_BUILD" >/dev/null 2>&1
+bash "$ROOT/bin/verdict" tl "$T_BUILD" GREEN "4 of 4" >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$T_BUILD")" "closed" "tester lane: the builder closes build as before"
+T_OUT="$(bash "$ROOT/bin/dispatch" "$TRIG/lanes/tl-verify.brief.md" "$TRIG" "$T_VERIFY" 2>&1)"
+assert_status 0 $? "tester lane: dispatch of verify to a second actor exits 0"
+assert_eq "$(cut -f1 <<<"$T_OUT")" "tl-verify" "tester lane: the spawn is named for the tester"
+assert_eq "$(t_assignee "$T_VERIFY")" "tl-verify" "tester lane: verify is claimed by the tester, not the builder"
+bash "$ROOT/bin/verdict" tl "$T_VERIFY" GREEN "4 of 4" >/dev/null 2>&1
+assert_status 2 $? "tester lane: the builder's verdict on verify is refused"
+beads_as tl close "$T_VERIFY" >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$T_VERIFY")" "in_progress" \
+  "tester lane: the builder cannot close verify by a bare close either (bd's ownership check)"
+beads_hub close "$T_AUDIT" >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$T_AUDIT")" "open" "tester lane: audit stays blocked while verify is open"
+bash "$ROOT/bin/verdict" tl-verify "$T_VERIFY" GREEN "bun test" >/dev/null 2>&1
+assert_status 2 $? "tester lane: a verdict with no denominator is refused for the tester too"
+bash "$ROOT/bin/verdict" tl-verify "$T_VERIFY" GREEN "12 of 12" >/dev/null 2>&1
+assert_status 0 $? "tester lane: the tester closes verify with a counted verdict"
+assert_eq "$(beads_issue_status "$T_VERIFY")" "closed" "tester lane: verify is closed"
+beads_hub close "$T_AUDIT" >/dev/null 2>&1
+assert_eq "$(beads_issue_status "$T_AUDIT")" "open" "tester lane: the gate still blocks audit after verify closes"
+sect_close tester ) > "$SECT_DIR/tester.out" 2>&1 &
+
+sect_join claim gate closed tester
 
 assert_summary
