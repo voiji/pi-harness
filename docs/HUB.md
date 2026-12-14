@@ -422,6 +422,16 @@ the work on its own model.
 - **A deferral names a condition, never a plan.** `bin/parked` fails on a
   parked item with no `CONDITION:` line.
 
+## Questions for the owner
+
+A decision that goes to the owner is written by the rules of the skill
+`ask-with-consequences`, which repo-gates installs with `--with-ai` into
+the repository you orchestrate. Follow the skill; this file does not copy
+its rules. If the repository does not have it, the question still owes
+four things: the situation in plain words, what each option means and
+leads to, what happens if the owner does not answer, and what that default
+costs if it is wrong.
+
 ## `lib/limits.sh`'s input contract
 
 `limit_match` is phrase-based with no provider scoping: a reviewer found it
