@@ -54,6 +54,15 @@ out.sent = JSON.stringify(sent[0]);
 out.events = ev.map((e: any) => e.type + ":" + (e.partial ?? e.message ?? e.error)?.model + ":" + (e.partial ?? e.message ?? {}).provider + ":" + (e.partial ?? e.message ?? {}).api).join(",");
 await run("auto/m2");
 out.auto = decisions.join(",") + " " + sent[1]?.env?.CLAUDE_CONFIG_DIR + " " + sent[1]?.id;
+// Goes red when: a tool-result request in the same turn decides again, or a new user
+// turn reuses the last turn's decision.
+const n0 = decisions.length;
+const turn = (role: string) => cfg.streamSimple({ id: "work/m1", api: "claude-acct", provider: "claude-acct" }, { messages: [{ role }] }, { sessionId: "s9" });
+turn("user"); await new Promise((r) => setTimeout(r, 30));
+turn("toolResult"); await new Promise((r) => setTimeout(r, 30));
+turn("toolResult"); await new Promise((r) => setTimeout(r, 30));
+turn("user"); await new Promise((r) => setTimeout(r, 30));
+out.perTurn = String(decisions.length - n0);
 out.ghost = (await run("ghost/m1")).filter((e: any) => e.type === "error").map((e: any) => e.error.errorMessage).join("|");
 out.nomodel = (await run("work/nope")).filter((e: any) => e.type === "error").map((e: any) => e.error.errorMessage).join("|");
 const bash = { toolName: "bash", input: {} as any }; handlers.tool_call?.(bash, { model: { provider: "claude-acct" } });
@@ -83,6 +92,7 @@ assert_eq "$(got sent)" '{"provider":"claude-bridge","id":"m1","env":{"HTTPS_PRO
 assert_eq "$(got events)" "start:personal/m1:claude-acct:claude-bridge,done:personal/m1:claude-acct:claude-bridge,end:undefined:undefined:undefined" \
   "...and every event names claude-acct and the full personal/m1 id, and keeps the bridge's api"
 assert_eq "$(got auto)" "personal,(auto) /h/.claude-work m2" "auto/m2 asks for a decision with no account and sends its folder"
+assert_eq "$(got perTurn)" "2" "one account decision per user turn: tool-result requests reuse it"
 assert_eq "$(got ghost | grep -c 'known: auto, work, personal, broken')" "1" "an unknown account fails the stream and names the known accounts"
 assert_eq "$(got nomodel | grep -c 'pi-claude-bridge has no model nope')" "1" "a model the bridge lacks fails the stream"
 assert_eq "$(got timeout)" "120,undefined,undefined" "bash gets the 120 s default under claude-acct only, and not in the background"

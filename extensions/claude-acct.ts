@@ -128,6 +128,10 @@ export default async function (pi: any) {
 	}
 	const decideFn: (account: string | undefined) => Promise<Decision> = (globalThis as any).__claudeAcctDecide ?? ((a) => decide(kit, a));
 	let registry: any;
+	// One decision per user turn and session. Within a turn the bridge hands tool
+	// results to the Claude Code process already running, whatever the env says, so
+	// a new decision could only make limitswap record an account that is not in use.
+	const turnDecision = new Map<string, Decision>();
 	pi.on("session_start", (_event: any, ctx: any) => {
 		registry = ctx?.modelRegistry ?? registry;
 	});
@@ -151,7 +155,13 @@ export default async function (pi: any) {
 				if (!registry) return fail("no pi session yet (the model registry arrives with session_start)");
 				const physical = registry.find(BRIDGE, s.model);
 				if (!physical) return fail(`pi-claude-bridge has no model ${s.model}`);
-				const d = await decideFn(s.account === AUTO ? undefined : s.account);
+				const key = `${options?.sessionId ?? "-"}\u0000${s.account}`;
+				const last = context?.messages?.[context.messages.length - 1]?.role;
+				let d = last === "user" ? undefined : turnDecision.get(key);
+				if (!d) {
+					d = await decideFn(s.account === AUTO ? undefined : s.account);
+					turnDecision.set(key, d);
+				}
 				const inner = registry.streamSimple(physical, context, { ...options, env: requestEnv(d, options?.env) });
 				for await (const e of inner) {
 					for (const k of ["partial", "message", "error"]) {
