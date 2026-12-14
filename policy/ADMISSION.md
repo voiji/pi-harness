@@ -8,7 +8,8 @@ lists who owns each surface today and the trial that a new package must pass.
 In the owner's set, pi reaches the model through `pi-claude-subscription`. That package
 runs Claude Code as a child process. It reuses the live process only while three things
 match: the system prompt, a hash of the declared tools, and the message chain. In the core
-set (`policy/pi-packages.core.json`), `pi-claude-bridge` does the same job. It re-sends the
+set (`policy/pi-packages.core.json`), `pi-claude-bridge` does the same job. The core set
+takes it from the owner's fork, a git package, and the scan reads it from pi's git folder. It re-sends the
 conversation uncached when pi's prompt or tool set changes. A package that changes the
 system prompt or the tool set breaks the prompt cache (the stored prefix that makes the
 next request cheap). Two packages that own the same tool or command conflict in silence.
@@ -44,7 +45,7 @@ The table matches the manifests on 2026-12-11.
 | System prompt | pi-claude-subscription for `claude-sdk` models. `extensions/claude-acct.ts` for `claude-acct` models, through the package's own `applyClaudePrompt`, so the text is the same |
 | System prompt sections | `@cc-mem/pi` (memory index), ponytail (`ponytail` section) |
 | Request transforms (`context` handlers) | pi-actors, pi-lens, pi-goal-x, and no others |
-| Claude Code hooks | `extensions/cc-hooks.ts` in the owner's set. In the core set, the Claude Code child of `pi-claude-bridge` runs the user's `~/.claude/settings.json` hooks, except on tool events, until a bridge release has `provider.disableAllHooks` (PR #317) and pi-code's hooks part joins |
+| Claude Code hooks | `extensions/cc-hooks.ts` in the owner's set. In the core set, the Claude Code child of `pi-claude-bridge` runs the user's `~/.claude/settings.json` hooks, except on tool events, until pi-code's hooks part joins with the fork's `provider.disableAllHooks` (PR #317, ticket ph-w3rs.9) |
 | Claude Code config: CLAUDE.md `@imports` and other memory files, `.claude/rules`, Claude MCP servers, commands, skills, settings `env` and flags | pi-code leaf files, core set only |
 | Web search and fetch (`web_search`, `fetch_content`, `source_check`, `get_search_content`, `web_enable`, `/search`, `/websearch`, `/curator`, `/google-account`) | pi-web-access |
 | `question` tool, `/rewind`, `/context`, `ultrathink` | pi-code leaf files |

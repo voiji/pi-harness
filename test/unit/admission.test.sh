@@ -212,4 +212,24 @@ assert_eq "$(viol "$G")" "" "fixture: the same plants with allowlist rows go gre
 assert_eq "$(printf '%s\n' "$G" | awk -F'\t' '$1=="STALE" {print $2 " " $3}')" "fake-clean set-active-tools" \
   "fixture: an allowlist row with no hit is reported stale"
 
+# --- a git package: pi clones it to <agent>/git/<host>/<path> ----------------
+# Goes red when: the scan skips git sources (the core set's transport is one), looks
+# for them under npm/node_modules, or reports a checkout at the pin as drift.
+# Its checkout also holds files pi never loads (dev/), so the scan starts from the
+# extensions package.json declares and follows "./x.js" to x.ts.
+GD="$FAGENT/git/github.com/someone/fake-git"; mkdir -p "$GD/src" "$GD/dev"
+printf '{"name":"fake-git","version":"1.0.0","pi":{"extensions":["./src/index.ts"]}}\n' > "$GD/package.json"
+printf 'import { go } from "./x.js";\nexport default function (pi) { go(pi); }\n' > "$GD/src/index.ts"
+printf 'export function go(pi) { pi.setActiveTools([]); }\n' > "$GD/src/x.ts"
+printf 'export default function (pi) { pi.on("context", () => {}); }\n' > "$GD/dev/probe.ts"
+git -C "$GD" init -q && git -C "$GD" add -A &&
+  git -C "$GD" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
+GSHA="$(git -C "$GD" rev-parse HEAD)"
+printf '{"packages": ["git:github.com/someone/fake-git@%s"]}\n' "${GSHA:0:12}" > "$FIX/git.json"
+GOUT="$(admission_scan "$FIX/git.json" "$FAGENT" "$FIX/empty.tsv")"
+assert_eq "$(printf '%s\n' "$GOUT" | awk -F'\t' '$1=="SCANNED" {print $2 " " ($3==$4 ? "at-pin" : $3 " vs " $4)}')" "fake-git at-pin" \
+  "fixture: a git package checked out at its pinned commit is scanned, with no drift"
+assert_eq "$(viol "$GOUT")" "fake-git set-active-tools fake-git/src/x.ts:1;" \
+  "fixture: a git package is scanned from its declared extensions and their .js imports, not its dev files"
+
 assert_summary

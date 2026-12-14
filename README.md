@@ -37,7 +37,14 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   prints one line per drift. Each schema load of `tool_search` changes the tool hash,
   so the check also reports `tool_search` as a drift.
 - **Core set**: `policy/pi-packages.core.json` is the smaller set for a daily `claude`
-  user. Its transport is `pi-claude-bridge`. It adds the pi-code parts that read your
+  user. Its transport is `pi-claude-bridge`, from the owner's fork: release 0.13.3 plus
+  two open upstream pull requests,
+  [#316](https://github.com/elidickinson/pi-claude-bridge/pull/316) (the Claude account
+  per request) and [#317](https://github.com/elidickinson/pi-claude-bridge/pull/317)
+  (Claude Code hooks off inside the bridge). pi clones it from git at one pinned commit.
+  If you already have `npm:pi-claude-bridge`, setup keeps yours. When a release has both
+  pull requests, `test/online/bridge-fork.sh` fails, and the set goes back to npm.
+  The core set adds the pi-code parts that read your
   Claude Code files: CLAUDE.md `@imports`, `.claude/rules`, MCP servers, commands,
   skills and the `env` block. `bin/pi-setup` adds it to your own pi setup and
   changes nothing you already have. It records what it added, and

@@ -38,9 +38,12 @@ need_tools() {
   for t in curl tar; do
     command -v "$t" >/dev/null 2>&1 || die "$t is missing; install it, then run this again."
   done
-  # macOS ships a python3 stub that only offers to install the developer tools.
+  # macOS ships python3 and git stubs that only offer to install the developer tools.
+  # pi clones the Claude transport with git (policy/pi-packages.core.json).
   python3 -c 'import json' </dev/null >/dev/null 2>&1 ||
     die "python3 does not run. On macOS run: xcode-select --install. Then run this again."
+  git --version </dev/null >/dev/null 2>&1 ||
+    die "git does not run. On macOS run: xcode-select --install. Then run this again."
 }
 
 agent_dir() {

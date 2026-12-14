@@ -77,6 +77,13 @@ cp "$C/settings.json" "$FIX/before-c.json"
 setup "$C" >/dev/null; setup "$C" undo >/dev/null
 assert_eq "$(same "$C/settings.json" "$FIX/before-c.json")" "same" \
   "a package the user already had identically survives setup then undo"
+# Goes red when: setup adds the fork next to the user's npm bridge, so two packages
+# register the claude-bridge provider (pispec.SAME_PACKAGE makes them one package).
+OUT="$(setup "$C")"
+assert_eq "$(json_get "$C/settings.json" '[p for p in d["packages"] if "pi-claude-bridge" in str(p)]')" '["npm:pi-claude-bridge@0.13.3"]' \
+  "a user on the npm bridge keeps it and gets no second bridge from the fork"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'npm:pi-claude-bridge')" "1" "the run names the bridge entry it left as the user's"
+setup "$C" undo >/dev/null
 
 # --- a user edit between setup and undo is left alone ------------------------
 D="$FIX/edited"; mkdir -p "$D"
@@ -85,12 +92,12 @@ setup "$D" >/dev/null
 python3 - "$D/settings.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-d["packages"] = ["npm:pi-claude-bridge@0.14.0" if p == "npm:pi-claude-bridge@0.13.3" else p for p in d["packages"]]
+d["packages"] = ["git:github.com/voiji/pi-claude-bridge@main" if isinstance(p, str) and p.startswith("git:github.com/voiji/pi-claude-bridge@") else p for p in d["packages"]]
 d["defaultModel"] = "claude-haiku-5-5"
 json.dump(d, open(sys.argv[1], "w"))
 PY
 OUT="$(setup "$D" undo)"
-assert_eq "$(json_get "$D/settings.json" 'd["packages"]')" '["npm:pi-claude-bridge@0.14.0"]' \
+assert_eq "$(json_get "$D/settings.json" 'd["packages"]')" '["git:github.com/voiji/pi-claude-bridge@main"]' \
   "edited: undo leaves the bridge entry the user changed and removes the untouched pi-code entry"
 assert_eq "$(json_get "$D/settings.json" '[d.get("defaultProvider"), d.get("defaultModel")]')" '[null, "claude-haiku-5-5"]' \
   "edited: undo removes the untouched defaultProvider and leaves the changed defaultModel"
@@ -122,8 +129,8 @@ cat > "$G/settings.json" <<'JSON'
 JSON
 OUT="$(setup "$G" doctor)"; rc=$?
 assert_status 0 "$rc" "doctor: two packages with different tools and a transport exit 0"
-assert_eq "$(printf '%s' "$OUT" | grep -c 'not scanned: git:github.com/someone/their-ext')" "1" \
-  "doctor: a git source is reported as not scanned, not as clean"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'not scanned: their-ext (not installed yet')" "1" \
+  "doctor: a git source pi has not cloned is reported as not scanned, not as clean"
 assert_eq "$(printf '%s' "$OUT" | grep -c 'not scanned: pi-claude-bridge (not installed yet')" "1" \
   "doctor: a package pi has not installed is reported as not scanned"
 

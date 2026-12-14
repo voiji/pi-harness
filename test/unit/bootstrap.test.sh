@@ -86,6 +86,13 @@ assert_eq "$RC" "1" "no python3: exits 1"
 assert_eq "$(printf '%s\n' "$OUT" | grep -c 'xcode-select --install')" "1" "no python3: names the macOS fix"
 assert_eq "$([ -e "$H/.pi" ] || [ -e "$H/.local" ] && echo wrote || echo clean)" "clean" "no python3: nothing is written"
 
+# --- git that does not run (the macOS stub): pi could not clone the transport --
+H="$FIX/h3g"; mkdir -p "$FIX/nogit"; printf '#!/bin/sh\nexit 1\n' > "$FIX/nogit/git"; chmod +x "$FIX/nogit/git"
+OUT="$(mkdir -p "$H"; env HOME="$H" PATH="$FIX/nogit:$BASEPATH" PI_HARNESS_SRC="$ROOT" PI_HARNESS_PI_INSTALLER="$FIX/installer.sh" bash < "$BOOT" 2>&1)"; RC=$?
+assert_eq "$RC" "1" "no git: exits 1"
+assert_eq "$(printf '%s\n' "$OUT" | grep -c 'git does not run.*xcode-select --install')" "1" "no git: names the macOS fix"
+assert_eq "$([ -e "$H/.pi" ] || [ -e "$H/.local" ] && echo wrote || echo clean)" "clean" "no git: nothing is written"
+
 # --- pi's installer fails: stop, write no settings ---------------------------
 H="$FIX/h4"
 OUT="$(boot "$H" PI_HARNESS_PI_INSTALLER="$FIX/failing-installer.sh")"; RC=$?

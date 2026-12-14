@@ -72,7 +72,7 @@ import json, sys
 sys.path.insert(0, sys.argv[2]); from pispec import source
 for p in json.load(open(sys.argv[1])).get("packages", []):
     s = source(p)
-    if not s.startswith("npm:"): print(f"  not scanned: {s} (only npm packages can be scanned)")
+    if not s.startswith(("npm:", "git:")): print(f"  not scanned: {s} (only npm and git packages can be scanned)")
 PY
   printf '%s\n' "$out" | awk -F'\t' '$1=="ABSENT" {print "  not scanned: " $2 " (not installed yet; start pi once)"}'
 

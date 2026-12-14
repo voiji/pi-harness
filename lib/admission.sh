@@ -19,19 +19,22 @@
 # (package, signal), never on a file or line, because src/ and dist/ copies
 # of one call would otherwise need two rows.
 
-# admission_manifest <manifest> -> "<name>\t<pinned version>\t<filter1>\t<filter2>..."
+# admission_manifest <manifest> -> "<name>\t<pin>\t<dir>\t<filter1>\t<filter2>..."
+# <pin> is an npm version or a git ref; <dir> is where pi installs it, relative to the
+# agent dir. A source pi does not copy (a local path) is left out.
 admission_manifest() {
   python3 - "$1" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY'
 import json, sys
-sys.path.insert(0, sys.argv[2]); from pispec import source, split
+sys.path.insert(0, sys.argv[2]); from pispec import source, split, install_dir
 for p in json.load(open(sys.argv[1]))["packages"]:
     src = source(p)
-    if not src.startswith("npm:"):
+    rel = install_dir(src)
+    if rel is None:
         continue
     name, ver = split(src)
     ver = ver or ""
     filt = [] if isinstance(p, str) else p.get("extensions", [])
-    print("\t".join([name, ver] + filt))
+    print("\t".join([name, ver, rel] + filt))
 PY
 }
 
@@ -72,7 +75,9 @@ $f
     base="$(dirname "$f")"
     for rel in $(perl -ne 'while(/(?:from|import)\s*\(?\s*["\x27](\.{1,2}\/[^"\x27]+)["\x27]/g){print "$1\n"}' "$f"); do
       cand=""
-      for c in "$base/$rel" "$base/$rel.ts" "$base/$rel.js" "$base/$rel/index.ts" "$base/$rel/index.js"; do
+      # TypeScript ESM imports "./x.js" for the file x.ts, so try the .ts name too.
+      for c in "$base/$rel" "$base/${rel%.js}.ts" "$base/${rel%.mjs}.mts" "$base/$rel.ts" "$base/$rel.js" \
+               "$base/$rel/index.ts" "$base/$rel/index.js"; do
         [ -f "$c" ] && { cand="$c"; break; }
       done
       [ -n "$cand" ] && todo="$todo$(cd "$(dirname "$cand")" && pwd)/$(basename "$cand")
@@ -172,8 +177,8 @@ PY
 }
 
 admission_scan() { # <manifest> <agent dir> <exceptions.tsv>
-  local manifest="$1" agent="$2" allow="$3" nm="$2/npm/node_modules"
-  local line name pin rest dir inst sig loc kind val f ownout sigout files
+  local manifest="$1" agent="$2" allow="$3"
+  local line name pin rel rest dir inst sig loc kind val f ownout sigout files
   local -a farr
   local hits="" owners="" seenpkgs=""
   local tab="	"
@@ -181,11 +186,25 @@ admission_scan() { # <manifest> <agent dir> <exceptions.tsv>
   mlist="$(admission_manifest "$manifest")"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    name="${line%%$tab*}"; rest="${line#*$tab}"; pin="${rest%%$tab*}"
-    if [ "$rest" = "$pin" ]; then rest=""; else rest="${rest#*$tab}"; fi
-    dir="$nm/$name"
+    name="${line%%$tab*}"; rest="${line#*$tab}"; pin="${rest%%$tab*}"; rest="${rest#*$tab}"
+    rel="${rest%%$tab*}"
+    if [ "$rest" = "$rel" ]; then rest=""; else rest="${rest#*$tab}"; fi
+    dir="$agent/$rel"
     if [ ! -d "$dir" ]; then printf 'ABSENT\t%s\t%s\n' "$name" "$dir"; continue; fi
-    inst="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version",""))' "$dir/package.json" 2>/dev/null)"
+    # A git package is pinned to a ref, so report the commit pi checked out. Its
+    # checkout is the whole repository (tests, dev tools) where an npm tarball holds
+    # only the published files, so with no filter the scan starts from the extensions
+    # its package.json declares to pi, as a filter would.
+    if [ "${rel%%/*}" = git ]; then
+      inst="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"
+      case "$inst" in "$pin"*) inst="$pin" ;; esac
+      [ -n "$rest" ] || rest="$(python3 -c '
+import json, sys
+ext = json.load(open(sys.argv[1])).get("pi", {}).get("extensions", [])
+print("\t".join(e[2:] if e.startswith("./") else e for e in ext))' "$dir/package.json" 2>/dev/null)"
+    else
+      inst="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version",""))' "$dir/package.json" 2>/dev/null)"
+    fi
     printf 'SCANNED\t%s\t%s\t%s\n' "$name" "$inst" "$pin"
     seenpkgs="$seenpkgs$name
 "
@@ -202,7 +221,7 @@ admission_scan() { # <manifest> <agent dir> <exceptions.tsv>
     # process substitution in a loop, and the scan ran out of them.
     sigout="$(admission_signals "${farr[@]}")"
     while IFS="$tab" read -r f sig loc; do
-      [ -n "$sig" ] && hits="$hits$name$tab$sig$tab${f#"$nm"/}:$loc
+      [ -n "$sig" ] && hits="$hits$name$tab$sig$tab$name/${f#"$dir"/}:$loc
 "
     done <<< "$sigout"
     ownout="$(admission_owners "${farr[@]}")"
