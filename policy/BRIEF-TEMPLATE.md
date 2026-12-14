@@ -33,7 +33,9 @@ Write the narrative to the **`Report:`** path above, in this order:
 
 1. **Seam surprises first** — what the code was actually like, versus what the brief assumed.
 2. **What you measured**, with numbers.
-3. **What you changed.**
+3. **What you changed.** Name each file that grew by more than a third, and
+   why. The kit measures the size itself (`SIZE` on your issue); you do not
+   state it.
 4. **Verdicts verbatim**, with denominators. Never an exit code, never a notification.
 5. **What you left undone**, and why.
 

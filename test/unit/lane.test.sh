@@ -464,6 +464,32 @@ newlane bgfail
 RMOUT="$(PI_HARNESS_BEADS_DIR="$FIX/no-such-rig" rmlane bgfail rg-76c)"; assert_status 1 $? "a bd failure makes rm exit non-zero"
 assert_eq "$([ -d "$FIX/proj-bgfail" ] && echo yes || echo no)" "yes" "a bd failure removes nothing"
 rmlane bgfail >/dev/null
+
+# --- lane size: the change measured against the commit the lane started from ---
+# Goes red when: new stops recording LANE_BASE, the counts come from the wrong
+# commit, or a missing base writes a number instead of a refusal.
+newlane sz
+SZ="$FIX/proj-sz"
+assert_eq "$(sed -n 's/^export LANE_BASE=//p' "$SZ/.lane-env")" "$(git -C "$REPO" rev-parse HEAD)" \
+  "lane new records the commit it started from as LANE_BASE"
+mkstep size rg-size "$REPO/lanes/sz.brief.md"; SZI="$LASTID"
+SZOUT="$(cd "$REPO" && bash "$ROOT/bin/lane" size sz "$SZI" 2>&1)"; assert_status 0 $? "size exits 0 on a lane with no change"
+assert_eq "$SZOUT" "SIZE files=0 +0 -0" "a lane with no change gets zeros"
+# f.txt has 2 lines at the base: +3 -1 is growth of 2, more than a third.
+printf 'one\nthree\nfour\nfive\n' > "$SZ/f.txt"
+printf 'a\nb\n' > "$SZ/new.txt"; git -C "$SZ" add new.txt; git -C "$SZ" commit -qm sz
+SZOUT="$(cd "$REPO" && bash "$ROOT/bin/lane" size sz "$SZI" 2>&1)"
+assert_eq "$SZOUT" "SIZE files=2 +5 -1 grew=f.txt" \
+  "a known diff gets files=2 +5 -1, and names the file that grew by more than a third (not the new one)"
+assert_eq "$(beads_hub show "$SZI" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d; print((r.get("notes") or "").splitlines()[-1])')" \
+  "SIZE files=2 +5 -1 grew=f.txt" "the size is noted on the issue"
+assert_eq "$(beads_red_notes "$SZI")" "0" "a SIZE note is never counted as a RED round"
+sed -i.bak '/^export LANE_BASE=/d' "$SZ/.lane-env"; rm -f "$SZ/.lane-env.bak"
+SZOUT="$(cd "$REPO" && bash "$ROOT/bin/lane" size sz "$SZI" 2>&1)"; assert_status 1 $? "size exits 1 when the base is missing"
+assert_eq "$(printf '%s' "$SZOUT" | grep -c 'records no LANE_BASE; size not measured')" "1" \
+  "a missing base is reported"
+assert_eq "$(beads_hub show "$SZI" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d; print(len((r.get("notes") or "").splitlines()))')" \
+  "2" "a missing base writes no note, so no wrong number (still the two notes above)"
 unset PI_HARNESS_BEADS_DIR
 
 assert_summary

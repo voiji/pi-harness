@@ -225,7 +225,20 @@ is refused like an empty one.
 1. The builder closes `build`, then `verify`, each through `bin/verdict`.
    Dependency order is enforced by `bd`, not by trust.
 2. The gate still blocks `audit`, so the lane does not appear in
-   `bin/lanes gated` yet.
+   `bin/lanes gated` yet. Measure the size of the change now, from the
+   orchestrated repo, before the auditor reads it:
+
+   ```
+   bin/lane size <name> <build step>
+   ```
+
+   It notes `SIZE files=N +A -D` on the step, beside the builder's verdict,
+   from git in the lane worktree against `LANE_BASE`, the commit `lane new`
+   recorded in `.lane-env`. A file that grew by more than a third of its
+   size at the base is named as `grew=<file>,...`; the builder's report owes
+   a reason for each. The size never refuses a verdict. A lane made before
+   `LANE_BASE` existed gets no note and a message saying so, never a guessed
+   number.
 3. **Before dispatching the auditor, claim the gate for them** (this step
    and the next are dispatch: yours with no controller running, the
    controller's otherwise):

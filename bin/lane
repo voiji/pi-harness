@@ -94,6 +94,7 @@ cmd_new() { # <name> <account> [base]
 # Source before working in this lane:  . ./.lane-env
 export LANE=$name
 export LANE_ACCOUNT=$acct
+export LANE_BASE=$(git -C "$dir" rev-parse HEAD)
 ENV
   if [ -x "$ROOT/.pi/lane-setup.sh" ]; then
     ( cd "$dir" && "$ROOT/.pi/lane-setup.sh" ) || {
@@ -234,6 +235,48 @@ cmd_rm() { # <name> [project-issue]
   fi
 }
 
+# The size of the lane's change, measured, never stated by the builder:
+# files changed and lines added and removed, from git in the lane worktree
+# against LANE_BASE (the commit `lane new` started it from). Uncommitted
+# changes to tracked files count too, because the audit reads the worktree as
+# it stands. An untracked file does not count until it is added. A file that
+# grew by more than a third of its size at the base is named, so the auditor
+# can match it to the report's reason. The note starts "SIZE ", so
+# beads_red_notes never counts it, and nothing here can refuse a verdict.
+lane_size() { # <dir> -> "files=N +A -D[ grew=a,b]" | 1 with the reason on stderr
+  local dir="${1-}" base
+  base="$(sed -nE 's/^(export )?LANE_BASE=([0-9a-f]+)$/\2/p' "$dir/.lane-env" 2>/dev/null | head -1)"
+  [ -n "$base" ] || { printf 'lane: %s/.lane-env records no LANE_BASE; size not measured\n' "$dir" >&2; return 1; }
+  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || {
+    printf 'lane: LANE_BASE %s is not a commit in %s; size not measured\n' "$base" "$dir" >&2; return 1; }
+  local stat; stat="$(git -C "$dir" diff --numstat "$base" 2>/dev/null)" || {
+    printf 'lane: git diff against %s failed in %s; size not measured\n' "$base" "$dir" >&2; return 1; }
+  local n=0 a=0 d=0 grew="" add del f old
+  while IFS=$'\t' read -r add del f; do
+    [ -n "$f" ] || continue
+    n=$((n+1))
+    # A binary file shows "-": it adds no lines.
+    case "$add" in -) add=0 ;; esac; case "$del" in -) del=0 ;; esac
+    a=$((a+add)); d=$((d+del))
+    old="$(git -C "$dir" show "$base:$f" 2>/dev/null | wc -l | tr -d ' ')"
+    # A new file did not grow: it has no size at the base to grow from.
+    if [ "${old:-0}" -gt 0 ] && [ $(( (add-del)*3 )) -gt "$old" ]; then grew="${grew:+$grew,}$f"; fi
+  done <<<"$stat"
+  printf 'files=%s +%s -%s%s\n' "$n" "$a" "$d" "${grew:+ grew=$grew}"
+}
+
+cmd_size() { # <name> <issue>
+  local name="${1-}" issue="${2-}" dir size
+  [ -n "$name" ] && [ -n "$issue" ] || { echo "usage: lane size <name> <issue>" >&2; exit 2; }
+  dir="$(lane_dir "$name")"
+  [ -d "$dir" ] || { echo "lane: no such lane: $name" >&2; exit 1; }
+  size="$(lane_size "$dir")" || exit 1
+  . "$HERE/../lib/beads.sh"
+  beads_hub note "$issue" "SIZE $size" >/dev/null || {
+    printf 'lane: could not note the size on %s\n' "$issue" >&2; exit 1; }
+  printf 'SIZE %s\n' "$size"
+}
+
 cmd_pin() { # <name> <account>
   local name="${1-}" acct="${2-}" dir; dir="$(lane_dir "$name")"
   [ -f "$dir/.lane-env" ] || { echo "lane: no such lane: $name" >&2; exit 1; }
@@ -272,5 +315,6 @@ case "${1-}" in
   list) cmd_list ;;
   rm)   shift; cmd_rm "$@" ;;
   pin)  shift; cmd_pin "$@" ;;
-  *) echo "usage: lane {new <name> <account> [base]|list|rm <name> [project-issue]|pin <name> <account>}" >&2; exit 2 ;;
+  size) shift; cmd_size "$@" ;;
+  *) echo "usage: lane {new <name> <account> [base]|list|rm <name> [project-issue]|pin <name> <account>|size <name> <issue>}" >&2; exit 2 ;;
 esac
