@@ -163,6 +163,10 @@ run_unit "     limitswap wiring"                     "$ROOT/test/unit/limitswap-
 # Goes red when: claude-for-pi@<name> stops fixing the account, lets the pointer
 # win over it, runs against a lane pin to another account, or stops passing --keep.
 run_unit "     fixed account (claude-acct)"          "$ROOT/test/unit/fixed-account.test.sh" 1
+# Goes red when: claude-for-pi --print-dir starts claude, prints another folder than
+# the shim would use, lets a fixed account move, or stops listing the variables its
+# allowlist drops (extensions/claude-acct.ts removes them on the bridge route).
+run_unit "     account decision (--print-dir)"       "$ROOT/test/unit/print-dir.test.sh" 1
 # Goes red when: claude-acct stops registering one model per account, streams
 # through the wrong account link, or stops applying the Claude preamble.
 run_unit "     claude-acct provider"                 "$ROOT/test/unit/claude-acct.test.sh" 3
