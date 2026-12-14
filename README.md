@@ -64,9 +64,13 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   set. The undo is the same too. `pi-setup add owner` adds the whole owner profile. A
   goodie takes its pinned version from `policy/pi-packages.json`. You do not need a
   goodie for your Claude Code MCP servers (jCodeMunch, for example) or skills
-  (graphify, docledger): the core set loads them from your Claude Code config. Lanes,
-  dispatch, the spawn guard and `claude-acct` are for the owner's set only, for now
-  (ticket ph-w3rs.10).
+  (graphify, docledger): the core set loads them from your Claude Code config. Two
+  goodies come from this kit itself, loaded from its checkout as a local pi package:
+  `guard` refuses a subagent `spawn` that names no model or thinking level, and
+  `accounts` adds the `claude-acct` provider (Claude on one of your `~/.claude-<name>`
+  logins). Lanes, dispatch and the Claude Code hook bridge stay with the owner's
+  `install.sh`: lanes and dispatch need bd, and the core set already runs your hooks
+  through pi-code.
 - **Census and bench**: `census/measure.mjs` counts what happens in the pi sessions on
   this machine, and `bench/` compares pi with Claude Code on real fix commits. See
   `census/README.md`.

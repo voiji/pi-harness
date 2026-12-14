@@ -12,13 +12,16 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// claude-acct/<account>/<model>, with "auto" as the account to let limitswap
-// pick (extensions/claude-acct.ts). The retired claude-sdk/ provider is gone:
-// a child on it would fail to start.
+// Two Claude providers: claude-bridge/<model> (pi-claude-bridge, the core set)
+// and claude-acct/<account>/<model> (extensions/claude-acct.ts, the same models
+// on a chosen account, "auto" to let limitswap pick). The retired claude-sdk/
+// provider is gone: a child on it would fail to start.
+export const BRIDGE_PROVIDER = "claude-bridge/";
 export const ACCT_PROVIDER = "claude-acct/";
 
-/** True for claude-acct/<account>/<model>. */
+/** True for claude-bridge/<model> and claude-acct/<account>/<model>. */
 export function isClaudeModel(model: string): boolean {
+	if (model.startsWith(BRIDGE_PROVIDER)) return model.length > BRIDGE_PROVIDER.length && !model.slice(BRIDGE_PROVIDER.length).includes("/");
 	if (!model.startsWith(ACCT_PROVIDER)) return false;
 	const rest = model.slice(ACCT_PROVIDER.length);
 	const slash = rest.indexOf("/");
@@ -47,8 +50,18 @@ export function loadTiers(): Tier[] {
 	}
 }
 
+/**
+ * A tier's model as the caller can reach it. policy/spawn-tiers.tsv names
+ * claude-acct/auto/<model>; a caller on claude-bridge has no claude-acct
+ * provider, so it is shown claude-bridge/<model>, the same model.
+ */
+export function tierModel(model: string, callerProvider?: string): string {
+	if (callerProvider !== "claude-bridge" || !model.startsWith(ACCT_PROVIDER)) return model;
+	return BRIDGE_PROVIDER + model.slice(model.lastIndexOf("/") + 1);
+}
+
 /** The refusal text for a spawn input, or undefined when it may run. */
-export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?: unknown }, tiers: Tier[]): string | undefined {
+export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?: unknown }, tiers: Tier[], callerProvider?: string): string | undefined {
 	// A resumed child restarts with the model its session already recorded.
 	if (typeof input.resume === "string" && input.resume) return undefined;
 	const problems: string[] = [];
@@ -61,22 +74,22 @@ export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?
 		model = model.slice(0, colon);
 	}
 	if (!model) problems.push("no `model`: the child would start on pi's startup default, not on a model chosen for its task");
-	else if (!isClaudeModel(model)) problems.push(`model "${model}" is not a ${ACCT_PROVIDER}<account>/<model> model`);
+	else if (!isClaudeModel(model)) problems.push(`model "${model}" is not a ${BRIDGE_PROVIDER}<model> or ${ACCT_PROVIDER}<account>/<model> model`);
 	if (!thinking) problems.push("no `thinking` level");
 	else if (!LEVELS.includes(thinking)) problems.push(`thinking "${thinking}" is not one of ${LEVELS.join(", ")}`);
 	if (!problems.length) return undefined;
 	const table = tiers.length
-		? tiers.map((t) => `  ${t.model}  thinking=${t.thinking}  -- ${t.when}`).join("\n")
+		? tiers.map((t) => `  ${tierModel(t.model, callerProvider)}  thinking=${t.thinking}  -- ${t.when}`).join("\n")
 		: "  (policy/spawn-tiers.tsv could not be read; see the Spawning section of your instructions)";
 	return `spawn refused: ${problems.join("; ")}. Pass both, chosen for the CHILD's task (not copied from your own model). Use the cheapest row that fits:\n${table}`;
 }
 
-export default function (pi: { on: (event: string, handler: (event: any) => unknown) => void }) {
+export default function (pi: { on: (event: string, handler: (event: any, ctx?: any) => unknown) => void }) {
 	if (process.env.PI_HARNESS_SPAWN_GUARD === "off") return;
 	const tiers = loadTiers();
-	pi.on("tool_call", (event) => {
+	pi.on("tool_call", (event, ctx) => {
 		if (event.toolName !== "spawn") return undefined;
-		const reason = checkSpawn(event.input ?? {}, tiers);
+		const reason = checkSpawn(event.input ?? {}, tiers, ctx?.model?.provider);
 		return reason ? { block: true, reason } : undefined;
 	});
 }

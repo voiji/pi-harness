@@ -21,14 +21,14 @@
 
 # admission_manifest <manifest> -> "<name>\t<pin>\t<dir>\t<filter1>\t<filter2>..."
 # <pin> is an npm version or a git ref; <dir> is where pi installs it, relative to the
-# agent dir. A source pi does not copy (a local path) is left out.
+# agent dir, or the absolute path of a local package (no pin).
 admission_manifest() {
   python3 - "$1" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY'
 import json, sys
-sys.path.insert(0, sys.argv[2]); from pispec import source, split, install_dir
+sys.path.insert(0, sys.argv[2]); from pispec import source, split, install_dir, is_local
 for p in json.load(open(sys.argv[1]))["packages"]:
     src = source(p)
-    rel = install_dir(src)
+    rel = src.rstrip("/") if is_local(src) else install_dir(src)
     if rel is None:
         continue
     name, ver = split(src)
@@ -189,15 +189,19 @@ admission_scan() { # <manifest> <agent dir> <exceptions.tsv>
     name="${line%%$tab*}"; rest="${line#*$tab}"; pin="${rest%%$tab*}"; rest="${rest#*$tab}"
     rel="${rest%%$tab*}"
     if [ "$rest" = "$rel" ]; then rest=""; else rest="${rest#*$tab}"; fi
-    dir="$agent/$rel"
+    case "$rel" in /*) dir="$rel" ;; *) dir="$agent/$rel" ;; esac
     if [ ! -d "$dir" ]; then printf 'ABSENT\t%s\t%s\n' "$name" "$dir"; continue; fi
-    # A git package is pinned to a ref, so report the commit pi checked out. Its
-    # checkout is the whole repository (tests, dev tools) where an npm tarball holds
+    # A git package is pinned to a ref, so report the commit pi checked out. A git or
+    # local package is the whole repository (tests, dev tools) where an npm tarball holds
     # only the published files, so with no filter the scan starts from the extensions
     # its package.json declares to pi, as a filter would.
-    if [ "${rel%%/*}" = git ]; then
-      inst="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"
-      case "$inst" in "$pin"*) inst="$pin" ;; esac
+    if [ "${rel%%/*}" = git ] || [ "${rel#/}" != "$rel" ]; then
+      if [ "${rel%%/*}" = git ]; then
+        inst="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"
+        case "$inst" in "$pin"*) inst="$pin" ;; esac
+      else
+        inst="local"; pin="local"
+      fi
       [ -n "$rest" ] || rest="$(python3 -c '
 import json, sys
 ext = json.load(open(sys.argv[1])).get("pi", {}).get("extensions", [])

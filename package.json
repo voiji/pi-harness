@@ -1,0 +1,12 @@
+{
+  "name": "pi-harness-kit",
+  "private": true,
+  "type": "module",
+  "description": "The pi-harness kit as a local pi package: pi-setup adds its opt-in extensions by path (policy/goodies.json, \"kit\").",
+  "pi": {
+    "extensions": ["./extensions/spawn-guard.ts", "./extensions/claude-acct.ts"],
+    "skills": [],
+    "prompts": [],
+    "themes": []
+  }
+}

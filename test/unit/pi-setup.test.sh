@@ -242,8 +242,34 @@ OUT="$(setup "$G" add owner)"
 assert_eq "$(json_get "$G/settings.json" 'len(d["packages"])')" "$(python3 -c 'import json,sys; g=json.load(open(sys.argv[1])); print(sum(len(g["goodies"][n]["packages"]) for n in g["profiles"]["owner"]))' "$GOODIES")" \
   "goodies: the owner profile adds every goodie once, keeping the two already there"
 OUT="$(setup "$G" list)"
-assert_eq "$(printf '%s\n' "$OUT" | awk '$2=="added"' | wc -l | tr -d ' ')" "$(json_get "$GOODIES" 'len(d["goodies"])')" "goodies: list marks every added goodie"
+assert_eq "$(printf '%s\n' "$OUT" | awk '$2=="added"' | wc -l | tr -d ' ')" "$(json_get "$GOODIES" 'len(d["profiles"]["owner"])')" "goodies: list marks every added goodie"
 OUT="$(setup "$G" undo)"
 assert_eq "$([ -e "$G/settings.json" ] && echo left || echo gone)" "gone" "goodies: undo removes all of them"
+
+# --- kit goodies: the kit's own extensions, loaded from the kit checkout -------
+# Goes red when: a kit part is written as anything but one local-package entry with
+# a filter, two kit goodies make two entries (pi would key them as one), a part that
+# install.sh already links is added again (loaded twice), or undo takes out more or
+# less than setup added.
+KITROOT="$(cd "$ROOT" && pwd -P)"
+K="$FIX/kit"; mkdir -p "$K"
+OUT="$(setup "$K" add guard)"
+assert_eq "$(json_get "$K/settings.json" 'd["packages"]')" "[{\"source\": \"$KITROOT\", \"extensions\": [\"extensions/spawn-guard.ts\"]}]" \
+  "kit goodies: add writes the kit checkout as a local package, filtered to the part"
+OUT="$(setup "$K" add accounts guard)"
+assert_eq "$(json_get "$K/settings.json" 'd["packages"]')" "[{\"source\": \"$KITROOT\", \"extensions\": [\"extensions/spawn-guard.ts\", \"extensions/claude-acct.ts\"]}]" \
+  "kit goodies: a second kit goodie joins the same entry, a part already there is not repeated"
+OUT="$(setup "$K" list)"
+assert_eq "$(printf '%s\n' "$OUT" | awk '$1=="guard" || $1=="accounts" {print $1, $2}' | sort | tr '\n' ' ')" "accounts added guard added " "kit goodies: list marks both added"
+python3 -c "import json,sys;p=sys.argv[1];d=json.load(open(p));d['packages'].append('npm:mine@1.0.0');json.dump(d,open(p,'w'))" "$K/settings.json"
+OUT="$(setup "$K" undo)"
+assert_eq "$(json_get "$K/settings.json" 'd["packages"]')" "[\"npm:mine@1.0.0\"]" "kit goodies: undo takes out the parts and the entry it made, and nothing else"
+K2="$FIX/kit2"; mkdir -p "$K2/extensions"; ln -s "$ROOT/extensions/spawn-guard.ts" "$K2/extensions/pi-harness-spawn-guard.ts"
+OUT="$(setup "$K2" add guard accounts)"
+assert_eq "$(json_get "$K2/settings.json" 'd["packages"][0]["extensions"]')" "[\"extensions/claude-acct.ts\"]" \
+  "kit goodies: a part install.sh already links is skipped"
+assert_eq "$(printf '%s\n' "$OUT" | grep -c 'skipped extensions/spawn-guard.ts (guard): install.sh already loads it')" "1" "...and the run says why"
+OUT="$(setup "$K2" doctor)"
+assert_eq "$(printf '%s\n' "$OUT" | grep -c "not scanned: $KITROOT")" "0" "kit goodies: doctor scans the kit's local package entry"
 
 assert_summary

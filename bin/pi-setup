@@ -65,14 +65,15 @@ doctor() {
   out="$(admission_scan "$settings" "$AGENT" "$ROOT/policy/pi-admission-exceptions.tsv")"
   echo "doctor: $settings"
 
-  # Not scanned: sources the scan cannot read (git:, local paths) and packages
-  # pi has not installed yet. Never reported as clean.
+  # Not scanned: sources the scan cannot read (a relative path, for example) and
+  # packages pi has not installed yet. Never reported as clean.
   python3 - "$settings" "$ROOT/lib" <<'PY'
 import json, sys
-sys.path.insert(0, sys.argv[2]); from pispec import source
+sys.path.insert(0, sys.argv[2]); from pispec import source, is_local
 for p in json.load(open(sys.argv[1])).get("packages", []):
     s = source(p)
-    if not s.startswith(("npm:", "git:")): print(f"  not scanned: {s} (only npm and git packages can be scanned)")
+    if not (s.startswith(("npm:", "git:")) or is_local(s)):
+        print(f"  not scanned: {s} (only npm, git and absolute local packages can be scanned)")
 PY
   printf '%s\n' "$out" | awk -F'\t' '$1=="ABSENT" {print "  not scanned: " $2 " (not installed yet; start pi once)"}'
 

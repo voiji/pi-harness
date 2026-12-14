@@ -22,7 +22,15 @@
     "  skill:graphify, docledger:docledger and /mcp listed over RPC; mcp__jcodemunch__menu ran in a bridge turn",
     "  (README, Core set, says when).",
     "  census/ and bench/: scripts run from the kit folder; nothing to install.",
-    "  lanes, dispatch, bd, claude-acct, spawn-guard, cc-hooks: the owner's install.sh only, until ph-w3rs.10."
+    "  lanes, dispatch, bd: they are commands for a hub session, not pi extensions, and they need bd and a",
+    "  lane layout; the owner's install.sh puts them on PATH. cc-hooks: the core set runs Claude Code hooks",
+    "  through pi-code's hooks part, and both together would run each hook twice (pi-setup doctor checks).",
+    "kit: files of this kit's extensions/ that a goodie loads from the kit checkout itself, a local pi package",
+    "(package.json at the kit root lists them). They need no pin: the checkout is the version. pi-setup skips a",
+    "kit part that install.sh already links into the agent dir. guard and accounts: ph-w3rs.10. Bridge trial",
+    "2026-12-14: core set plus subagents, guard and accounts in a fresh agent dir, pi 1.10.0. On claude-bridge a",
+    "spawn with no model was refused with the tiers shown as claude-bridge/<model>, no child started, and cache",
+    "read grew over three turns; on claude-acct/personal two turns recalled a word with cache read; doctor clean."
   ],
   "goodies": {
     "advisor":    { "about": "a second opinion from a stronger model before the model acts (/advisor picks the model)", "packages": ["@moguw/pi-advisor"], "trial": "bridge" },
@@ -36,7 +44,9 @@
     "pretty":     { "about": "highlighted file reads, colored bash output, tree listings", "packages": ["@heyhuynhgiabuu/pi-pretty"], "trial": "bridge" },
     "status":     { "about": "terminal tab status, session recap, usage display", "packages": ["pi-extensions"], "trial": "bridge" },
     "web-guidance": { "about": "current web platform best practices for the model", "packages": ["modern-web-guidance"], "trial": "bridge" },
-    "ponytail":   { "about": "write less code: a terse senior-developer mode", "packages": ["@dietrichgebert/ponytail"], "trial": "bridge" }
+    "ponytail":   { "about": "write less code: a terse senior-developer mode", "packages": ["@dietrichgebert/ponytail"], "trial": "bridge" },
+    "guard":      { "about": "refuses a subagent spawn that names no model or thinking level, and shows the model tiers", "packages": [], "kit": ["extensions/spawn-guard.ts"], "trial": "bridge" },
+    "accounts":   { "about": "claude-acct/<account>/<model>: Claude on one of your ~/.claude-<name> logins, auto to let limitswap pick", "packages": [], "kit": ["extensions/claude-acct.ts"], "trial": "bridge" }
   },
   "ownerOnly": {
     "pi-t3code-sticky-prefix": "keeps the claude-acct account prefix when T3 Code delegates; serves claude-acct only"

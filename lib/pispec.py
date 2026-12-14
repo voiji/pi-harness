@@ -3,8 +3,11 @@
 install.sh, bin/pi-setup, lib/packages.sh, lib/admission.sh and lib/pisetup.py import it, so they
 cannot disagree on what a package's name or pinned version is.
 
-Two kinds of source are understood: npm:<name>@<version> and git:<host>/<path>@<ref>.
+Three kinds of source are understood: npm:<name>@<version>, git:<host>/<path>@<ref>, and an
+absolute directory, which pi loads in place (the kit's own checkout, for its goodies).
 """
+import json
+import os
 
 # A git source that is another build of an npm package. pi-setup treats the two as one
 # package: a user who already has the npm one keeps it. The fork is pi-claude-bridge 0.13.3
@@ -24,12 +27,23 @@ def _git(src):
     return path, (ref or None)
 
 
+def is_local(src):
+    """An absolute directory path: a local package pi loads where it is, without copying."""
+    return isinstance(src, str) and os.path.isabs(src)
+
+
 def split(src):
     """npm:@scope/pkg@1.2.3 -> ("@scope/pkg", "1.2.3"). No version -> (name, None).
     git:github.com/o/repo@ref -> ("repo", "ref"). Another source -> (src, None)."""
     if isinstance(src, str) and src.startswith("git:"):
         path, ref = _git(src)
         return path.rsplit("/", 1)[-1], ref
+    if is_local(src):
+        try:
+            with open(os.path.join(src, "package.json")) as f:
+                return json.load(f).get("name") or os.path.basename(src), None
+        except (OSError, ValueError, AttributeError):
+            return os.path.basename(src.rstrip("/")), None
     if not isinstance(src, str) or not src.startswith("npm:"):
         return src, None
     spec = src[4:]
@@ -44,6 +58,8 @@ def key(entry):
     if isinstance(src, str) and src.startswith("git:"):
         k = "git:" + _git(src)[0]
         return SAME_PACKAGE.get(k, k)
+    if is_local(src):
+        return os.path.realpath(src)  # pi identifies a local package by its resolved path
     name, _ = split(src)
     return "npm:" + name if isinstance(src, str) and src.startswith("npm:") else src
 
@@ -55,3 +71,11 @@ def install_dir(src):
     if isinstance(src, str) and src.startswith("npm:"):
         return "npm/node_modules/" + split(src)[0]
     return None
+
+
+def package_dir(src, agent):
+    """The directory pi loads the package from: under the agent dir, or a local path itself."""
+    if is_local(src):
+        return src
+    rel = install_dir(src)
+    return os.path.join(agent, rel) if rel else None

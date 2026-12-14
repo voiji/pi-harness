@@ -23,6 +23,12 @@ const out: Record<string, string> = {
   nothinking: verdict({ task: "t", model: "claude-acct/auto/claude-opus-5-5" }),
   google: verdict({ task: "t", model: "google/gemini-4-argon", thinking: "low" }),
   retired: verdict({ task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "low" }),
+  bridge: verdict({ task: "t", model: "claude-bridge/claude-haiku-5-5", thinking: "low" }),
+  bridgeBare: verdict({ task: "t", model: "claude-bridge/", thinking: "low" }),
+  bridgeNested: verdict({ task: "t", model: "claude-bridge/x/claude-haiku-5-5", thinking: "low" }),
+  bridgeTable: String((checkSpawn({ task: "t" }, tiers, "claude-bridge") ?? "").includes("  claude-bridge/claude-haiku-5-5  thinking=low")),
+  bridgeTableNoAcct: String(!(checkSpawn({ task: "t" }, tiers, "claude-bridge") ?? "x").includes("claude-acct/auto/")),
+  acctTable: String((checkSpawn({ task: "t" }, tiers, "claude-acct") ?? "").includes("  claude-acct/auto/claude-haiku-5-5  thinking=low")),
   noprovider: verdict({ task: "t", model: "claude-haiku-5-5", thinking: "low" }),
   badlevel: verdict({ task: "t", model: "claude-acct/auto/claude-haiku-5-5", thinking: "ultra" }),
   empty: verdict({ task: "t", model: "", thinking: "" }),
@@ -39,6 +45,7 @@ let handler: ((e: any) => any) | undefined;
 guard({ on: (name, h) => { if (name === "tool_call") handler = h; } });
 out.hookBlocks = String(handler?.({ toolName: "spawn", input: { task: "t" } })?.block === true);
 out.hookPasses = String(handler?.({ toolName: "spawn", input: { task: "t", model: "claude-acct/auto/claude-haiku-5-5", thinking: "low" } }) === undefined);
+out.hookBridgeTable = String((handler?.({ toolName: "spawn", input: { task: "t" } }, { model: { provider: "claude-bridge" } })?.reason ?? "").includes("claude-bridge/claude-opus-5-5"));
 out.hookIgnoresOthers = String(handler?.({ toolName: "bash", input: { command: "ls" } }) === undefined);
 for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
 PROBE
@@ -55,6 +62,13 @@ assert_eq "$(got bare)" "refused" "a spawn with neither model nor thinking is re
 assert_eq "$(got nomodel)" "refused" "a spawn with no model is refused"
 assert_eq "$(got nothinking)" "refused" "a spawn with no thinking level is refused"
 assert_eq "$(got google)" "refused" "a non-Claude model is refused"
+assert_eq "$(got bridge)" "allowed" "a claude-bridge/<model> model is allowed (the core set's provider)"
+assert_eq "$(got bridgeBare)" "refused" "claude-bridge/ with no model is refused"
+assert_eq "$(got bridgeNested)" "refused" "claude-bridge/<x>/<model> is refused: the bridge has no account part"
+assert_eq "$(got bridgeTable)" "true" "a caller on claude-bridge is shown the tiers as claude-bridge/<model>"
+assert_eq "$(got bridgeTableNoAcct)" "true" "...and no claude-acct model it could not reach"
+assert_eq "$(got acctTable)" "true" "a caller on claude-acct is shown the tiers as written"
+assert_eq "$(got hookBridgeTable)" "true" "the hook reads the caller's provider from pi's context"
 assert_eq "$(got retired)" "refused" "a model on the retired claude-sdk provider is refused: the child could not start"
 assert_eq "$(got noprovider)" "refused" "a model with no provider prefix is refused"
 assert_eq "$(got badlevel)" "refused" "an unknown thinking level is refused"

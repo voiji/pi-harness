@@ -232,4 +232,22 @@ assert_eq "$(printf '%s\n' "$GOUT" | awk -F'\t' '$1=="SCANNED" {print $2 " " ($3
 assert_eq "$(viol "$GOUT")" "fake-git set-active-tools fake-git/src/x.ts:1;" \
   "fixture: a git package is scanned from its declared extensions and their .js imports, not its dev files"
 
+# --- a local package: pi loads it in place (the kit's own goodies) ------------
+# Goes red when: the scan skips a local path source, looks for it under the agent
+# dir, or scans files its package.json does not declare.
+LD="$FIX/fake-local"; mkdir -p "$LD/extensions"
+printf '{"name":"fake-local","pi":{"extensions":["./extensions/a.ts"]}}\n' > "$LD/package.json"
+printf 'export default function (pi) { pi.setActiveTools([]); }\n' > "$LD/extensions/a.ts"
+printf 'export default function (pi) { pi.on("context", () => {}); }\n' > "$LD/extensions/undeclared.ts"
+printf '{"packages": ["%s"]}\n' "$LD" > "$FIX/local.json"
+LOUT="$(admission_scan "$FIX/local.json" "$FAGENT" "$FIX/empty.tsv")"
+assert_eq "$(printf '%s\n' "$LOUT" | awk -F'\t' '$1=="SCANNED" {print $2, $3}')" "fake-local local" "fixture: a local package is scanned where it is"
+assert_eq "$(viol "$LOUT")" "fake-local set-active-tools fake-local/extensions/a.ts:1;" \
+  "fixture: a local package is scanned from its declared extensions only"
+# The kit's own goodies pass the rule as they are.
+printf '{"packages": [{"source": "%s", "extensions": ["extensions/spawn-guard.ts", "extensions/claude-acct.ts"]}]}\n' "$ROOT" > "$FIX/kit.json"
+KOUT="$(admission_scan "$FIX/kit.json" "$FAGENT" "$ROOT/policy/pi-admission-exceptions.tsv")"
+assert_eq "$(printf '%s\n' "$KOUT" | awk -F'\t' '$1=="SCANNED" {print $2}')$(printf '%s\n' "$KOUT" | grep -c '^VIOLATION\|^HIT')" "pi-harness-kit0" \
+  "the kit's goodie extensions are scanned and hit no signal"
+
 assert_summary

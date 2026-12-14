@@ -20,7 +20,11 @@ nothing else is left in it. Then it deletes the record.
 
 add takes goodies (policy/goodies.json): each names packages, and the pinned entry of each
 comes from <pins.json> (policy/pi-packages.json), so a pin lives in one place. It then adds
-them exactly as apply does, into the same record.
+them exactly as apply does, into the same record. A goodie may also name "kit" parts: files
+of this kit's own extensions/. They load from one settings.json entry, the kit checkout as a
+local package ({"source": <kit dir>, "extensions": [...]}), and each part is recorded on its
+own, so undo takes out only the parts setup added. A part that install.sh already links into
+<agent dir>/extensions is skipped: pi would load it twice.
 
 Exit codes: 0 done (or nothing to do), 1 an input file or a goodie name cannot be used
 (nothing was written).
@@ -101,6 +105,20 @@ def pinned(pins, pkg):
     return hits[0]
 
 
+def kit_root(goodies_path):
+    """The kit checkout: policy/goodies.json sits one level below it."""
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(goodies_path)), ".."))
+
+
+def linked_by_install(agent, part):
+    """install.sh links extensions/<x>.ts as <agent>/extensions/pi-harness-<x>.ts."""
+    return os.path.lexists(os.path.join(agent, "extensions", "pi-harness-" + os.path.basename(part)))
+
+
+def kit_entry(packages, root):
+    return next((e for e in packages if pispec.key(e) == pispec.key(root)), None)
+
+
 def add(goodies_path, pins_path, agent, names, dry):
     goodies = load_manifest(goodies_path, "the goodies list")
     pins = load_manifest(pins_path, "the pinned package set")
@@ -111,8 +129,15 @@ def add(goodies_path, pins_path, agent, names, dry):
     for g in chosen:
         spec = goodies["goodies"][g]
         manifest["packages"] += [pinned(pins, p) for p in spec.get("packages", [])]
+        for part in spec.get("kit", []):
+            if linked_by_install(agent, part):
+                print(f"skipped {part} ({g}): install.sh already loads it from {os.path.join(agent, 'extensions')}")
+            elif part not in manifest.setdefault("kit", []):
+                manifest["kit"].append(part)
         if spec.get("trial") != "bridge":
             print(f"note: {g} is not trialed on pi-claude-bridge yet (trial: {spec.get('trial')})")
+    if manifest.get("kit"):
+        manifest["kitRoot"] = kit_root(goodies_path)
     return apply_manifest(manifest, agent, dry)
 
 
@@ -123,7 +148,10 @@ def list_goodies(goodies_path, pins_path, agent):
     have = {pispec.key(e) for e in cfg.get("packages", []) if isinstance(cfg.get("packages"), list)}
     for g, spec in goodies.get("goodies", {}).items():
         keys = [pispec.key(pinned(pins, p)) for p in spec.get("packages", [])]
-        mark = "added" if all(k in have for k in keys) else "-"
+        entry = kit_entry(cfg.get("packages", []) if isinstance(cfg.get("packages"), list) else [], kit_root(goodies_path))
+        kit_in = all(linked_by_install(agent, part) or (entry is not None and (
+            not isinstance(entry, dict) or part in entry.get("extensions", [part]))) for part in spec.get("kit", []))
+        mark = "added" if all(k in have for k in keys) and kit_in else "-"
         trial = "" if spec.get("trial") == "bridge" else "  (not trialed on the bridge)"
         print(f"{g:<14} {mark:<6} {spec.get('about', '')}{trial}")
     for name, members in goodies.get("profiles", {}).items():
@@ -193,6 +221,22 @@ def apply_manifest(manifest, agent, dry):
             same.append(pispec.key(want))
         else:
             kept.append(f"kept your {label(mine[0])}; this set pins {label(want)}")
+    if manifest.get("kit"):
+        root, entry = manifest["kitRoot"], kit_entry(packages, manifest["kitRoot"])
+        if entry is None:
+            entry = {"source": root, "extensions": []}
+            packages.append(entry)
+            record["items"].append({"kind": "kit-entry", "source": root})
+        if not isinstance(entry, dict) or "extensions" not in entry:
+            kept.append(f"kept your {label(entry)}: it loads every kit extension its package.json lists")
+        else:
+            for part in manifest["kit"]:
+                if part in entry["extensions"]:
+                    same.append(part)
+                    continue
+                entry["extensions"].append(part)
+                record["items"].append({"kind": "kit-extension", "source": root, "value": part})
+                added.append(f"added kit extension {part} (from {root})")
     cfg["packages"] = packages
 
     wanted = {k: v for k, v in manifest.get("settings", {}).items() if not k.startswith("_")}
@@ -252,6 +296,13 @@ def undo(agent, dry):
                 print(f"removed package {label(v)}")
             else:
                 print(f"left package {pispec.key(v)}: it is gone or you changed it")
+        elif item.get("kind") == "kit-extension":
+            entry = kit_entry(packages if isinstance(packages, list) else [], item["source"])
+            if isinstance(entry, dict) and item["value"] in entry.get("extensions", []):
+                entry["extensions"].remove(item["value"])
+                print(f"removed kit extension {item['value']}")
+            else:
+                print(f"left kit extension {item['value']}: it is gone or you changed it")
         elif item.get("kind") == "setting":
             k = item["key"]
             if k in cfg and cfg[k] == item["value"]:
@@ -259,6 +310,12 @@ def undo(agent, dry):
                 print(f"removed {k}")
             else:
                 print(f"left {k}: it is gone or you changed it")
+    for item in record.get("items", []):
+        if item.get("kind") == "kit-entry" and isinstance(packages, list):
+            entry = kit_entry(packages, item["source"])
+            if isinstance(entry, dict) and not entry.get("extensions"):
+                packages.remove(entry)
+                print(f"removed the kit package entry ({item['source']})")
     files = {}
     for item in record.get("items", []):
         if item.get("kind") != "file-key":
