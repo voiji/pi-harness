@@ -394,6 +394,9 @@ assert_status 3 "$BEADS_DEFERRED_BAD_RC" \
 # take the bridge from the fork with #316 and #317 (test/online/bridge-fork.sh).
 # Same day, + 1 = 20: ph-w3rs.11 (owner set's hooks through pi-code), split from
 # ph-w3rs.9, until the owner's set loads pi-code's hooks part.
+# Same day, + 2 = 22: ph-4d2w.5.1 (focused audit) and ph-4d2w.5.2 (experimenter),
+# parked from the CasperCode imports with a condition each.
+# Same day, - 1 = 21: ph-w3rs.10 closed.
 KIT_PARKED="$(unset PI_HARNESS_BEADS_DIR; bash "$ROOT/bin/parked" 2>&1)"; KIT_RC=$?
 assert_status 0 "$KIT_RC" "the kit's parked board passes its own CONDITION lint"
 assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" "21" \
