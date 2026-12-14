@@ -54,6 +54,22 @@ jcm_event() { # <create|remove> <dir> <name>
 }
 lane_dir() { printf '%s/%s-%s\n' "$PARENT" "$REPO" "${1-}"; }
 
+# IS THIS LANE OURS? repo-gates' scripts/lane.sh puts its worktrees at the same
+# <parent>/<repo>-<lane> path and writes a .lane-env there too, with
+# `export LANE=<name>` like ours. The proof is the account line, which `new`
+# always writes and lane.sh never does. Any account line counts, even a
+# malformed one: that is our lane with a bad pin, not another tool's lane.
+# Removing another tool's lane here would skip its own teardown, so `rm` and
+# `pin` refuse it by name and `list` marks it.
+lane_owned() { # <dir> -> 0 when this kit made the lane
+  [ -f "$1/.lane-env" ] && grep -qE "$PIN_ANY" "$1/.lane-env" 2>/dev/null
+}
+lane_refuse_foreign() { # <name> <dir>
+  lane_owned "$2" && return 0
+  printf 'lane: %s at %s is not managed here (its .lane-env has no LANE_ACCOUNT line); use the tool that made it\n' "$1" "$2" >&2
+  exit 1
+}
+
 cmd_new() { # <name> <account> [base]
   local name="${1-}" acct="${2-}" base="${3-HEAD}" dir
   [ -n "$name" ] && [ -n "$acct" ] || { echo "usage: lane new <name> <account> [base]" >&2; exit 1; }
@@ -114,13 +130,14 @@ ENV
 }
 
 cmd_list() {
-  local d name
+  local d name acct
   for d in "$PARENT/$REPO"-*; do
     [ -d "$d/.git" ] || [ -f "$d/.git" ] || continue
     name="${d##*/"$REPO"-}"
+    if lane_owned "$d"; then acct="$(lane_pin_parse "$d/.lane-env" 2>/dev/null)"
+    else acct='(not managed here)'; fi
     printf '%-14s %-50s %-16s %s\n' "$name" "$d" \
-      "$(git -C "$d" branch --show-current 2>/dev/null)" \
-      "$(lane_pin_parse "$d/.lane-env" 2>/dev/null)"
+      "$(git -C "$d" branch --show-current 2>/dev/null)" "$acct"
   done
 }
 
@@ -161,6 +178,7 @@ lane_files() { # <name> <project-issue>
 cmd_rm() { # <name> [project-issue]
   local name="${1-}" pi="${2-}" dir; dir="$(lane_dir "$name")"
   [ -d "$dir" ] || { echo "lane: no such lane: $name" >&2; exit 1; }
+  lane_refuse_foreign "$name" "$dir"
   # .lane-env is in info/exclude, so it does not count as dirt.
   if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
     echo "lane: $name is dirty; refusing to remove" >&2
@@ -280,6 +298,7 @@ cmd_size() { # <name> <issue>
 cmd_pin() { # <name> <account>
   local name="${1-}" acct="${2-}" dir; dir="$(lane_dir "$name")"
   [ -f "$dir/.lane-env" ] || { echo "lane: no such lane: $name" >&2; exit 1; }
+  lane_refuse_foreign "$name" "$dir"
   # Same dead-code trim as cmd_new: acct_dir already requires the directory
   # to exist, so a second [ -d ... ] here can never fire (review finding 4).
   acct_dir "$acct" >/dev/null 2>&1 \

@@ -232,6 +232,18 @@ executable it is run from the repo root as
 with the lane's brief, report, audit task and audit. Each repo archives in
 its own layout; the kit never moves or deletes a lane file itself.
 
+**In a repository that has repo-gates' `scripts/lane.sh`,** remove your
+lanes with `bin/lane rm` only, never with `lane.sh rm` or `lane.sh prune`.
+Both tools put worktrees at `<parent>/<repo>-<lane>`, but `lane.sh` skips
+this kit's `.pi/lane-done.sh` hook and leaves the lane's state in `bd`. The
+repository's process section says to prune after a merge: for a lane you
+made, that step is `bin/lane rm`. The two tools also leave each other's
+lanes alone: `bin/lane` acts only on a worktree whose `.lane-env` has a
+`LANE_ACCOUNT` line, lists any other as "not managed here", and `rm` and
+`pin` refuse it by name. A lane gets its own `node_modules` and its own port
+from the repository's `.pi/lane-setup.sh`, which `bin/lane new` runs in the
+new worktree.
+
 - **Pass the project issue when a lane had fix rounds.** Fix rounds are
   separate molecules sharing one worktree, so their files are found
   through the `project_issue` you stamped on each build step, not by the
