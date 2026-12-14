@@ -31,17 +31,17 @@ both is refused. Use the cheapest row that fits:
 
 | The child's task | `model` | `thinking` |
 |---|---|---|
-| lookup, search, summarise, or a fully specified edit in one file | `claude-sdk/claude-haiku-5-5` | `low` |
-| ordinary implementation across a few files, tests, a bug with a known cause | `claude-sdk/claude-sonnet-5-5` | `medium` |
-| reviewing or auditing a diff, debugging when the cause is unknown | `claude-sdk/claude-sonnet-5-5` | `high` |
-| design, cross-cutting change, a hard root cause, or work that failed on the rows above | `claude-sdk/claude-opus-5-5` | `high` |
-| only after Opus failed at it, or the owner asked | `claude-sdk/claude-fable-5-2` | `high` |
+| lookup, search, summarise, or a fully specified edit in one file | `claude-acct/auto/claude-haiku-5-5` | `low` |
+| ordinary implementation across a few files, tests, a bug with a known cause | `claude-acct/auto/claude-sonnet-5-5` | `medium` |
+| reviewing or auditing a diff, debugging when the cause is unknown | `claude-acct/auto/claude-sonnet-5-5` | `high` |
+| design, cross-cutting change, a hard root cause, or work that failed on the rows above | `claude-acct/auto/claude-opus-5-5` | `high` |
+| only after Opus failed at it, or the owner asked | `claude-acct/auto/claude-fable-5-2` | `high` |
 
 - Split work so most children land on the first two rows; one hard part
   does not put the whole job on Opus.
 - Move up a row only after a child failed on the row below, and say so in
   its task. Do not redo a failed child's work yourself on your own model.
-- Only `claude-sdk/` models. Never `fast`.
+- Only `claude-acct/` models: `auto` lets the account be picked for you. Never `fast`.
 - A lane's model and thinking come from `bin/dispatch`; pass them verbatim.
   When you write a brief and judge its tier's row wrong for the lane,
   override it there (`Model:`, `Thinking:`, `Model reason:`), never in the

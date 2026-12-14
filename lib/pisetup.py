@@ -33,11 +33,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pispec  # noqa: E402
 
 RECORD = "pi-harness-setup.json"
+PROG = "pi-setup"  # the command named in error messages; install.sh sets "install"
 PAIRS = [("defaultProvider", "defaultModel")]
 
 
 def fail(msg):
-    print(f"pi-setup: {msg} Nothing was changed.", file=sys.stderr)
+    print(f"{PROG}: {msg} Nothing was changed.", file=sys.stderr)
     sys.exit(1)
 
 
@@ -130,6 +131,41 @@ def list_goodies(goodies_path, pins_path, agent):
     return 0
 
 
+def fill_files(manifest, agent, added, kept):
+    """Fill the dotted keys under manifest["files"] that each agent-dir JSON file lacks.
+
+    Returns ({file name: new content} for the files to write, the record items). Appends
+    one line per change to `added` and per different user value to `kept`. Writes nothing.
+    """
+    file_writes, items = {}, []
+    for fname, keys in manifest.get("files", {}).items():
+        if fname.startswith("_"):
+            continue
+        fpath = os.path.join(agent, fname)
+        data = load_object(fpath, fname)
+        fcreated = data is None
+        data = {} if fcreated else data
+        for dotted, v in keys.items():
+            node, parts, made = data, dotted.split("."), []
+            for i, part in enumerate(parts[:-1]):
+                if part not in node:
+                    node[part] = {}
+                    made.append(".".join(parts[: i + 1]))
+                if not isinstance(node[part], dict):
+                    fail(f"{fpath} has a {'.'.join(parts[: i + 1])} value that is not an object; fix it, then re-run.")
+                node = node[part]
+            if parts[-1] in node:
+                if node[parts[-1]] != v:
+                    kept.append(f"kept your {fname} {dotted} = {json.dumps(node[parts[-1]])}")
+                continue
+            node[parts[-1]] = v
+            items.append({"kind": "file-key", "file": fname, "key": dotted, "value": v,
+                          "createdParents": made, "fileCreated": fcreated and fname not in file_writes})
+            added.append(f"set {dotted} = {json.dumps(v)} in {fname}")
+            file_writes[fname] = data
+    return file_writes, items
+
+
 def apply_manifest(manifest, agent, dry):
     settings_path = os.path.join(agent, "settings.json")
     record_path = os.path.join(agent, RECORD)
@@ -171,32 +207,8 @@ def apply_manifest(manifest, agent, dry):
         record["items"].append({"kind": "setting", "key": k, "value": v})
         added.append(f"set {k} = {json.dumps(v)}")
 
-    file_writes = {}
-    for fname, keys in manifest.get("files", {}).items():
-        if fname.startswith("_"):
-            continue
-        fpath = os.path.join(agent, fname)
-        data = load_object(fpath, fname)
-        fcreated = data is None
-        data = {} if fcreated else data
-        for dotted, v in keys.items():
-            node, parts, made = data, dotted.split("."), []
-            for i, part in enumerate(parts[:-1]):
-                if part not in node:
-                    node[part] = {}
-                    made.append(".".join(parts[: i + 1]))
-                if not isinstance(node[part], dict):
-                    fail(f"{fpath} has a {'.'.join(parts[: i + 1])} value that is not an object; fix it, then re-run.")
-                node = node[part]
-            if parts[-1] in node:
-                if node[parts[-1]] != v:
-                    kept.append(f"kept your {fname} {dotted} = {json.dumps(node[parts[-1]])}")
-                continue
-            node[parts[-1]] = v
-            record["items"].append({"kind": "file-key", "file": fname, "key": dotted, "value": v,
-                                    "createdParents": made, "fileCreated": fcreated and fname not in file_writes})
-            added.append(f"set {dotted} = {json.dumps(v)} in {fname}")
-            file_writes[fname] = data
+    file_writes, items = fill_files(manifest, agent, added, kept)
+    record["items"].extend(items)
 
     for line in added + kept:
         print(line)

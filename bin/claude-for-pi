@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Stands between pi-claude-subscription and the real claude. Because it
-# exec()s, it keeps its own PID and is the attach point for measurement.
+# Decides which Claude account a request runs on. With --print-dir it prints
+# the decision for extensions/claude-acct.ts and starts nothing. Without it, it
+# stands between its caller and the real claude: because it exec()s, it keeps
+# its own PID and is the attach point for measurement.
 #
 # It does NOT run `claude auth status`: measured 265-411 ms, and the
 # extension respawns claude on drop/sweep/evict, so that cost would be paid
@@ -42,9 +44,9 @@ if [ "${1:-}" = "--print-dir" ]; then
   done
 fi
 
-# A claude-acct/<name>/<model> model on pi-claude-subscription starts this shim
-# through a link named claude-for-pi@<name>. The link's own name, not the
-# resolved file's, fixes the account: only a lane pin can contradict it.
+# A link named claude-for-pi@<name> fixes the account, as --account does. The
+# link's own name, not the resolved file's, names it: only a lane pin can
+# contradict it.
 case "${BASH_SOURCE[0]##*/}" in claude-for-pi@?*) FIXED="${BASH_SOURCE[0]##*/claude-for-pi@}" ;; esac
 if [ -n "$FIXED" ]; then RESOLVE=(resolve_fixed_account "$PWD" "$FIXED"); else RESOLVE=(resolve_account "$PWD"); fi
 

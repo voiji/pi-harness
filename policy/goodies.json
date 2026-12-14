@@ -13,9 +13,9 @@
     "(advisor.json modelKey claude-bridge/claude-sonnet-5-5: the advisor tool answered; 99.7-99.9% after it).",
     "memory: the bridge's Claude Code child runs with autoMemoryEnabled false by default, so @cc-mem/pi is the only",
     "auto-memory loader; with provider.autoMemoryEnabled true in claude-bridge.json it would load twice.",
-    "profiles.owner is the owner's set: its goodies, ownerOnly and the core packages it shares (pi-code) together",
-    "equal policy/pi-packages.json (test/unit/pi-setup.test.sh checks it). ownerOnly packages serve the owner's own",
-    "transport and accounts.",
+    "profiles.owner is the owner's set: its goodies, ownerOnly and the core packages it shares (pi-code, pi-claude-bridge) together",
+    "equal policy/pi-packages.json (test/unit/pi-setup.test.sh checks it). ownerOnly packages serve the owner's",
+    "claude-acct accounts.",
     "Not goodies, with the reason (ticket ph-w3rs.5):",
     "  jCodeMunch, docledger, graphify and other Claude Code MCP servers, skills and plugin skills: the core set",
     "  already loads them from the user's Claude Code config (pi-code mcp and skills parts). Measured 2026-12-11:",
@@ -39,7 +39,6 @@
     "ponytail":   { "about": "write less code: a terse senior-developer mode", "packages": ["@dietrichgebert/ponytail"], "trial": "bridge" }
   },
   "ownerOnly": {
-    "pi-claude-subscription": "the owner's transport until ph-w3rs.8; the core set uses pi-claude-bridge",
     "pi-t3code-sticky-prefix": "keeps the claude-acct account prefix when T3 Code delegates; serves claude-acct only"
   },
   "profiles": {

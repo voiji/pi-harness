@@ -195,6 +195,16 @@ printf '{"provider": {"disableAllHooks": true}}\n' > "$HK/claude-bridge.json"; h
 OUT="$(setup "$HK" doctor)"; rc=$?
 assert_status 1 "$rc" "doctor hooks: the child's hooks off with no hooks part exits 1"
 assert_eq "$(printf '%s' "$OUT" | grep -c 'your hooks never run')" "1" "doctor hooks: says they never run"
+# Goes red when: the owner set (hooks through the kit's extensions/cc-hooks.ts, not
+# pi-code) reads as "hooks never run", or that runner with the child's hooks on passes.
+mkdir -p "$HK/extensions"; touch "$HK/extensions/pi-harness-cc-hooks.ts"
+OUT="$(setup "$HK" doctor)"; rc=$?
+assert_status 0 "$rc" "doctor hooks: the kit's hook bridge with the child's hooks off exits 0"
+assert_eq "$(printf '%s' "$OUT" | grep -c '^  hooks: run by extensions/cc-hooks.ts$')" "1" "doctor hooks: says the kit's bridge runs them"
+rm "$HK/claude-bridge.json"
+OUT="$(setup "$HK" doctor)"; rc=$?
+assert_status 1 "$rc" "doctor hooks: the kit's hook bridge with the child's hooks on exits 1"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'extensions/cc-hooks.ts and the bridge both run')" "1" "doctor hooks: says they run twice"
 
 OUT="$(setup "$FIX/nowhere" doctor)"; rc=$?
 assert_status 2 "$rc" "doctor: a missing settings.json exits 2"

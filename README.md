@@ -22,7 +22,7 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
 - **Accounts** — account resolution and switching (`bin/pi-acct`), the `claude` shim
   (`bin/claude-for-pi`), environment hygiene, jCodeMunch MCP and the graphify skill.
   `install.sh` sets it up and gives pi a Claude startup model
-  (`PI_HARNESS_DEFAULT_MODEL`, default `claude-sdk/claude-opus-5-5`) where settings
+  (`PI_HARNESS_DEFAULT_MODEL`, default `claude-acct/auto/claude-opus-5-5`) where settings
   have none. The `claude-acct` provider (`extensions/claude-acct.ts`) offers the same
   models on a named account: `claude-acct/<account>/<model>`, for example
   `claude-acct/work/claude-opus-5-5`. A session, a `spawn` child or a T3 delegation

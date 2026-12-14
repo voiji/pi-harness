@@ -8,9 +8,9 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 . "$ROOT/lib/brief.sh"; . "$ROOT/lib/dispatch.sh"
 
-assert_eq "$(dispatch_model_for_tier mechanical)" "claude-sdk/claude-haiku-5-5" "mechanical -> haiku"
-assert_eq "$(dispatch_model_for_tier feature)"    "claude-sdk/claude-sonnet-5-5" "feature -> sonnet"
-assert_eq "$(dispatch_model_for_tier deep)"       "claude-sdk/claude-opus-5-5" "deep -> opus"
+assert_eq "$(dispatch_model_for_tier mechanical)" "claude-acct/auto/claude-haiku-5-5" "mechanical -> haiku"
+assert_eq "$(dispatch_model_for_tier feature)"    "claude-acct/auto/claude-sonnet-5-5" "feature -> sonnet"
+assert_eq "$(dispatch_model_for_tier deep)"       "claude-acct/auto/claude-opus-5-5" "deep -> opus"
 # A model without a thinking level is half a routing decision: the child
 # would reason at whatever its startup default is. Goes red when a lane tier
 # loses its level, or all tiers collapse onto one level.
@@ -66,12 +66,12 @@ assert_eq "$ROWS" "5" "the routing table has five rows (so the loop above ran)"
 # and "deterministic" pass trivially (empty equals empty).
 dispatch_test_is_known_model() { # <value> -> 0 if one of the two known models
   local v="${1-}" k
-  for k in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5 claude-sdk/claude-opus-5-5; do
+  for k in claude-acct/auto/claude-haiku-5-5 claude-acct/auto/claude-sonnet-5-5 claude-acct/auto/claude-opus-5-5; do
     [ "$v" = "$k" ] && return 0
   done
   return 1
 }
-for m in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5 claude-sdk/claude-opus-5-5; do
+for m in claude-acct/auto/claude-haiku-5-5 claude-acct/auto/claude-sonnet-5-5 claude-acct/auto/claude-opus-5-5; do
   first="$(dispatch_audit_model "$m")"
   second="$(dispatch_audit_model "$m")"
 
@@ -81,7 +81,7 @@ for m in claude-sdk/claude-haiku-5-5 claude-sdk/claude-sonnet-5-5 claude-sdk/cla
   [ -n "$first" ] && [ "$first" = "$second" ]
   assert_status 0 $? "audit model is deterministic for $m"
 
-  [ -n "$first" ] && [ "$first" != "claude-sdk/claude-haiku-5-5" ]
+  [ -n "$first" ] && [ "$first" != "claude-acct/auto/claude-haiku-5-5" ]
   assert_status 0 $? "the auditor's model is never the cheapest one ($m)"
 
   dispatch_test_is_known_model "$first"
@@ -113,7 +113,7 @@ assert_eq "$(awk 'END{print NR}' <<<"$ARGS")" "1" \
 assert_eq "$(awk -F'\t' 'NR==1{print NF}' <<<"$ARGS")" "5" \
   "spawn args line has exactly five tab-separated fields"
 assert_eq "$(cut -f1 <<<"$ARGS")" "auth" "spawn args carry the lane name"
-assert_eq "$(cut -f2 <<<"$ARGS")" "claude-sdk/claude-sonnet-5-5" "spawn args carry the tiered model"
+assert_eq "$(cut -f2 <<<"$ARGS")" "claude-acct/auto/claude-sonnet-5-5" "spawn args carry the tiered model"
 assert_eq "$(cut -f3 <<<"$ARGS")" "medium" "spawn args carry the tier's thinking level"
 assert_eq "$(cut -f4 <<<"$ARGS")" "$FIX/proj-auth" "spawn args carry the lane cwd"
 assert_eq "$(cut -f5 <<<"$ARGS" | grep -c 'auth.brief.md')" "1" \
@@ -177,27 +177,27 @@ dispatch_spawn_args "$FIX/deep.brief.md" "$FIX/proj-auth" "$ISSUE" >/dev/null 2>
 assert_status 2 $? "a deep brief whose Tier reason is still a placeholder produces no spawn args"
 sed -i.bak 's/^- Tier reason:.*/- Tier reason: failed twice on feature; the parser and the session store change together/' "$FIX/deep.brief.md"
 DEEP_ARGS="$(dispatch_spawn_args "$FIX/deep.brief.md" "$FIX/proj-auth" "$ISSUE")"
-assert_eq "$(cut -f2,3 <<<"$DEEP_ARGS" | tr '\t' ' ')" "claude-sdk/claude-opus-5-5 high" \
+assert_eq "$(cut -f2,3 <<<"$DEEP_ARGS" | tr '\t' ' ')" "claude-acct/auto/claude-opus-5-5 high" \
   "a deep brief WITH a reason dispatches on opus at high"
 
 # --- the override: the planner may out-vote the table, with a reason ---
 # Goes red when Model/Thinking in a brief are ignored, when half an override
 # or a reasonless one dispatches, or when an override escapes the provider,
 # the level list, or the tracer refusal.
-assert_eq "$(dispatch_route "$brief" | tr '\t' ' ')" "claude-sdk/claude-sonnet-5-5 medium tier:feature" \
+assert_eq "$(dispatch_route "$brief" | tr '\t' ' ')" "claude-acct/auto/claude-sonnet-5-5 medium tier:feature" \
   "a brief with no override routes by its tier, and says so"
 ov="$FIX/ov.brief.md"
-{ cat "$brief"; printf '%s\n' '- Model: claude-sdk/claude-haiku-5-5' '- Thinking: medium'; } > "$ov"
+{ cat "$brief"; printf '%s\n' '- Model: claude-acct/auto/claude-haiku-5-5' '- Thinking: medium'; } > "$ov"
 dispatch_route "$ov" >/dev/null 2>&1
 assert_status 2 $? "an override with no Model reason is refused"
 printf '%s\n' '- Model reason: <why>' >> "$ov"
 dispatch_route "$ov" >/dev/null 2>&1
 assert_status 2 $? "an override whose Model reason is still a placeholder is refused"
 sed -i.bak 's/^- Model reason:.*/- Model reason: one-file rename, but needs care with the regex/' "$ov"
-assert_eq "$(dispatch_route "$ov" | tr '\t' ' ')" "claude-sdk/claude-haiku-5-5 medium override:feature" \
+assert_eq "$(dispatch_route "$ov" | tr '\t' ' ')" "claude-acct/auto/claude-haiku-5-5 medium override:feature" \
   "a reasoned override wins over the tier and records the tier it replaced"
 assert_eq "$(dispatch_spawn_args "$ov" "$FIX/proj-auth" "$ISSUE" | cut -f2,3 | tr '\t' ' ')" \
-  "claude-sdk/claude-haiku-5-5 medium" "spawn args carry the override, not the tier's row"
+  "claude-acct/auto/claude-haiku-5-5 medium" "spawn args carry the override, not the tier's row"
 for bad in 's/^- Thinking:.*//' 's/^- Model:.*//' 's|^- Model:.*|- Model: google/gemini-4-argon|' \
            's/^- Thinking:.*/- Thinking: ultra/' 's/^- Tier:.*/- Tier: tracer/'; do
   sed "$bad" "$ov" > "$FIX/ovbad.brief.md"
@@ -283,7 +283,7 @@ assert_eq "$(beads_round "$DI")" "1" "dispatch stamped round=1"
 assert_eq "$(beads_hub show "$DI" --json 2>/dev/null | python3 -c '
 import json,sys
 d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
-print(sum(1 for l in (r.get("notes") or "").splitlines() if l == "DISPATCH round=1 model=claude-sdk/claude-haiku-5-5 thinking=low via=tier:mechanical"))')" "1" \
+print(sum(1 for l in (r.get("notes") or "").splitlines() if l == "DISPATCH round=1 model=claude-acct/auto/claude-haiku-5-5 thinking=low via=tier:mechanical"))')" "1" \
   "dispatch noted the round's route on the issue"
 assert_eq "$(beads_red_notes "$DI")" "0" "the route note is not counted as a RED"
 
@@ -307,7 +307,7 @@ assert_eq "$(printf '%s' "$OUT" | grep -c 'heartbeat')" "0" \
 OUT2="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
         bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$DI" 2>&1)"; D_RC2=$?
 assert_status 2 "$D_RC2" "dispatch REFUSES a step that is already claimed"
-assert_eq "$(printf '%s' "$OUT2" | grep -c 'mechanical\|claude-sdk')" "0" \
+assert_eq "$(printf '%s' "$OUT2" | grep -c 'mechanical\|claude-acct')" "0" \
   "a refused dispatch prints no spawn args at all"
 assert_eq "$(printf '%s' "$OUT2" | grep -c 'not open')" "1" \
   "the refusal names WHY: the step is not open (not merely that some claim command failed)"
@@ -335,7 +335,7 @@ OI="$(beads_hub q "order check")"
 ORD_OUT="$(PATH="$ORDBIN:$PATH" PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
   bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$OI" 2>&1)"; ORD_RC=$?
 assert_status 2 "$ORD_RC" "dispatch exits 2 when the claim command itself fails on an open step"
-assert_eq "$(printf '%s' "$ORD_OUT" | grep -c 'mechanical\|claude-sdk')" "0" \
+assert_eq "$(printf '%s' "$ORD_OUT" | grep -c 'mechanical\|claude-acct')" "0" \
   "a failed claim prints NO spawn args -- the claim runs BEFORE the print, not after"
 assert_eq "$(beads_issue_status "$OI")" "open" \
   "a failed claim leaves the step open, not phantom-claimed"
@@ -416,7 +416,7 @@ CAPOK_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
   bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$CAPOK" 2>&1)"; CAPOK_RC=$?
 assert_status 0 "$CAPOK_RC" \
   "a step whose derived round lands AT the cap (4 RED notes -> round 5) still dispatches"
-assert_eq "$(printf '%s' "$CAPOK_OUT" | grep -c 'mechanical\|claude-sdk')" "1" \
+assert_eq "$(printf '%s' "$CAPOK_OUT" | grep -c 'mechanical\|claude-acct')" "1" \
   "...and prints real spawn args, not a refusal"
 assert_eq "$(beads_issue_status "$CAPOK")" "in_progress" \
   "...and the step really is claimed"
@@ -430,7 +430,7 @@ CAPOVER_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
   bash "$ROOT/bin/dispatch" "$D_BRIEF" "$FIX" "$CAPOVER" 2>&1)"; CAPOVER_RC=$?
 assert_status 2 "$CAPOVER_RC" \
   "a step one ROUND past the cap (5 RED notes -> round 6) is REFUSED, not dispatched"
-assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'mechanical\|claude-sdk')" "0" \
+assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'mechanical\|claude-acct')" "0" \
   "...prints no spawn args"
 assert_eq "$(beads_issue_status "$CAPOVER")" "open" \
   "...and the step is left UNCLAIMED, not phantom-claimed"
@@ -443,14 +443,14 @@ assert_eq "$(printf '%s' "$CAPOVER_OUT" | grep -c 'round 6 of 5')" "1" \
 RT="$(beads_hub q "route me")"
 RT_BRIEF="$FIX/rt.brief.md"
 { sed "s/^- Issue:.*/- Issue: $RT/" "$D_BRIEF"
-  printf '%s\n' '- Model: claude-sdk/route-probe' '- Thinking: minimal' '- Model reason: probing the record'
+  printf '%s\n' '- Model: claude-acct/auto/route-probe' '- Thinking: minimal' '- Model reason: probing the record'
 } > "$RT_BRIEF"
 for v in RED GREEN; do
   bash "$ROOT/bin/dispatch" "$RT_BRIEF" "$FIX" "$RT" >/dev/null 2>&1
   bash "$ROOT/bin/verdict" rt "$RT" "$v" "1 of 2" >/dev/null 2>&1
 done
 assert_eq "$(bash "$ROOT/bin/lanes" routes | grep -F 'route-probe')" \
-  "$(printf 'override:mechanical\tclaude-sdk/route-probe\tminimal\t1\t1\t0\t0')" \
+  "$(printf 'override:mechanical\tclaude-acct/auto/route-probe\tminimal\t1\t1\t0\t0')" \
   "lanes routes scores the override: one round GREEN, one RED, none pending"
 assert_eq "$(bash "$ROOT/bin/lanes" routes | awk -F'\t' '$1=="tier:mechanical" && $4+$5+$6+$7>0' | grep -c .)" "1" \
   "...and the table-routed dispatches above are tallied on their own row"

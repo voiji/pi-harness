@@ -151,7 +151,7 @@ run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.tes
 run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh" 4
 run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh" 80
 # Goes red when: the spawn guard lets through a spawn with no model, no
-# thinking level, or a non-claude-sdk model -- or refuses a well-formed one.
+# thinking level, or a model off claude-acct/<account>/ -- or refuses a well-formed one.
 run_unit "     spawn guard"                          "$ROOT/test/unit/spawn-guard.test.sh" 1
 # Goes red when: the Claude Code hook bridge stops blocking on exit 2 / deny,
 # stops appending additionalContext, mis-maps a tool, or fails closed on a hook bug.
@@ -340,17 +340,12 @@ else
     "7 projectsDirectory resolves identically (shared-store invariant, spec fact 4): ${PROJ_ACCTS[0]}=$p1 -> $r1 | ${PROJ_ACCTS[1]}=$p2 -> $r2"
 fi
 
-# Check 8's account loop in the original template never varied by account
-# ($a was unused inside the command) so it could not go red for a wrong
-# account -- a vacuous repeat, not three checks. It is also moot here:
-# claude-sdk.json's pathToClaudeCodeExecutable is not pointed at
-# bin/claude-for-pi on this machine (install.sh has not been run, per the
-# constraint against running it against the real ~/.pi), so pi never
-# dispatches through our shim regardless of which account is "selected".
-# One honestly-labeled call against whatever pi resolves today exercises
-# the live path without claiming to test per-account routing it cannot
-# reach. HR_BEFORE is captured right before this call so check 9 can look
-# only at rows this call could plausibly have produced.
+# One live call on claude-acct/auto: extensions/claude-acct.ts asks
+# claude-for-pi --print-dir for the account and runs the request on the
+# bridge with that account's folder. It does not test per-account routing:
+# test/unit/print-dir.test.sh and claude-acct.test.sh hold that. HR_BEFORE is
+# captured right before this call so check 9 can look only at rows this call
+# could plausibly have produced.
 HR_OK=0; HR_BEFORE=0
 if pgrep -f 'headroom.*proxy' >/dev/null 2>&1 && [ -r "$HRLOG" ]; then
   HR_OK=1; HR_BEFORE="$(wc -l < "$HRLOG")"
@@ -361,7 +356,7 @@ LIVE_CALL_OK=0
 # SMOKEOK -- wrong binary, broken auth, no resolvable account, or an
 # output format change. A command that silently produces no output
 # yields out="" here, which still fails this comparison, never passes.
-out="$(cd "$ROOT" && PI_ACCOUNT_UNUSED=1 pi -p --no-session --model "claude-sdk/$SENTINEL" \
+out="$(cd "$ROOT" && PI_ACCOUNT_UNUSED=1 pi -p --no-session --model "claude-acct/auto/$SENTINEL" \
       "Reply with exactly SMOKEOK and nothing else." </dev/null 2>&1 | tail -1)"  # pi -p waits for stdin EOF
 assert_eq "$out" "SMOKEOK" "8 live call returns the expected text"
 [ "$out" = "SMOKEOK" ] && LIVE_CALL_OK=1

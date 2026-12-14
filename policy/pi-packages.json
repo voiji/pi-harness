@@ -11,12 +11,16 @@
     "including the context hooks of pi-actors, pi-lens and pi-goal-x, which predate the rule.",
     "pi-t3code-sticky-prefix (added 2026-12-10) keeps the account part of a claude-acct/<account>/<model> parent",
     "model when T3 delegates. Its trial: no scan hit, route live from turn 2, cache-read share 99.2% with and without it.",
-    "A version bump needs a trial: pi-claude-subscription above all, because install.sh patches its",
-    "src/provider.ts by exact text.",
+    "The transport is pi-claude-bridge from the owner's fork (branch pi-harness), pinned by commit. It replaced",
+    "pi-claude-subscription on 2026-12-14 (ph-w3rs.8): extensions/claude-acct.ts serves claude-acct/<account>/<model>",
+    "on it, and claude-acct/auto/<model> lets limitswap pick the account. A version bump needs a trial, the bridge",
+    "above all. \"retired\" lists packages install.sh removes from settings.json. \"moved\" renames model prefixes",
+    "in the startup model and the advisor model. \"files\" fills keys in other agent-dir files, as pi-setup does:",
+    "Claude Code hooks run through extensions/cc-hooks.ts, so the bridge's Claude Code child must not run them again.",
     "Record: pi-cc-patterns docs/research/2026-12-07-strategy.md and the 2026-12-10 post."
   ],
   "packages": [
-    "npm:pi-claude-subscription@0.2.4",
+    "git:github.com/voiji/pi-claude-bridge@a1fdc98163f679b6371630c6c8a835a46805e93d",
     "npm:pi-actors@0.2.10",
     {
       "source": "npm:pi-extensions@0.1.77",
@@ -48,12 +52,17 @@
     "npm:pi-background@0.4.11",
     "npm:pi-t3code-sticky-prefix@0.1.2"
   ],
+  "retired": ["npm:pi-claude-subscription"],
+  "moved": { "claude-sdk/": "claude-acct/auto/" },
+  "files": {
+    "claude-bridge.json": { "provider.disableAllHooks": true }
+  },
   "settings": {
     "notices": { "cacheMisses": true }
   },
   "advisor": {
     "_comment": "Written to ~/.config/rpiv-advisor/advisor.json (or $XDG_CONFIG_HOME) only when that file has no modelKey: an owner's /advisor choice is never overwritten.",
-    "modelKey": "claude-sdk/claude-fable-5-1",
+    "modelKey": "claude-acct/auto/claude-fable-5-1",
     "effort": "high"
   }
 }

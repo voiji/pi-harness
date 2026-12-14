@@ -15,15 +15,16 @@ const tiers = loadTiers();
 const verdict = (i: object) => (checkSpawn(i, tiers) === undefined ? "allowed" : "refused");
 const out: Record<string, string> = {
   tiers: String(tiers.length),
-  good: verdict({ task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "low" }),
-  suffix: verdict({ task: "t", model: "claude-sdk/claude-sonnet-5-5:high" }),
+  good: verdict({ task: "t", model: "claude-acct/auto/claude-haiku-5-5", thinking: "low" }),
+  suffix: verdict({ task: "t", model: "claude-acct/auto/claude-sonnet-5-5:high" }),
   resume: verdict({ task: "t", resume: "abc123" }),
   bare: verdict({ task: "t" }),
   nomodel: verdict({ task: "t", thinking: "high" }),
-  nothinking: verdict({ task: "t", model: "claude-sdk/claude-opus-5-5" }),
+  nothinking: verdict({ task: "t", model: "claude-acct/auto/claude-opus-5-5" }),
   google: verdict({ task: "t", model: "google/gemini-4-argon", thinking: "low" }),
+  retired: verdict({ task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "low" }),
   noprovider: verdict({ task: "t", model: "claude-haiku-5-5", thinking: "low" }),
-  badlevel: verdict({ task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "ultra" }),
+  badlevel: verdict({ task: "t", model: "claude-acct/auto/claude-haiku-5-5", thinking: "ultra" }),
   empty: verdict({ task: "t", model: "", thinking: "" }),
   acct: verdict({ task: "t", model: "claude-acct/work/claude-haiku-5-5", thinking: "low" }),
   acctSuffix: verdict({ task: "t", model: "claude-acct/personal/claude-sonnet-5-5:high" }),
@@ -31,13 +32,13 @@ const out: Record<string, string> = {
   acctNoModel: verdict({ task: "t", model: "claude-acct/work/", thinking: "low" }),
   acctNoAccount: verdict({ task: "t", model: "claude-acct//claude-haiku-5-5", thinking: "low" }),
   acctNamedInRefusal: String((checkSpawn({ task: "t", model: "google/x", thinking: "low" }, tiers) ?? "").includes("claude-acct/<account>/")),
-  reasonNamesTable: String((checkSpawn({ task: "t" }, tiers) ?? "").includes("claude-sdk/claude-haiku-5-5  thinking=low")),
+  reasonNamesTable: String((checkSpawn({ task: "t" }, tiers) ?? "").includes("claude-acct/auto/claude-haiku-5-5  thinking=low")),
 };
 // The handler as pi sees it: registered on tool_call, blocks spawn only.
 let handler: ((e: any) => any) | undefined;
 guard({ on: (name, h) => { if (name === "tool_call") handler = h; } });
 out.hookBlocks = String(handler?.({ toolName: "spawn", input: { task: "t" } })?.block === true);
-out.hookPasses = String(handler?.({ toolName: "spawn", input: { task: "t", model: "claude-sdk/claude-haiku-5-5", thinking: "low" } }) === undefined);
+out.hookPasses = String(handler?.({ toolName: "spawn", input: { task: "t", model: "claude-acct/auto/claude-haiku-5-5", thinking: "low" } }) === undefined);
 out.hookIgnoresOthers = String(handler?.({ toolName: "bash", input: { command: "ls" } }) === undefined);
 for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
 PROBE
@@ -47,13 +48,14 @@ assert_status 0 "$RC" "the guard module loads and the probe runs under node"
 got() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 
 assert_eq "$(got tiers)" "5" "the guard reads all five rows of policy/spawn-tiers.tsv"
-assert_eq "$(got good)" "allowed" "a claude-sdk model with a thinking level is allowed"
+assert_eq "$(got good)" "allowed" "a claude-acct/auto model with a thinking level is allowed"
 assert_eq "$(got suffix)" "allowed" "pi's provider/id:level form counts as naming the level"
 assert_eq "$(got resume)" "allowed" "a resume needs no model: the session already recorded one"
 assert_eq "$(got bare)" "refused" "a spawn with neither model nor thinking is refused"
 assert_eq "$(got nomodel)" "refused" "a spawn with no model is refused"
 assert_eq "$(got nothinking)" "refused" "a spawn with no thinking level is refused"
-assert_eq "$(got google)" "refused" "a non-claude-sdk model is refused"
+assert_eq "$(got google)" "refused" "a non-Claude model is refused"
+assert_eq "$(got retired)" "refused" "a model on the retired claude-sdk provider is refused: the child could not start"
 assert_eq "$(got noprovider)" "refused" "a model with no provider prefix is refused"
 assert_eq "$(got badlevel)" "refused" "an unknown thinking level is refused"
 assert_eq "$(got empty)" "refused" "empty strings are not a model and a level"

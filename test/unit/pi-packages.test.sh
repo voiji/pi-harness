@@ -18,12 +18,20 @@ MANIFEST="$ROOT/policy/pi-packages.json"
 fresh() {
   rm -rf "$1"; mkdir -p "$1"
   python3 - "$MANIFEST" "$1" <<'PY'
-import json, os, sys
+import json, os, subprocess, sys
 manifest, agent = json.load(open(sys.argv[1]))["packages"], sys.argv[2]
 json.dump({"packages": manifest, "defaultModel": "x"}, open(os.path.join(agent, "settings.json"), "w"), indent=2)
 json.dump({"mcpServers": {"jcodemunch": {"command": "jcodemunch-mcp"}}}, open(os.path.join(agent, "mcp.json"), "w"))
 for e in manifest:
-    spec = (e["source"] if isinstance(e, dict) else e)[4:]
+    src = e["source"] if isinstance(e, dict) else e
+    if src.startswith("git:"):
+        # pi clones a git package and checks out the pin: a detached HEAD at it.
+        path, _, sha = src[4:].partition("@")
+        d = os.path.join(agent, "git", path)
+        subprocess.run(["git", "init", "-q", d], check=True)
+        open(os.path.join(d, ".git", "HEAD"), "w").write(sha + "\n")
+        continue
+    spec = src[4:]
     at = spec.find("@", 1)
     d = os.path.join(agent, "npm", "node_modules", spec[:at])
     os.makedirs(d)
@@ -81,9 +89,21 @@ assert_eq "$(verdict "$A" "@moguw/pi-advisor: not installed")" "red+named" "a pa
 
 # Goes red when: the installed version differs from the pin and that passes.
 # This is the self-update case: settings.json is right, the disk is not.
-fresh "$A"; edit "$A" npm/node_modules/pi-claude-subscription/package.json 'd["version"] = "0.2.5"'
-assert_eq "$(verdict "$A" "pi-claude-subscription: installed 0.2.5, manifest pins 0.2.4")" "red+named" \
+fresh "$A"; edit "$A" npm/node_modules/pi-lens/package.json 'd["version"] = "4.5.4"'
+assert_eq "$(verdict "$A" "pi-lens: installed 4.5.4, manifest pins 4.5.3")" "red+named" \
   "an installed version other than the pin is red"
+
+# Goes red when: a git package checked out at another commit passes. pi does
+# not move an existing checkout when the pinned ref changes (measured on 1.9.1),
+# so this is the drift a pin bump leaves behind.
+BRIDGE="$A/git/github.com/voiji/pi-claude-bridge"
+fresh "$A"; echo 64a0a1c446ee563e7a3700992629aadac2861b06 > "$BRIDGE/.git/HEAD"
+assert_eq "$(verdict "$A" "pi-claude-bridge: installed 64a0a1c446ee563e7a3700992629aadac2861b06, manifest pins")" "red+named" \
+  "a git package at a commit other than the pin is red"
+# Goes red when: a git package that pi never cloned passes.
+fresh "$A"; rm -rf "$BRIDGE"
+assert_eq "$(verdict "$A" "pi-claude-bridge: not installed (no git checkout")" "red+named" \
+  "a git package with no checkout is red"
 
 # Goes red when: "+tool_search" in defaultTools is not seen.
 fresh "$A"; edit "$A" settings.json 'd["defaultTools"] = ["+tool_search"]'

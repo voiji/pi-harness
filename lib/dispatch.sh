@@ -2,9 +2,9 @@
 # Tier -> model and thinking level, and the guardrails that are enforced
 # rather than requested.
 # Pure: this file never spawns anything. bin/dispatch prints what the hub runs.
-DISPATCH_HAIKU='claude-sdk/claude-haiku-5-5'
-DISPATCH_SONNET='claude-sdk/claude-sonnet-5-5'
-DISPATCH_OPUS='claude-sdk/claude-opus-5-5'
+DISPATCH_HAIKU='claude-acct/auto/claude-haiku-5-5'
+DISPATCH_SONNET='claude-acct/auto/claude-sonnet-5-5'
+DISPATCH_OPUS='claude-acct/auto/claude-opus-5-5'
 
 # This kit's own absolute root, resolved from this file rather than from the
 # caller's cwd. The task string has to name bin/verdict by absolute path:
@@ -73,8 +73,8 @@ dispatch_route() { # <brief> -> model<TAB>thinking<TAB>via | 2
   [ -n "$model" ] && [ -n "$thinking" ] || {
     printf 'dispatch: an override needs BOTH "- Model:" and "- Thinking:" in the brief\n' >&2; return 2; }
   case "$model" in
-    claude-sdk/?*) ;;
-    *) printf 'dispatch: override model %q is not a claude-sdk/* model\n' "$model" >&2; return 2 ;;
+    claude-acct/?*/?*) ;;
+    *) printf 'dispatch: override model %q is not a claude-acct/<account>/<model> model\n' "$model" >&2; return 2 ;;
   esac
   for w in $DISPATCH_LEVELS; do [ "$thinking" = "$w" ] && ok=1; done
   [ "$ok" = 1 ] || {

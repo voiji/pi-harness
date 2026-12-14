@@ -20,7 +20,7 @@ if [[ $tool == claude ]]; then
     < /dev/null > $R/out.json 2> $R/err.txt
   echo $? > $R/exit
 else
-  PI_CLAUDE_SDK_DEBUG=$R/route.log pi --approve --model claude-sdk/claude-opus-5-5 --thinking high \
+  pi --approve --model claude-acct/auto/claude-opus-5-5 --thinking high \
     --session-dir $R/sessions -p "$prompt" < /dev/null > $R/out.txt 2> $R/err.txt
   echo $? > $R/exit
 fi

@@ -169,7 +169,7 @@ SP_THINK="$(cut -f3 <<<"$ARGS")"
 SP_CWD="$(cut -f4 <<<"$ARGS")";  SP_TASK="$(cut -f5 <<<"$ARGS")"
 assert_eq "$SP_LANE" "auth" "3. the spawn args name the lane"
 assert_eq "$SP_CWD" "$LANE_DIR" "3. the spawn cwd is the lane dir lane new printed"
-assert_eq "$(printf '%s' "$SP_MODEL" | grep -cE '^claude-sdk/claude-(haiku|sonnet|opus)-5-5$')" "1" \
+assert_eq "$(printf '%s' "$SP_MODEL" | grep -cE '^claude-acct/auto/claude-(haiku|sonnet|opus)-5-5$')" "1" \
   "3. the spawn model is a real tiered builder model"
 assert_eq "$(printf '%s' "$SP_THINK" | grep -cE '^(low|medium|high)$')" "1" \
   "3. the spawn carries a thinking level alongside the model"

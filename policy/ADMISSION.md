@@ -5,12 +5,11 @@ lists who owns each surface today and the trial that a new package must pass.
 
 ## Why there is a rule
 
-In the owner's set, pi reaches the model through `pi-claude-subscription`. That package
-runs Claude Code as a child process. It reuses the live process only while three things
-match: the system prompt, a hash of the declared tools, and the message chain. In the core
-set (`policy/pi-packages.core.json`), `pi-claude-bridge` does the same job. The core set
-takes it from the owner's fork, a git package, and the scan reads it from pi's git folder. It re-sends the
-conversation uncached when pi's prompt or tool set changes. A package that changes the
+pi reaches the model through `pi-claude-bridge`, in the owner's set and in the core set
+(`policy/pi-packages.core.json`). That package runs Claude Code as a child process. Both
+sets take it from the owner's fork, a git package, and the scan reads it from pi's git
+folder. In the owner's set, `extensions/claude-acct.ts` serves its models on a chosen
+account. The bridge re-sends the conversation uncached when pi's prompt or tool set changes. A package that changes the
 system prompt or the tool set breaks the prompt cache (the stored prefix that makes the
 next request cheap). Two packages that own the same tool or command conflict in silence.
 
@@ -42,7 +41,7 @@ The table matches the manifests on 2026-12-11.
 | Edit guard, `/lens-*` commands | pi-lens |
 | Subagents (`spawn`, `send`, `stop` tools, `/actors`) | pi-actors, with `extensions/spawn-guard.ts` |
 | `/goal` and the goal and task tools | pi-goal-x |
-| System prompt | pi-claude-subscription for `claude-sdk` models. `extensions/claude-acct.ts` for `claude-acct` models, through the package's own `applyClaudePrompt`, so the text is the same |
+| System prompt | pi-claude-bridge. `extensions/claude-acct.ts` hands each request to it unchanged |
 | System prompt sections | `@cc-mem/pi` (memory index), ponytail (`ponytail` section) |
 | Request transforms (`context` handlers) | pi-actors, pi-lens, pi-goal-x, and no others |
 | Claude Code hooks | `extensions/cc-hooks.ts` in the owner's set. In the core set, pi-code's hooks part, with `provider.disableAllHooks` in `claude-bridge.json` so the bridge's Claude Code child does not run them again (PR #317, in the fork; `pi-setup doctor` checks both halves) |
@@ -62,7 +61,7 @@ The table matches the manifests on 2026-12-11.
 `policy/pi-admission-exceptions.tsv` lists every signal hit that the kit accepts. Each
 row names the package, the signal and a reason. The reason says what the code does and
 what lets the row go. pi-actors, pi-lens and pi-goal-x keep their `context` handlers
-from before the rule. pi-claude-subscription owns the system prompt by design.
+from before the rule.
 pi-web-access and `@moguw/pi-advisor` came in after the rule, but their source calls
 `setActiveTools` and pi-ai `complete`. Their rows say so.
 
@@ -115,11 +114,11 @@ Do these steps in order. Do not install the package globally until step 6.
    find it under the scratch project's `.pi` folder. If the scan prints a VIOLATION,
    stop, or write the reason for an exception row first.
 3. Do one headless run with stdin closed, for example
-   `PI_CLAUDE_SDK_DEBUG=/tmp/trial.log pi -p "say hi" < /dev/null`. Print mode (`-p`)
-   waits on an open stdin.
-4. Do a session of three turns or more with `PI_CLAUDE_SDK_DEBUG=<logfile>` set. In the
-   log, make sure that the route is `live` from turn 2 on. Make sure that the share of
-   cache-read tokens stays within 2 points of a baseline run without the package.
+   `CLAUDE_BRIDGE_DEBUG=1 CLAUDE_BRIDGE_DEBUG_PATH=/tmp/trial.log pi -p "say hi" < /dev/null`.
+   Print mode (`-p`) waits on an open stdin.
+4. Do a session of three turns or more with the same two variables set. Make sure that
+   the share of cache-read tokens stays within 2 points of a baseline run without the
+   package.
 5. Test the package in a child (a session that pi-actors starts). A project install
    reaches children only after you trust the folder.
 6. Before the global install:

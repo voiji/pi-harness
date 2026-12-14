@@ -1,8 +1,8 @@
 {
   "_comment": [
     "The core set: what a daily `claude` user installs with one command to get a Claude Code equivalent in pi.",
-    "It is not the owner's set (policy/pi-packages.json): the owner stays on pi-claude-subscription until",
-    "ph-w3rs.8. The core set composes with the owner's goodies, so it takes only the pi-code parts that no",
+    "It is not the owner's set (policy/pi-packages.json), which pins a later commit of the same fork (ph-w3rs.8).",
+    "The core set composes with the owner's goodies, so it takes only the pi-code parts that no",
     "goodie owns (policy/ADMISSION.md, Owners). test/unit/admission.test.sh scans this file too.",
     "Transport: pi-claude-bridge (owner decision 2026-12-10, ticket ph-w3rs.1), from the owner's fork: 0.13.3 plus",
     "PR #316 (CLAUDE_CONFIG_DIR per request) and PR #317 (provider.disableAllHooks), branch pi-harness, pinned to",

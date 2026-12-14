@@ -5,35 +5,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT="$(pi_agent_dir)" || { printf 'install: %s\n' "$(pi_agent_dir_error)" >&2; exit 1; }   # review finding 9
 mkdir -p "$AGENT/skills"
 
-SHIM="$ROOT/bin/claude-for-pi"
-python3 - "$AGENT/claude-sdk.json" "$SHIM" <<'PY'
-import json, os, sys
-path, shim = sys.argv[1], sys.argv[2]
-cfg = {}
-# Review finding 8: an existing file that does not parse, or is not a JSON
-# object, stops the install and stays untouched. Resetting it to {} would
-# silently erase every hand-added key on the next write below.
-if os.path.exists(path):
-    try:
-        with open(path) as f: cfg = json.load(f)
-    except Exception as e:
-        sys.exit(f"install: {path} is not valid JSON ({e}); fix or move it, then re-run. Nothing was changed.")
-    if not isinstance(cfg, dict):
-        sys.exit(f"install: {path} is valid JSON but not an object; fix or move it, then re-run. Nothing was changed.")
-cfg.setdefault("maxSessions", 3); cfg.setdefault("idleMinutes", 20)
-cfg["pathToClaudeCodeExecutable"] = shim          # absolute: pi resolves no relative paths here
-tmp = path + ".tmp"
-json.dump(cfg, open(tmp, "w"), indent=2); os.replace(tmp, path)
-print(f"claude-sdk.json -> {shim}")
-PY
-
 # The package set: policy/pi-packages.json, pinned. The transport reuses its
 # live Claude Code process only while the system prompt and the declared tool
 # hash stay the same, so an unpinned package that updates itself can drop the
 # prompt cache with no error. A manifest entry replaces the settings.json
 # entry for the same package (same name, any version or filter); packages the
-# owner added stay, in place. Settings under "settings" are only filled in,
-# never overwritten. pi installs a configured package on its next start.
+# owner added stay, in place. A package under "retired" is removed. Settings
+# under "settings", and the keys under "files" (claude-bridge.json), are only
+# filled in, never overwritten. pi installs a configured package on its next start.
 python3 - "$AGENT/settings.json" "$ROOT/policy/pi-packages.json" "$ROOT/lib" <<'PY'
 import json, os, sys
 path, manifest_path = sys.argv[1], sys.argv[2]
@@ -55,10 +34,13 @@ if packages is None: packages = []
 if not isinstance(packages, list):
     sys.exit(f"install: {path} has a \"packages\" value that is not a list; fix it, then re-run. Nothing was changed.")
 wanted = {name(e): e for e in manifest["packages"]}
+retired = set(manifest.get("retired", []))
 merged, placed, changes = [], set(), []
 for e in packages:
     n = name(e)
-    if n in wanted and n not in placed:
+    if n in retired:
+        changes.append(f"removed {pispec.source(e)} (retired)")
+    elif n in wanted and n not in placed:
         if e != wanted[n]:
             src = pispec.source
             changes.append(f"replaced {src(e)} with {src(wanted[n])}" + ("" if src(e) != src(wanted[n]) else " (filter)"))
@@ -68,7 +50,7 @@ for e in packages:
     else:
         changes.append(f"dropped a second entry for {n}")
 for n, e in wanted.items():
-    if n not in placed: merged.append(e); changes.append(f"added {n}")
+    if n not in placed: merged.append(e); changes.append(f"added {pispec.source(e)}")
 cfg["packages"] = merged
 
 def fill(dst, src, prefix):
@@ -77,6 +59,11 @@ def fill(dst, src, prefix):
         elif k not in dst: dst[k] = v; changes.append(f"set {prefix}{k}")
 fill(cfg, manifest.get("settings", {}), "")
 
+import pisetup
+pisetup.PROG = "install"
+file_changes, kept = [], []
+file_writes, _ = pisetup.fill_files(manifest, os.path.dirname(path), file_changes, kept)
+
 if changes:
     tmp = path + ".tmp"
     with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
@@ -84,6 +71,9 @@ if changes:
     for c in changes: print(f"settings.json packages: {c}")
 else:
     print("settings.json packages match policy/pi-packages.json")
+for fname, data in file_writes.items():
+    pisetup.write_json(os.path.join(os.path.dirname(path), fname), data)
+for c in file_changes + kept: print(c)
 PY
 
 # The startup model. With no default in settings.json pi picks one
@@ -93,14 +83,19 @@ PY
 # parent redid the work itself. Only an absent default is filled in -- one
 # the owner chose (pi's own Ctrl+S saves here) is never overwritten.
 #
-# The default must be a model in pi's BUNDLED catalog. Measured: a newer id
-# that the claude-sdk extension only learns at runtime (claude-fable-5-2)
-# is accepted by --model but, as a settings default, silently falls back to
+# The default must be a model pi lists at startup. Measured 2026-11-20: a
+# newer id that the transport only learned at runtime (claude-fable-5-2)
+# was accepted by --model but, as a settings default, silently fell back to
 # automatic selection -- i.e. straight back to Gemini.
-DEFAULT_MODEL="${PI_HARNESS_DEFAULT_MODEL:-claude-sdk/claude-opus-5-5}"
-python3 - "$AGENT/settings.json" "$DEFAULT_MODEL" <<'PY'
+#
+# A startup model on a provider prefix the manifest lists under "moved"
+# (claude-sdk/, the retired transport) is rewritten to the new prefix: the
+# old provider no longer exists, so keeping it would mean the Gemini fallback.
+DEFAULT_MODEL="${PI_HARNESS_DEFAULT_MODEL:-claude-acct/auto/claude-opus-5-5}"
+python3 - "$AGENT/settings.json" "$DEFAULT_MODEL" "$ROOT/policy/pi-packages.json" <<'PY'
 import json, os, sys
 path, model = sys.argv[1], sys.argv[2]
+moved = json.load(open(sys.argv[3])).get("moved", {})
 provider, _, model_id = model.partition("/")
 if not provider or not model_id:
     sys.exit(f"install: PI_HARNESS_DEFAULT_MODEL must be provider/model, got {model!r}. Nothing was changed.")
@@ -112,8 +107,16 @@ if os.path.exists(path):
         sys.exit(f"install: {path} is not valid JSON ({e}); fix or move it, then re-run. Nothing was changed.")
     if not isinstance(cfg, dict):
         sys.exit(f"install: {path} is valid JSON but not an object; fix or move it, then re-run. Nothing was changed.")
-if "defaultProvider" in cfg or "defaultModel" in cfg:
-    print(f"settings.json keeps its startup model ({cfg.get('defaultProvider')}/{cfg.get('defaultModel')})")
+old = f"{cfg.get('defaultProvider')}/{cfg.get('defaultModel')}"
+new = next((to + old[len(fr):] for fr, to in moved.items() if old.startswith(fr) and len(old) > len(fr)), None)
+if new:
+    cfg["defaultProvider"], _, cfg["defaultModel"] = new.partition("/")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+    os.replace(tmp, path)
+    print(f"settings.json startup model moved: {old} -> {new}")
+elif "defaultProvider" in cfg or "defaultModel" in cfg:
+    print(f"settings.json keeps its startup model ({old})")
 else:
     cfg["defaultProvider"], cfg["defaultModel"] = provider, model_id
     tmp = path + ".tmp"
@@ -123,10 +126,12 @@ else:
 PY
 
 # The advisor model (@moguw/pi-advisor reads rpiv-advisor/advisor.json).
-# Filled in only when no model is set: a choice made with /advisor stays.
+# Filled in only when no model is set: a choice made with /advisor stays,
+# unless it is on a provider prefix the manifest lists under "moved".
 python3 - "$ROOT/policy/pi-packages.json" <<'PY'
 import json, os, sys
-want = {k: v for k, v in json.load(open(sys.argv[1])).get("advisor", {}).items() if not k.startswith("_")}
+manifest = json.load(open(sys.argv[1]))
+want = {k: v for k, v in manifest.get("advisor", {}).items() if not k.startswith("_")}
 if not want: sys.exit(0)
 xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
 xdg = os.path.expanduser(xdg) if xdg in ("~",) or xdg.startswith("~/") else xdg
@@ -140,35 +145,34 @@ if os.path.exists(path):
         print(f"WARNING: {path} is not valid JSON ({e}); advisor model left alone.", file=sys.stderr); sys.exit(0)
     if not isinstance(cfg, dict):
         print(f"WARNING: {path} is not a JSON object; advisor model left alone.", file=sys.stderr); sys.exit(0)
-if cfg.get("modelKey"):
-    print(f"advisor keeps its model ({cfg['modelKey']})"); sys.exit(0)
-cfg.update(want)
+have = cfg.get("modelKey")
+moved = next((to + have[len(fr):] for fr, to in manifest.get("moved", {}).items()
+              if isinstance(have, str) and have.startswith(fr) and len(have) > len(fr)), None)
+if moved:
+    cfg["modelKey"] = moved
+elif have:
+    print(f"advisor keeps its model ({have})"); sys.exit(0)
+else:
+    cfg.update(want)
 os.makedirs(os.path.dirname(path), exist_ok=True)
 tmp = path + ".tmp"
 with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
 os.replace(tmp, path)
-print(f"advisor model -> {want.get('modelKey')}")
+print(f"advisor model -> {cfg.get('modelKey')}" + (f" (moved from {have})" if moved else ""))
 PY
 
 # The destructive-command row in policy/cc-hooks.tsv does nothing until
 # cc-safety-net is on PATH. Not installed here: it is a global npm tool.
 command -v cc-safety-net >/dev/null 2>&1 || echo "note: cc-safety-net is not installed; the destructive-command guard is off until you run: npm i -g cc-safety-net"
 
-# The provider must never drop the model's own replies. Measured 2026-11-24: a
-# message pi-lens adds to one request (it is not in pi's transcript) makes
-# pi-claude-subscription miss its newest resume point; it then resumed at an
-# older one and sent only the user messages after it, so the model answered
-# without having seen three of its own replies. Two settings close it, and both
-# are redone here because `pi update` rewrites the package:
-#   1. pi-lens re-sends its added messages unchanged (contextInjection.retain),
-#      so the newest resume point keeps matching. Only an absent key is set.
-#   2. the provider refuses an older resume point when assistant messages would
-#      be dropped. Upstream:
-#      https://github.com/jkeskikangas/pi-claude-subscription/issues/7
-# Remove step 2 once the upstream issue ships in a release.
-python3 - "${HOME-}/.pi-lens/config.json" "$AGENT/npm/node_modules/pi-claude-subscription/src/provider.ts" <<'PY'
+# pi-lens re-sends the messages it adds to one request unchanged
+# (contextInjection.retain), so a transport that resumes a Claude Code
+# session by matching the history keeps matching. Measured 2026-11-24 on the
+# retired pi-claude-subscription: without it the transport resumed at an older
+# point and dropped three of the model's own replies. Only an absent key is set.
+python3 - "${HOME-}/.pi-lens/config.json" <<'PY'
 import json, os, sys
-cfg_path, provider = sys.argv[1], sys.argv[2]
+cfg_path = sys.argv[1]
 cfg = {}
 if os.path.exists(cfg_path):
     try:
@@ -184,28 +188,6 @@ if "retain" not in cfg.get("contextInjection", {}):
     with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
     os.replace(tmp, cfg_path)
     print("pi-lens contextInjection.retain -> true")
-
-if os.path.exists(provider):                      # absent package: nothing to guard
-    GUARD = 'if (t.messages.slice(k).some((m) => m.role === "assistant")) break;'
-    ANCHOR = 'if (t.messages[k - 1].role !== "assistant") continue;\n'
-    with open(provider) as f: src = f.read()
-    if GUARD in src:
-        pass
-    elif src.count(ANCHOR) == 1:
-        line = src[:src.index(ANCHOR)].rsplit("\n", 1)[-1] + ANCHOR      # the anchor with its indent
-        indent = line[:len(line) - len(line.lstrip())]
-        tmp = provider + ".tmp"
-        with open(tmp, "w") as f: f.write(src.replace(line, line + indent + "// pi-harness: an older resume point would drop these replies; replay the history.\n" + indent + GUARD + "\n"))
-        os.replace(tmp, provider)
-        print("pi-claude-subscription resume guard applied")
-    else:
-        # Not fatal: the package may have fixed it another way. Said out loud so it is checked.
-        print(f"WARNING: pi-claude-subscription resume guard NOT applied: {provider} changed shape. See https://github.com/jkeskikangas/pi-claude-subscription/issues/7", file=sys.stderr)
-else:
-    # policy/pi-packages.json lists the package, and pi installs it on its next
-    # start. Pinned to the version this patch was tested on, pi does not reinstall
-    # it later (it reinstalls only when the installed version misses the spec).
-    print("note: pi-claude-subscription is not installed yet; start pi once, then re-run install.sh to apply the resume guard")
 PY
 
 # Item 5: `[ ! -e dest ]` follows symlinks, so a DANGLING link (the kit

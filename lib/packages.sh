@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Compares the pinned package set (policy/pi-packages.json) with one pi agent
-# dir. It reads settings.json, mcp.json and npm/node_modules/*/package.json
-# and writes nothing. It prints one line per mismatch. bin/pi-packages-check
+# dir. It reads settings.json, mcp.json, npm/node_modules/*/package.json and
+# the checked-out commit of each git package, and writes nothing. It prints one line per mismatch. bin/pi-packages-check
 # is the command, and test/unit/pi-packages.test.sh holds the fixtures.
 #
-# Why the pins matter: the transport (pi-claude-subscription) reuses its live
-# process only while the system prompt and the tool hash stay the same. A
-# package that updates itself can drop the prompt cache with no error.
-# install.sh also patches pi-claude-subscription's src/provider.ts by exact
-# text, so a new version can lose the patch.
+# Why the pins matter: a package that updates itself can change the system
+# prompt or the declared tool set, and either one drops the prompt cache with
+# no error. The transport (pi-claude-bridge, from the owner's fork) is pinned
+# by commit, because the account switching in extensions/claude-acct.ts
+# depends on two of its changes that upstream has not released.
 #
 # Why tool_search counts: each schema that tool_search loads changes the
 # declared tool set, and so the tool hash. pi 1.8.0 turns it on in two ways
@@ -24,9 +24,9 @@
 
 pi_packages_check() { # <manifest> <agent dir> -> mismatch lines; 0 all match | 1 mismatch | 2 cannot read the manifest
   python3 - "$1" "$2" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY'
-import json, os, sys
+import json, os, subprocess, sys
 manifest_path, agent = sys.argv[1], sys.argv[2]
-sys.path.insert(0, sys.argv[3]); from pispec import source, split
+sys.path.insert(0, sys.argv[3]); from pispec import source, split, install_dir
 try:
     manifest = json.load(open(manifest_path))["packages"]
 except Exception as e:
@@ -61,6 +61,15 @@ for want in manifest:
     elif have != want:
         out.append(f"{name}: settings.json has {json.dumps(have, sort_keys=True)}, manifest has {json.dumps(want, sort_keys=True)}")
     if pin is None: continue
+    if source(want).startswith("git:"):
+        # pi clones a git package to <agent>/git/<host>/<path> and checks out the pin.
+        d = os.path.join(agent, install_dir(source(want)))
+        r = subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True)
+        if not os.path.isdir(d) or r.returncode != 0:
+            out.append(f"{name}: not installed (no git checkout at {d})")
+        elif r.stdout.strip() != pin:
+            out.append(f"{name}: installed {r.stdout.strip()}, manifest pins {pin}")
+        continue
     pkg = os.path.join(agent, "npm", "node_modules", name, "package.json")
     if not os.path.exists(pkg):
         out.append(f"{name}: not installed (no {pkg})")
