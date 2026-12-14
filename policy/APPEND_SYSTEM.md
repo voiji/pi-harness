@@ -64,6 +64,9 @@ you are — determine that from how you were started, not from a flag:
 **If you were handed a brief, you are a builder.** Your brief is your
 context; that is the whole point of a bounded lane.
 
+A brief outranks a repository's process section: you do not run its
+delivery loop, its reviews or its merges.
+
 - Do **not** run `bd prime`.
 - Do **not** poll `bd ready` or `bin/lanes` for other work.
 - Do **not** `bd defer` anything.

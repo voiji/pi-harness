@@ -16,6 +16,14 @@ builder from closing its own audit. It does not stop an actor with direct
 `bd` access from forging the whole thing in one command, untraceably. Know
 which threat you are actually defended against.
 
+## One loop, and you own it
+
+A repository that carries repo-gates' process section tells every agent to
+run a delivery loop with a per-task adversarial review. In this kit you own
+that loop, and a builder with a brief does not run it. The per-task review
+of the process section is the audit gate here (below), done by the auditor.
+The final whole-branch review is yours, before you merge.
+
 ## What you read
 
 - `bin/lanes ready` -- steps dispatchable now.
