@@ -35,7 +35,7 @@ cmd_get() {
   printf '%s (tier: %s, source: %s)\n' "$(cut -f1 <<<"$r")" "$(cut -f2 <<<"$r")" "$(cut -f3 <<<"$r")"
 }
 
-cmd_set() {
+check_account() { # <name>: refuses (exit 1, reason on stderr) a bad name, a missing folder or a logged-out account
   local n="${1-}" dir
   # acct_dir is "one fact, one place" for both checks: a well-formed name
   # AND an existing directory (lib/accounts.sh). Collapsed from two
@@ -50,6 +50,11 @@ cmd_set() {
   # which ignores CLAUDE_CONFIG_DIR (review finding 1).
   acct_logged_in "$n" || { printf 'pi-acct: %s is not logged in. run: CLAUDE_CONFIG_DIR=%s %s /login\n' \
     "$n" "$dir" "$(claude_real_bin || printf 'claude')" >&2; exit 1; }
+}
+
+cmd_set() {
+  local n="${1-}"
+  check_account "$n"
   # Atomic: write to a temp file in the same directory, then rename. A
   # refused set above never reaches this line, so the pointer is left
   # byte-identical on refusal. Review finding 2: this script has no `set
@@ -76,9 +81,56 @@ cmd_status() {
   done
 }
 
+startup_model() { # the startup model's id without provider or account, from settings.json; rc 1 if it is not a Claude model
+  python3 - "$AGENT/settings.json" <<'PY' 2>/dev/null
+import json, sys
+try:
+    s = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+provider, model = s.get("defaultProvider", ""), s.get("defaultModel", "")
+if provider in ("claude-acct", "claude-bridge") and model:
+    print(model.rsplit("/", 1)[-1])
+else:
+    sys.exit(1)
+PY
+}
+
+cmd_run() { # <name> [--model <id>] [pi args]: one pi session on claude-acct/<name>/<id>; the pointer does not change
+  local n="${1-}"; [ "$#" -gt 0 ] && shift
+  check_account "$n"
+  # A lane pin is the one thing that can contradict a named account. Refuse here,
+  # with the same cause and fix lines as get, not at pi's first request.
+  local r; r="$(resolve_fixed_account "$PWD" "$n")" || {
+    printf 'pi-acct: cannot run on %s here (exit 78)\n%s\n  fix:     %s\n' \
+      "$n" "$(resolve_failure_cause "$r")" "$(resolve_failure_fix "$r")" >&2
+    exit 78
+  }
+  local model="" args=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --model) [ "$#" -ge 2 ] || { printf 'pi-acct: --model needs a model id\n' >&2; exit 2; }; model="$2"; shift 2 ;;
+      --model=*) model="${1#--model=}"; shift ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  case "$model" in
+    */*) printf 'pi-acct: run chooses the provider and the account; give the model id alone, for example --model claude-sonnet-5-5\n' >&2; exit 2 ;;
+  esac
+  if [ -z "$model" ]; then
+    model="$(startup_model)" || {
+      printf 'pi-acct: the startup model in %s is not a Claude model; name one: pi-acct run %s --model claude-opus-5-5\n' \
+        "$AGENT/settings.json" "$n" >&2
+      exit 2
+    }
+  fi
+  exec pi --model "claude-acct/$n/$model" ${args[@]+"${args[@]}"}
+}
+
 case "${1-get}" in
   get|'') cmd_get ;;
   set) shift; cmd_set "${1-}" ;;
+  run) shift; cmd_run "$@" ;;
   status) cmd_status ;;
-  *) printf 'usage: pi-acct [get|set <name>|status]\n' >&2; exit 2 ;;
+  *) printf 'usage: pi-acct [get|set <name>|run <name> [--model <id>] [pi args]|status]\n' >&2; exit 2 ;;
 esac

@@ -127,6 +127,66 @@ assert_eq "$([ "$AMBGET_RC" -eq 78 ] && \
              echo ok || echo FAIL)" "ok" \
   "cause (b) via pi-acct get: exit 78, message names the real .lane-env file through the shared composer, never suggests pi-acct set"
 
+# pi-acct run <name>: one pi session on claude-acct/<name>/<model>. A fake pi
+# on PATH writes its arguments, one per line, so each case sees exactly what
+# would start, and a refused run is proven by the file not existing.
+cat > "$STUB/pi" <<'EOF2'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$PI_ARGS"
+EOF2
+chmod +x "$STUB/pi"
+export PI_ARGS="$FIXHOME/pi-args"
+SETTINGS="$PI_HARNESS_TEST_AGENT_DIR/settings.json"
+printf '{"defaultProvider":"claude-acct","defaultModel":"auto/claude-sonnet-5-5"}\n' > "$SETTINGS"
+printf 'personal\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
+runacct() { rm -f "$PI_ARGS"; (cd "${RUNDIR:-$FIXHOME}" && bash "$ROOT/bin/pi-acct" run "$@"); }
+started() { [ -f "$PI_ARGS" ] && echo started || echo "not started"; }
+
+runacct work --thinking high "two words" >/dev/null 2>&1
+assert_status 0 $? "run starts pi for a logged-in account"
+assert_eq "$(cat "$PI_ARGS" 2>/dev/null)" "$(printf '%s\n' --model claude-acct/work/claude-sonnet-5-5 --thinking high 'two words')" \
+  "run passes the startup model on the named account, then the other arguments unchanged"
+assert_eq "$(cat "$PI_HARNESS_TEST_AGENT_DIR/account")" "personal" "run leaves the pointer unchanged"
+
+runacct work >/dev/null 2>&1
+assert_eq "$(cat "$PI_ARGS" 2>/dev/null)" "$(printf '%s\n' --model claude-acct/work/claude-sonnet-5-5)" \
+  "run with no further arguments starts pi with the model alone"
+
+runacct work --model claude-haiku-5-5 -p hi >/dev/null 2>&1
+assert_eq "$(cat "$PI_ARGS" 2>/dev/null)" "$(printf '%s\n' --model claude-acct/work/claude-haiku-5-5 -p hi)" \
+  "run --model <id> picks the model on the named account"
+runacct work --model=claude-haiku-5-5 >/dev/null 2>&1
+assert_eq "$(head -2 "$PI_ARGS" 2>/dev/null | tail -1)" "claude-acct/work/claude-haiku-5-5" "run accepts --model=<id> too"
+
+runacct work --model claude-acct/personal/claude-haiku-5-5 >/dev/null 2>&1
+assert_status 2 $? "run refuses a model that names a provider or an account"
+assert_eq "$(started)" "not started" "the refused model starts no pi"
+
+runacct stale >/dev/null 2>&1
+assert_status 1 $? "run refuses a logged-out account"
+assert_eq "$(started)" "not started" "the logged-out account starts no pi"
+runacct nosuch >/dev/null 2>&1
+assert_status 1 $? "run refuses an account with no folder"
+assert_eq "$(started)" "not started" "the unknown account starts no pi"
+
+mkdir -p "$FIXHOME/linked/plane/sub"
+printf 'export LANE_ACCOUNT=personal\n' > "$FIXHOME/linked/plane/.lane-env"
+PIN_ERR="$(RUNDIR="$FIXHOME/linked/plane/sub" runacct work 2>&1 >/dev/null)"
+assert_status 78 $? "run refuses an account that the folder's lane pin contradicts"
+assert_eq "$(started)" "not started" "the contradicted pin starts no pi"
+assert_eq "$(printf '%s' "$PIN_ERR" | grep -cF "$(cd "$FIXHOME/physical/plane" && pwd -P)/.lane-env")" "1" \
+  "the refusal names the pin file that contradicts the account"
+RUNDIR="$FIXHOME/linked/lane/sub" runacct work >/dev/null 2>&1
+assert_eq "$(started)" "started" "run starts pi in a lane pinned to the same account"
+
+printf '{"defaultProvider":"google","defaultModel":"gemini-4-argon"}\n' > "$SETTINGS"
+runacct work >/dev/null 2>&1
+assert_status 2 $? "run with no --model refuses when the startup model is not a Claude model"
+assert_eq "$(started)" "not started" "the non-Claude startup model starts no pi"
+runacct work --model claude-opus-5-5 >/dev/null 2>&1
+assert_eq "$(head -2 "$PI_ARGS" 2>/dev/null | tail -1)" "claude-acct/work/claude-opus-5-5" \
+  "run --model works whatever the startup model is"
+
 # Review finding 6: pi-acct must work when it is symlinked onto PATH
 # (e.g. ~/.local/bin/pi-acct), the way claude-for-pi already does. Both a
 # relative and an absolute symlink, through a second symlink hop.

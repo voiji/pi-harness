@@ -26,7 +26,10 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   have none. The `claude-acct` provider (`extensions/claude-acct.ts`) offers the same
   models on a named account: `claude-acct/<account>/<model>`, for example
   `claude-acct/work/claude-opus-5-5`. A session, a `spawn` child or a T3 delegation
-  picks its account through the model name. limitswap never switches such a session
+  picks its account through the model name. `pi-acct run work` starts one pi session
+  on the work account with the startup model, and `--model <id>` picks another model.
+  Other arguments go to pi unchanged. `pi-acct set <name>` changes the account that
+  `claude-acct/auto/` sessions use. limitswap never switches a named-account session
   to another account. A folder pinned to a different account refuses the model
   (exit 78).
 - **Packages**: `policy/pi-packages.json` lists the pi packages that this kit uses,
