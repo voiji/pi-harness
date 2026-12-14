@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# extensions/claude-acct.ts under node's own TypeScript stripping, with fake
-# pi-claude-subscription modules: plain node cannot resolve pi's own packages,
-# which pi's loader supplies. The part against the real package is the last
-# check: `pi --list-models claude-acct` with only this extension (no model call).
+# extensions/claude-acct.ts under node's own TypeScript stripping, with a fake
+# bridge model list, a fake pi model registry and a fake account decision: plain
+# node cannot resolve pi's own packages, which pi's loader supplies. The part
+# against the real packages is the last check: `pi --list-models claude-acct`
+# with only this extension (no model call). The decision itself is
+# `claude-for-pi --print-dir` (test/unit/print-dir.test.sh).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -12,82 +14,94 @@ FIX="$(cd "$(mktemp -d)" && pwd -P)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"
 mkdir -p "$FIX/agent"
 
 cat > "$FIX/probe.ts" <<PROBE
-import ext, { splitModel, accountModels } from "$ROOT/extensions/claude-acct.ts";
-import { existsSync, readlinkSync } from "node:fs";
+import ext, { splitModel, accountModels, parseDecision, requestEnv } from "$ROOT/extensions/claude-acct.ts";
 const out: Record<string, string> = {};
 out.split = JSON.stringify(splitModel("work/claude-opus-5-5"));
 out.splitBare = String(splitModel("claude-opus-5-5"));
 out.models = accountModels(["work", "personal"], [{ id: "m1", name: "M1" }]).map((m) => m.id + "=" + m.name).join(",");
+out.parse = JSON.stringify(parseDecision("/h/.claude-work\n-ANTHROPIC_API_KEY\n-NODE_OPTIONS\n"));
+try { parseDecision("claude-for-pi: no account"); out.parseBad = "accepted"; } catch { out.parseBad = "refused"; }
+out.env = JSON.stringify(requestEnv({ dir: "/h/.claude-p", remove: ["ANTHROPIC_API_KEY"] }, { HTTPS_PROXY: "p", CLAUDE_CONFIG_DIR: "/x" }));
 
-// Fake modules: each provider records how it was made and what it streamed.
-const made: any[] = [];
-class FakeProvider {
-	opts: any; constructor(opts: any) { this.opts = opts; made.push(this); }
-	// Like ClaudeSdkProvider: the events carry the id the provider was given.
-	streamSimple = (model: any) => {
-		calls.push({ via: this.opts.pathToClaudeCodeExecutable, id: model.id });
-		return (async function* () { const m = { model: model.id }; yield { type: "start", partial: m }; yield { type: "done", reason: "stop", message: m }; })();
-	};
-	shutdown() {}
-}
-const calls: any[] = []; const streams: any[] = [];
+const decisions: any[] = []; const sent: any[] = [];
+(globalThis as any).__claudeAcctDecide = async (account: string | undefined) => {
+	decisions.push(account ?? "(auto)");
+	if (account === "broken") throw new Error("claude-for-pi: no account resolved (exit 78)");
+	return { dir: "/h/.claude-" + (account ?? "work"), remove: ["ANTHROPIC_API_KEY"] };
+};
 (globalThis as any).__claudeAcctLoad = async () => ({
-	provider: { ClaudeSdkProvider: FakeProvider, API: "claude-agent-sdk" },
-	models: { claudeModels: () => [{ id: "m1", name: "M1" }, { id: "m2" }] },
-	prompt: { applyClaudePrompt: (ev: any, model: any) => { if (model.provider === "claude-sdk") ev.systemPromptOptions.customPrompt = "CLAUDE"; } },
-	config: { resolveConfig: () => ({ maxSessions: 2 }) },
-	ai: { createAssistantMessageEventStream: () => { const st = { events: [] as any[], push(e: any) { st.events.push(e); }, end() { st.events.push({ type: "end" }); } }; streams.push(st); return st; } },
+	models: [{ id: "m1", name: "M1" }, { id: "m2" }],
+	ai: { createAssistantMessageEventStream: () => { const st = { events: [] as any[], push(e: any) { st.events.push(e); }, end() { st.events.push({ type: "end" }); } }; return st; } },
 });
+// Like the bridge: the events carry the bare id and the bridge's own provider name.
+const registry = {
+	find: (p: string, id: string) => (p === "claude-bridge" && id !== "nope" ? { provider: p, id, api: "claude-bridge" } : undefined),
+	streamSimple: (model: any, _c: any, options: any) => {
+		sent.push({ provider: model.provider, id: model.id, env: options.env, sessionId: options.sessionId });
+		return (async function* () { const m = { model: model.id, provider: "claude-bridge", api: "claude-bridge" }; yield { type: "start", partial: m }; yield { type: "done", reason: "stop", message: m }; })();
+	},
+};
 const regs: any[] = []; const handlers: Record<string, any> = {};
 await ext({ registerProvider: (n: string, c: any) => regs.push([n, c]), on: (e: string, h: any) => (handlers[e] = h) });
 out.regs = regs.map(([n]) => n).join(",");
 const cfg = regs[0]?.[1];
 out.ids = (cfg?.models ?? []).map((m: any) => m.id).join(",");
-out.links = ["work", "personal"].map((a) => existsSync("$FIX/agent/claude-acct/bin/claude-for-pi@" + a) ? readlinkSync("$FIX/agent/claude-acct/bin/claude-for-pi@" + a) : "missing").join(",");
-out.maxSessions = made.map((p) => p.opts.maxSessions).join(",");
-const st = cfg?.streamSimple({ id: "personal/m1", api: "x", provider: "claude-acct" }, {}, {});
-await new Promise((r) => setTimeout(r, 20));
-out.stream = JSON.stringify(calls[0]);
-out.streamIds = (st?.events ?? []).map((e: any) => e.type + ":" + (e.partial ?? e.message ?? e.error)?.model).join(",");
-const gst = cfg?.streamSimple({ id: "ghost/m1", api: "x", provider: "claude-acct" }, {}, {});
-out.ghost = (gst?.events ?? []).filter((e: any) => e.type === "error").map((e: any) => e.error.errorMessage).join("|");
-const ev1 = { systemPromptOptions: {} as any }; handlers.before_agent_start?.(ev1, { model: { provider: "claude-acct" } });
-const ev2 = { systemPromptOptions: {} as any }; handlers.before_agent_start?.(ev2, { model: { provider: "openai" } });
-out.prompt = String(ev1.systemPromptOptions.customPrompt) + "," + String(ev2.systemPromptOptions.customPrompt);
+const run = async (id: string, opts: any = {}) => { const st = cfg.streamSimple({ id, api: "claude-acct", provider: "claude-acct" }, {}, opts); await new Promise((r) => setTimeout(r, 30)); return st.events; };
+out.early = (await run("work/m1")).filter((e: any) => e.type === "error").map((e: any) => e.error.errorMessage).join("|");
+handlers.session_start?.({}, { modelRegistry: registry });
+const ev = await run("personal/m1", { sessionId: "s1", env: { HTTPS_PROXY: "p" } });
+out.sent = JSON.stringify(sent[0]);
+out.events = ev.map((e: any) => e.type + ":" + (e.partial ?? e.message ?? e.error)?.model + ":" + (e.partial ?? e.message ?? {}).provider + ":" + (e.partial ?? e.message ?? {}).api).join(",");
+await run("auto/m2");
+out.auto = decisions.join(",") + " " + sent[1]?.env?.CLAUDE_CONFIG_DIR + " " + sent[1]?.id;
+out.ghost = (await run("ghost/m1")).filter((e: any) => e.type === "error").map((e: any) => e.error.errorMessage).join("|");
+out.nomodel = (await run("work/nope")).filter((e: any) => e.type === "error").map((e: any) => e.error.errorMessage).join("|");
+const bash = { toolName: "bash", input: {} as any }; handlers.tool_call?.(bash, { model: { provider: "claude-acct" } });
+const bashOther = { toolName: "bash", input: {} as any }; handlers.tool_call?.(bashOther, { model: { provider: "openai" } });
+const bashBg = { toolName: "bash", input: { background: true } as any }; handlers.tool_call?.(bashBg, { model: { provider: "claude-acct" } });
+out.timeout = [bash.input.timeout, bashOther.input.timeout, bashBg.input.timeout].map(String).join(",");
 for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
 PROBE
 
-OUT="$(PI_HARNESS_ACCT_LIST="printf '%s\n' '$FIX/agent' work personal" node "$FIX/probe.ts" 2>&1)"
+OUT="$(PI_HARNESS_ACCT_LIST="printf '%s\n' '$FIX/agent' work personal broken" node "$FIX/probe.ts" 2>&1)"
 got() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 assert_eq "$(got split)" '{"account":"work","model":"claude-opus-5-5"}' "splitModel reads the account in front of the model"
 assert_eq "$(got splitBare)" "undefined" "...and a model with no account is not split"
 assert_eq "$(got models)" "work/m1=M1 (work),personal/m1=M1 (personal)" "accountModels lists each model once per account"
+assert_eq "$(got parse)" '{"dir":"/h/.claude-work","remove":["ANTHROPIC_API_KEY","NODE_OPTIONS"]}' "parseDecision reads the folder and the dropped variables"
+assert_eq "$(got parseBad)" "refused" "...and refuses output with no folder"
+assert_eq "$(got env)" '{"HTTPS_PROXY":"p","CLAUDE_CONFIG_DIR":"/h/.claude-p","ANTHROPIC_API_KEY":""}' \
+  "requestEnv keeps the caller's env, sets the folder over any inherited one, and blanks each dropped variable"
 assert_eq "$(got regs)" "claude-acct" "the factory registers one provider, claude-acct"
-assert_eq "$(got ids)" "work/m1,work/m2,personal/m1,personal/m2" "...with every model under every account"
-assert_eq "$(got links)" "$ROOT/bin/claude-for-pi,$ROOT/bin/claude-for-pi" "each account gets a claude-for-pi@<account> link to the shim"
-assert_eq "$(got maxSessions)" "2,2" "each account provider gets the package's configuration"
-assert_eq "$(got stream)" "{\"via\":\"$FIX/agent/claude-acct/bin/claude-for-pi@personal\",\"id\":\"m1\"}" \
-  "a personal/m1 model streams through the personal link, with the account taken off the id"
-assert_eq "$(got streamIds)" "start:personal/m1,done:personal/m1,end:undefined" \
-  "...and every event it passes on names the full personal/m1 id, so pi and T3 see the account"
-assert_eq "$(got ghost | grep -c 'known: work, personal')" "1" "an unknown account fails the stream and names the known accounts"
-assert_eq "$(got prompt)" "CLAUDE,undefined" "the Claude preamble is applied to claude-acct models only"
+assert_eq "$(got ids)" "auto/m1,auto/m2,work/m1,work/m2,personal/m1,personal/m2,broken/m1,broken/m2" \
+  "...with every bridge model under auto and under every account"
+assert_eq "$(got early | grep -c 'no pi session yet')" "1" "a request before session_start fails with the reason"
+# Goes red when: the request does not reach the bridge model, loses the caller's options,
+# or misses the account's folder or the removed variables.
+assert_eq "$(got sent)" '{"provider":"claude-bridge","id":"m1","env":{"HTTPS_PROXY":"p","ANTHROPIC_API_KEY":"","CLAUDE_CONFIG_DIR":"/h/.claude-personal"},"sessionId":"s1"}' \
+  "personal/m1 goes to claude-bridge/m1 with the personal folder in its env and the caller's options"
+assert_eq "$(got events)" "start:personal/m1:claude-acct:claude-bridge,done:personal/m1:claude-acct:claude-bridge,end:undefined:undefined:undefined" \
+  "...and every event names claude-acct and the full personal/m1 id, and keeps the bridge's api"
+assert_eq "$(got auto)" "personal,(auto) /h/.claude-work m2" "auto/m2 asks for a decision with no account and sends its folder"
+assert_eq "$(got ghost | grep -c 'known: auto, work, personal, broken')" "1" "an unknown account fails the stream and names the known accounts"
+assert_eq "$(got nomodel | grep -c 'pi-claude-bridge has no model nope')" "1" "a model the bridge lacks fails the stream"
+assert_eq "$(got timeout)" "120,undefined,undefined" "bash gets the 120 s default under claude-acct only, and not in the background"
 
 OUT="$(PI_HARNESS_ACCT_LIST="printf '%s\n' '$FIX/agent'" node "$FIX/probe.ts" 2>&1)"
 assert_eq "$(got regs)" "" "with no accounts, nothing is registered"
 assert_eq "$(printf '%s\n' "$OUT" | grep -c '^claude-acct: no ~/.claude-<name> account folders')" "1" "...and one line says why"
 
-# Against the real pi and the installed pi-claude-subscription: list the models.
-if command -v pi >/dev/null 2>&1 && [ -d "${HOME}/.pi/agent/npm/node_modules/pi-claude-subscription" ]; then
-  LIST="$(cd "$FIX" && PI_HARNESS_ACCT_LIST="printf '%s\n' '${HOME}/.pi/agent' probeacct" \
+# Against the real pi and the installed pi-claude-bridge: list the models.
+AG="${HOME}/.pi/agent"
+if command -v pi >/dev/null 2>&1 && { [ -d "$AG/git/github.com/voiji/pi-claude-bridge/src" ] || [ -d "$AG/npm/node_modules/pi-claude-bridge/src" ]; }; then
+  LIST="$(cd "$FIX" && PI_HARNESS_ACCT_LIST="printf '%s\n' '$AG' probeacct" \
     pi -ne -e "$ROOT/extensions/claude-acct.ts" --list-models claude-acct < /dev/null 2>&1)"
-  rm -f "${HOME}/.pi/agent/claude-acct/bin/claude-for-pi@probeacct"
-  assert_eq "$(printf '%s\n' "$LIST" | grep -c '^claude-acct  *probeacct/claude-')" \
-    "$(printf '%s\n' "$LIST" | grep -c '^claude-acct ')" "real pi lists claude-acct models, each under the account"
-  assert_eq "$([ "$(printf '%s\n' "$LIST" | grep -c '^claude-acct ')" -gt 0 ] && echo some || echo none)" "some" \
-    "...and the list is not empty (the real package loaded)"
+  assert_eq "$(printf '%s\n' "$LIST" | grep -c '^claude-acct  *\(auto\|probeacct\)/claude-')" \
+    "$(printf '%s\n' "$LIST" | grep -c '^claude-acct ')" "real pi lists claude-acct models, each under auto or the account"
+  assert_eq "$([ "$(printf '%s\n' "$LIST" | grep -c '^claude-acct  *probeacct/')" -gt 0 ] && echo some || echo none)" "some" \
+    "...and the list is not empty (the real bridge's models loaded)"
 else
-  assert_skip "real pi lists claude-acct models" "pi or pi-claude-subscription is not installed"
+  assert_skip "real pi lists claude-acct models" "pi or pi-claude-bridge is not installed in $AG"
 fi
 
 assert_summary

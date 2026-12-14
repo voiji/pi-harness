@@ -1,21 +1,28 @@
-// claude-acct: Claude models on a chosen account, named claude-acct/<account>/<model>.
+// claude-acct: Claude models on a chosen account, named claude-acct/<account>/<model>,
+// and claude-acct/auto/<model>, which takes the account from the folder or a lane pin,
+// as a plain `claude` started through bin/claude-for-pi does.
 //
-// One ClaudeSdkProvider (from pi-claude-subscription) per account. Each starts claude
-// through a link named claude-for-pi@<account>, and bin/claude-for-pi reads the account
-// from that name (a fixed account: only a lane pin can contradict it, and limitswap only
-// records it). The model name is the one value that reaches every pi-actors child, pane
-// or background, and that a spawn can set per child.
+// Each request goes to pi-claude-bridge through pi's model registry, with the account's
+// config folder as CLAUDE_CONFIG_DIR in the request's env (bridge PR #316). The bridge
+// keeps that request's Claude Code session under the folder, and copies the conversation
+// in when the session is not there, so an account can change between two requests.
+// `bin/claude-for-pi --print-dir` makes the decision, so the account rules stay in one
+// place for both routes: the lane pin, no fallback to ~/.claude, the limitswap pick and
+// its record for this pi process, and the allowlist of variables claude may see (each
+// variable it drops is removed from the request env as well).
 //
-// The account list and the agent folder come from lib/accounts.sh in one bash call, so
-// the ~/.claude-<name> rule stays in one place. pi-claude-subscription is loaded from the
-// agent folder at startup; pi's loader resolves its @earendil-works imports.
-// Spec: limitswap docs/superpowers/specs/2026-12-10-pi-account-models-design.md.
-import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+// The model name is the one value that reaches every pi-actors child, pane or background,
+// and that a spawn can set per child. The account list comes from lib/accounts.sh in one
+// bash call, so the ~/.claude-<name> rule stays in one place too.
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const PROVIDER = "claude-acct";
+/** The account name that means: decide from the folder, as plain claude does. */
+export const AUTO = "auto";
+const BRIDGE = "claude-bridge";
 
 /** "work/claude-opus-5-5" -> { account: "work", model: "claude-opus-5-5" }. */
 export function splitModel(id: string): { account: string; model: string } | undefined {
@@ -38,18 +45,46 @@ export function kitFacts(kit: string): { agentDir: string; accounts: string[] } 
 	return { agentDir, accounts };
 }
 
-type Modules = { provider: any; models: any; prompt: any; config: any; ai: any };
+export type Decision = { dir: string; remove: string[] };
 
+/** The output of `claude-for-pi --print-dir`: the folder, then "-NAME" per dropped variable. */
+export function parseDecision(text: string): Decision {
+	const lines = text.split("\n").map((s) => s.trim()).filter(Boolean);
+	const dir = lines[0] ?? "";
+	if (!dir.startsWith("/")) throw new Error(`claude-for-pi --print-dir printed no folder (${JSON.stringify(text.slice(0, 200))})`);
+	return { dir, remove: lines.slice(1).filter((l) => l.startsWith("-")).map((l) => l.slice(1)) };
+}
+
+/** The request env: the caller's, the account's folder, and "" (remove) for each dropped variable. */
+export function requestEnv(d: Decision, base: Record<string, string> = {}): Record<string, string> {
+	const env: Record<string, string> = { ...base };
+	for (const name of d.remove) env[name] = "";
+	env.CLAUDE_CONFIG_DIR = d.dir;
+	return env;
+}
+
+/** Runs the shim's decision for one request. Exit 78 (no account) becomes an error with its reason. */
+function decide(kit: string, account: string | undefined): Promise<Decision> {
+	const args = [join(kit, "bin", "claude-for-pi"), "--print-dir", "--record-pid", String(process.pid)];
+	if (account) args.push("--account", account);
+	return new Promise((resolve, reject) => {
+		execFile("bash", args, { cwd: process.cwd(), env: process.env, timeout: 15_000, encoding: "utf8" }, (err, stdout, stderr) => {
+			if (err) return reject(new Error(String(stderr || err.message).trim()));
+			try { resolve(parseDecision(stdout)); } catch (e) { reject(e); }
+		});
+	});
+}
+
+type Modules = { models: any[]; ai: any };
+
+/** The bridge's model list, from the installed copy (the core set's fork, or npm). */
 async function loadModules(agentDir: string): Promise<Modules> {
-	const src = join(agentDir, "npm", "node_modules", "pi-claude-subscription", "src");
-	const load = (f: string) => import(pathToFileURL(join(src, f)).href);
-	return {
-		provider: await load("provider.ts"),
-		models: await load("models.ts"),
-		prompt: await load("prompt.ts"),
-		config: await load("config.ts"),
-		ai: await import("@earendil-works/pi-ai"),
-	};
+	const dirs = [join(agentDir, "git", "github.com", "voiji", "pi-claude-bridge"), join(agentDir, "npm", "node_modules", "pi-claude-bridge")];
+	const dir = dirs.find((d) => existsSync(join(d, "src", "models.ts")));
+	if (!dir) throw new Error(`pi-claude-bridge is not installed under ${agentDir}`);
+	const ai = await import("@earendil-works/pi-ai");
+	const { buildModels } = await import(pathToFileURL(join(dir, "src", "models.ts")).href);
+	return { models: buildModels(ai.getModels("anthropic")), ai };
 }
 
 function errorOutput(model: any, message: string) {
@@ -64,41 +99,6 @@ function errorOutput(model: any, message: string) {
 		errorMessage: message,
 		timestamp: Date.now(),
 	};
-}
-
-/** A stream that fails at once, the way ClaudeSdkProvider reports its own errors. */
-function failed(ai: any, model: any, message: string) {
-	const stream = ai.createAssistantMessageEventStream();
-	const output = errorOutput(model, message);
-	stream.push({ type: "start", partial: output });
-	stream.push({ type: "error", reason: "error", error: output });
-	stream.end();
-	return stream;
-}
-
-/**
- * The account provider streams under the bare model id. Pass its events on
- * with the full <account>/<model> id, so that pi (session, cost) and T3
- * (executedModel) see the model that the session asked for.
- */
-function withModelId(ai: any, inner: AsyncIterable<any>, model: any) {
-	const out = ai.createAssistantMessageEventStream();
-	(async () => {
-		try {
-			for await (const e of inner) {
-				for (const k of ["partial", "message", "error"]) {
-					if (e?.[k] && typeof e[k] === "object") e[k].model = model.id;
-				}
-				out.push(e);
-			}
-		} catch (err) {
-			const output = errorOutput(model, `claude-acct: ${(err as Error)?.message ?? String(err)}`);
-			out.push({ type: "error", reason: "error", error: output });
-		} finally {
-			out.end();
-		}
-	})();
-	return out;
 }
 
 export default async function (pi: any) {
@@ -119,52 +119,67 @@ export default async function (pi: any) {
 		// Tests replace the loader: plain node cannot resolve pi's own packages.
 		mod = await ((globalThis as any).__claudeAcctLoad ?? loadModules)(facts.agentDir);
 	} catch (e) {
-		console.error(`claude-acct: cannot load pi-claude-subscription from ${facts.agentDir}/npm/node_modules: ${(e as Error).message}`);
+		console.error(`claude-acct: ${(e as Error).message}; provider not registered`);
 		return;
 	}
-	const config = mod.config.resolveConfig({ cwd: process.cwd(), agentDir: facts.agentDir, env: process.env });
-	const binDir = join(facts.agentDir, "claude-acct", "bin");
-	mkdirSync(binDir, { recursive: true });
-	const providers = new Map<string, any>();
-	for (const a of facts.accounts) {
-		const link = join(binDir, `claude-for-pi@${a}`);
-		rmSync(link, { force: true });
-		symlinkSync(join(kit, "bin", "claude-for-pi"), link);
-		providers.set(
-			a,
-			new mod.provider.ClaudeSdkProvider({
-				pathToClaudeCodeExecutable: link,
-				...(config.maxSessions ? { maxSessions: config.maxSessions } : {}),
-				...(config.idleMinutes ? { idleMs: config.idleMinutes * 60_000 } : {}),
-			}),
-		);
-	}
+	const decideFn: (account: string | undefined) => Promise<Decision> = (globalThis as any).__claudeAcctDecide ?? ((a) => decide(kit, a));
+	let registry: any;
+	pi.on("session_start", (_event: any, ctx: any) => {
+		registry = ctx?.modelRegistry ?? registry;
+	});
+
+	// The bridge's events name the bare model and its own provider; pass them on as
+	// claude-acct and the full <account>/<model> id, so pi (session, cost, the model a
+	// resumed session restores) and T3 (executedModel) see the model the session asked
+	// for. The api stays claude-bridge: the fork keeps Claude Code's signed thinking on
+	// messages with that api (isBridgeOutput in its src/convert.ts).
 	const streamSimple = (model: any, context: any, options: any) => {
-		const s = splitModel(model.id);
-		const p = s && providers.get(s.account);
-		if (!s || !p) {
-			return failed(mod.ai, model,
-				`claude-acct: model "${model.id}" names no known account (known: ${[...providers.keys()].join(", ")}); use claude-acct/<account>/<model>`);
-		}
-		return withModelId(mod.ai, p.streamSimple({ ...model, id: s.model }, context, options), model);
+		const out = mod.ai.createAssistantMessageEventStream();
+		const fail = (message: string) => {
+			out.push({ type: "error", reason: "error", error: errorOutput(model, `claude-acct: ${message}`) });
+		};
+		(async () => {
+			try {
+				const s = splitModel(model.id);
+				if (!s || (s.account !== AUTO && !facts.accounts.includes(s.account))) {
+					return fail(`model "${model.id}" names no known account (known: ${[AUTO, ...facts.accounts].join(", ")}); use claude-acct/<account>/<model>`);
+				}
+				if (!registry) return fail("no pi session yet (the model registry arrives with session_start)");
+				const physical = registry.find(BRIDGE, s.model);
+				if (!physical) return fail(`pi-claude-bridge has no model ${s.model}`);
+				const d = await decideFn(s.account === AUTO ? undefined : s.account);
+				const inner = registry.streamSimple(physical, context, { ...options, env: requestEnv(d, options?.env) });
+				for await (const e of inner) {
+					for (const k of ["partial", "message", "error"]) {
+						if (e?.[k] && typeof e[k] === "object") Object.assign(e[k], { model: model.id, provider: PROVIDER });
+					}
+					out.push(e);
+				}
+			} catch (err) {
+				fail((err as Error)?.message ?? String(err));
+			} finally {
+				out.end();
+			}
+		})();
+		return out;
 	};
+
 	pi.registerProvider(PROVIDER, {
-		name: "Claude on a chosen account (Agent SDK)",
+		name: "Claude on a chosen account (pi-claude-bridge)",
 		// Claude Code authenticates itself; pi only needs a non-empty key.
 		apiKey: "claude-code-login",
-		api: mod.provider.API,
-		baseUrl: "claude-agent-sdk://local",
-		models: accountModels(facts.accounts, mod.models.claudeModels()),
+		api: PROVIDER,
+		baseUrl: "claude-acct",
+		models: accountModels([AUTO, ...facts.accounts], mod.models),
 		streamSimple,
 	});
-	// The same Claude preamble that pi-claude-subscription applies for claude-sdk models.
-	pi.on("before_agent_start", (event: any, ctx: any) => {
-		if (ctx?.model?.provider !== PROVIDER) return;
-		mod.prompt.applyClaudePrompt(event, { provider: "claude-sdk" }, config.promptMode ?? "claude");
+
+	// The bridge gives bash its Claude Code default timeout (120 s) only under its own
+	// provider name; do the same here, also only on the execution copy.
+	pi.on("tool_call", (event: any, ctx: any) => {
+		if (event?.toolName === "bash" && event.input && event.input.timeout == null && ctx?.model?.provider === PROVIDER
+			&& event.input.background !== true) {
+			event.input.timeout = 120;
+		}
 	});
-	const shutdown = () => {
-		for (const p of providers.values()) p.shutdown();
-	};
-	pi.on("session_shutdown", shutdown);
-	process.once("exit", shutdown);
 }
