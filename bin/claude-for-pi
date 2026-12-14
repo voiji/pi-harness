@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Decides which Claude account a request runs on. With --print-dir it prints
-# the decision for extensions/claude-acct.ts and starts nothing. Without it, it
-# stands between its caller and the real claude: because it exec()s, it keeps
-# its own PID and is the attach point for measurement.
+# Decides which Claude account a request runs on, and starts nothing.
+# extensions/claude-acct.ts runs it for each user turn and hands the printed
+# folder to pi-claude-bridge as CLAUDE_CONFIG_DIR, so the account rules (lane
+# pin, pointer, no ~/.claude fallback, limitswap) stay in this one place.
 #
-# It does NOT run `claude auth status`: measured 265-411 ms, and the
-# extension respawns claude on drop/sweep/evict, so that cost would be paid
-# on every spawn in every lane. The login gate lives in `pi-acct set`.
+#   claude-for-pi [--print-dir] [--account <name>] [--record-pid <pid>]
+#
+# --print-dir is accepted and changes nothing (the only mode). It prints the
+# folder, then "-NAME" for each exported variable the allowlist in
+# lib/claude.sh would not pass to claude. Exit 78 when no account resolves.
+#
+# It does NOT run `claude auth status`: measured 265-411 ms on every request.
+# The login gate lives in `pi-acct set`.
 set -uo pipefail
 
 # Resolve this script's own real location by hand (no `readlink -f`: not
@@ -27,27 +32,17 @@ HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/accounts.sh"
 . "$HERE/../lib/resolve.sh"
 
-# --print-dir [--account <name>] [--record-pid <pid>]: decide the account the
-# same way, print its config folder, and start no claude. extensions/claude-acct.ts
-# calls it for each request and hands the folder to pi-claude-bridge as
-# CLAUDE_CONFIG_DIR, so the account rules (lane pin, no ~/.claude fallback,
-# limitswap) stay in this one place. Exit 78 as below when no account resolves.
-PRINT_DIR=0; RECORD_PID="$PPID"; FIXED=""
-if [ "${1:-}" = "--print-dir" ]; then
-  PRINT_DIR=1; shift
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --account) FIXED="${2:-}"; shift 2 ;;
-      --record-pid) RECORD_PID="${2:-}"; shift 2 ;;
-      *) printf 'claude-for-pi: --print-dir does not take %s\n' "$1" >&2; exit 2 ;;
-    esac
-  done
-fi
-
-# A link named claude-for-pi@<name> fixes the account, as --account does. The
-# link's own name, not the resolved file's, names it: only a lane pin can
-# contradict it.
-case "${BASH_SOURCE[0]##*/}" in claude-for-pi@?*) FIXED="${BASH_SOURCE[0]##*/claude-for-pi@}" ;; esac
+# --account <name> fixes the account (a claude-acct/<name>/<model> model): only a
+# lane pin can contradict it. --record-pid names the pi process for limitswap.
+RECORD_PID="$PPID"; FIXED=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --print-dir) shift ;;
+    --account) FIXED="${2:-}"; shift 2 ;;
+    --record-pid) RECORD_PID="${2:-}"; shift 2 ;;
+    *) printf 'claude-for-pi: unknown argument %s (it decides an account and starts nothing)\n' "$1" >&2; exit 2 ;;
+  esac
+done
 if [ -n "$FIXED" ]; then RESOLVE=(resolve_fixed_account "$PWD" "$FIXED"); else RESOLVE=(resolve_account "$PWD"); fi
 
 if ! RESOLVED="$("${RESOLVE[@]}")"; then
@@ -67,28 +62,17 @@ EOF
   exit 78
 fi
 NAME="$(printf '%s' "$RESOLVED" | cut -f1)"
-TIER="$(printf '%s' "$RESOLVED" | cut -f2)"
 DIR="$(acct_dir "$NAME")"
 
-if [ "$PRINT_DIR" = 0 ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR" != "$DIR" ]; then
-  printf 'claude-for-pi: ignoring inherited CLAUDE_CONFIG_DIR=%s; using %s (tier: %s)\n' \
-    "$CLAUDE_CONFIG_DIR" "$DIR" "$TIER" >&2
-fi
-
-# Optional account failover through limitswap: if the resolved account is
-# near its usage limit, start this NEW conversation on the account limitswap picks.
-# --record-pid records the chosen folder for the Pi process ($PPID), so that
-# limitswap's Pi hooks (policy/cc-hooks.tsv) know the account of this session.
-# Never on a resume: the conversation's files live in the first account's
-# folder. Skipped when limitswap is not installed or LIMITSWAP_DISABLE=1. Any limitswap
-# failure keeps the resolved account.
-# With --print-dir a switch is allowed on any request: pi-claude-bridge copies
-# the conversation into the new folder when its session is not there.
-case " $* " in *" --resume "*|*" -r "*|*" --continue "*|*" -c "*) LIMITSWAP_RESUME=1 ;; *) LIMITSWAP_RESUME=0 ;; esac
-# A fixed account never moves: limitswap only records it (--keep), also on a
-# resume, so that limitswap's Pi hooks know the account of this session.
-KEEP=(); [ -n "$FIXED" ] && { KEEP=(--keep); LIMITSWAP_RESUME=0; }
-if [ "$LIMITSWAP_RESUME" = 0 ] && [ "${LIMITSWAP_DISABLE:-0}" != 1 ] && command -v limitswap >/dev/null 2>&1; then
+# Optional account failover through limitswap: if the resolved account is near
+# its usage limit, the turn runs on the account limitswap picks. pi-claude-bridge
+# copies the conversation into the new folder when its session is not there.
+# --record-pid records the chosen folder for the pi process, so that limitswap's
+# Pi hooks (policy/cc-hooks.tsv) know the account of this session. Skipped when
+# limitswap is not installed or LIMITSWAP_DISABLE=1. Any limitswap failure keeps
+# the resolved account. A fixed account never moves: limitswap only records it (--keep).
+KEEP=(); [ -n "$FIXED" ] && KEEP=(--keep)
+if [ "${LIMITSWAP_DISABLE:-0}" != 1 ] && command -v limitswap >/dev/null 2>&1; then
   PICKED="$(limitswap pick --config-dir "$DIR" --print-dir --record-pid "$RECORD_PID" ${KEEP[@]+"${KEEP[@]}"} 2>/dev/null)" || PICKED=""
   if [ -z "$FIXED" ] && [ -n "$PICKED" ] && [ "$PICKED" != "$DIR" ] && [ -d "$PICKED" ]; then
     printf 'claude-for-pi: %s is near its usage limit; limitswap moved this conversation to %s\n' \
@@ -96,21 +80,14 @@ if [ "$LIMITSWAP_RESUME" = 0 ] && [ "${LIMITSWAP_DISABLE:-0}" != 1 ] && command 
     DIR="$PICKED"
   fi
 fi
-if [ "$PRINT_DIR" = 1 ]; then
-  # Line 1: the folder. Then "-NAME" for each exported variable that
-  # claude_child_env would not pass to claude, so a caller that starts claude
-  # another way (pi-claude-bridge, which passes pi's whole environment) can
-  # remove the same ones: the allowlist stays in lib/claude.sh alone.
-  claude_child_env "$DIR"
-  printf '%s\n' "$DIR"
-  kept=" "; for kv in "${CLAUDE_ENVARGS[@]}"; do kept="$kept${kv%%=*} "; done
-  while IFS= read -r k; do
-    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-    case "$kept" in *" $k "*) ;; *) printf -- '-%s\n' "$k" ;; esac
-  done < <(compgen -e)
-  exit 0
-fi
-
-REAL="$(claude_real_bin)" || { printf 'claude-for-pi: no real claude binary found (exit 78)\n' >&2; exit 78; }
+# Line 1: the folder. Then "-NAME" for each exported variable that
+# claude_child_env would not pass to claude, so the caller (pi-claude-bridge,
+# which passes pi's whole environment) removes the same ones: the allowlist
+# stays in lib/claude.sh alone.
 claude_child_env "$DIR"
-exec env -i "${CLAUDE_ENVARGS[@]}" "$REAL" "$@"
+printf '%s\n' "$DIR"
+kept=" "; for kv in "${CLAUDE_ENVARGS[@]}"; do kept="$kept${kv%%=*} "; done
+while IFS= read -r k; do
+  [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+  case "$kept" in *" $k "*) ;; *) printf -- '-%s\n' "$k" ;; esac
+done < <(compgen -e)

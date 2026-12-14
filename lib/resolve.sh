@@ -119,7 +119,7 @@ resolve_account() { # <startdir> -> name<TAB>tier<TAB>source | 78, with ONE reas
 }
 
 resolve_fixed_account() { # <startdir> <name> -> name<TAB>fixed<TAB>pin-path-or-dash | 78 + one reason line
-  # The account is fixed by the caller (claude-for-pi@<name>, from a claude-acct/<name>/ model).
+  # The account is fixed by the caller (claude-for-pi --account <name>, from a claude-acct/<name>/ model).
   # Only a lane pin can contradict it: the pointer file is not used. A pin that cannot be
   # read refuses, as in resolve_account, so a work lane can never run on another account.
   local start="${1-$PWD}" want="${2-}" pin rc name acctpath

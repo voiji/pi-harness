@@ -1,30 +1,33 @@
 #!/usr/bin/env bash
+# bin/claude-for-pi: the account decision and the variables it tells the caller
+# to remove. extensions/claude-acct.ts removes every "-NAME" line from the env it
+# hands pi-claude-bridge, so this list is the only thing between pi's environment
+# and the Claude Code child: a credential or billing variable missing from it
+# reaches claude.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"   # pins python3 so acct_json resolves regardless of cwd
-. "$ROOT/test/lib/timeout.sh"  # run_with_timeout; item 8 moved it here (was inlined in this file)
-TIMEOUT_SECS=8
 
 FIXHOME="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIXHOME"' EXIT
 export HOME="$FIXHOME"
 export PI_HARNESS_TEST_AGENT_DIR="$FIXHOME/.pi/agent"
+export LIMITSWAP_DISABLE=1   # limitswap is test/unit/limitswap-wiring.test.sh's subject
 mkdir -p "$PI_HARNESS_TEST_AGENT_DIR" "$FIXHOME/.claude-work" "$FIXHOME/work/sub"
 printf 'work\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
-chmod +x "$ROOT/test/fixtures/fake-claude"
-export PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude"
 
-# Launch from a deliberately polluted environment — every one of these is a
+# Launch from a deliberately polluted environment -- every one of these is a
 # real injection vector verified against the claude binary (spec fact 11).
 # ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN and the three CLAUDE_CODE_USE_*
 # cloud-provider switches are billing-routing overrides: letting any of
 # them through would move traffic off subscription billing even though
 # they match the allowed ANTHROPIC_*/CLAUDE_* prefixes. CLAUDE_AGENT_SDK_
 # CLIENT_APP and DISABLE_AUTO_COMPACT are the control group: legitimate
-# CLAUDE_*/DISABLE_* configuration the extension sets and the child needs,
-# which must still arrive -- so the carve-out below can't be allowed to
-# quietly grow into a blanket block of its own prefixes.
+# CLAUDE_*/DISABLE_* configuration the child needs, which must not be
+# listed -- so the carve-out can't quietly grow into a blanket block of its
+# own prefixes. The same run writes the names it exported, for the closed
+# allowlist check below.
 POLLUTED="$(cd "$FIXHOME/work" && \
   https_proxy=http://127.0.0.1:9801 HTTPS_PROXY=http://127.0.0.1:9801 \
   http_proxy=http://127.0.0.1:9801 NO_PROXY=x ALL_PROXY=socks://y \
@@ -45,14 +48,13 @@ POLLUTED="$(cd "$FIXHOME/work" && \
   CLAUDE_CODE_USE_ANTHROPIC_AWS=1 CLAUDE_API_KEY=ck-leak \
   MAX_MCP_OUTPUT_TOKENS=25000 CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000 \
   CLAUDE_CODE_USE_POWERSHELL_TOOL=1 \
-  bash "$ROOT/bin/claude-for-pi")"
+  bash -c 'compgen -e > "$1"; exec bash "$2"' _ "$FIXHOME/exported" "$ROOT/bin/claude-for-pi")"
+removed() { printf '%s\n' "$1" | sed -n 's/^-//p'; }
 
-# GATE: every assertion below is an ABSENCE assertion, and absence proves nothing
-# unless the scan itself is citable. With the shim missing, $POLLUTED is empty and
-# all of them pass vacuously (measured: 14 of 16 green with no implementation).
-# So prove the child actually ran before trusting what is not in its environment.
-assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-  "the fake claude actually ran (gates every absence assertion below)"
+# The folder line gates every check below: with no shim output, a "-NAME" that is
+# expected to be absent would pass with nothing tested.
+assert_eq "$(printf '%s\n' "$POLLUTED" | sed -n 1p)" "$FIXHOME/.claude-work" \
+  "the resolved folder is line 1, whatever CLAUDE_CONFIG_DIR was inherited (gate)"
 
 for v in https_proxy HTTPS_PROXY http_proxy NO_PROXY ALL_PROXY NODE_OPTIONS \
          SSL_CERT_FILE NODE_EXTRA_CA_CERTS ANTHROPIC_BASE_URL \
@@ -65,184 +67,77 @@ for v in https_proxy HTTPS_PROXY http_proxy NO_PROXY ALL_PROXY NODE_OPTIONS \
          CLAUDE_CODE_GATEWAY_TOKEN CLAUDE_CODE_SESSION_ACCESS_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE \
          CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_PROXY_URL CLAUDE_CODE_USE_GATEWAY \
          CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_API_KEY; do
-  assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c "^$v=" || true)" "0" \
-    "allowlist drops inherited $v"
+  assert_eq "$(removed "$POLLUTED" | grep -cx "$v" || true)" "1" "the allowlist lists inherited $v for removal"
+done
+# The resolved folder replaces the inherited one: the caller sets it, so it is not listed.
+assert_eq "$(removed "$POLLUTED" | grep -cx CLAUDE_CONFIG_DIR || true)" "0" \
+  "CLAUDE_CONFIG_DIR is not listed: the caller sets it to line 1"
+
+# The allowlist must be closed: every exported name outside it is listed. This
+# is what catches variables nobody has thought of yet.
+UNLISTED="$(grep -vxE 'HOME|PATH|TERM|TMPDIR|USER|SHELL|LANG|LC_.*|PWD|SHLVL|_|CLAUDE_.*|ANTHROPIC_.*|DISABLE_.*|MAX_MCP_.*|MCP_.*' \
+  "$FIXHOME/exported" | grep -vxF -f <(removed "$POLLUTED") || true)"
+assert_eq "$UNLISTED" "" "every exported name outside the allowlist is listed for removal"
+
+# POSITIVE control: the carve-out must stay a bounded, named exception list.
+for v in CLAUDE_AGENT_SDK_CLIENT_APP DISABLE_AUTO_COMPACT MAX_MCP_OUTPUT_TOKENS \
+         CLAUDE_CODE_MAX_OUTPUT_TOKENS CLAUDE_CODE_USE_POWERSHELL_TOOL; do
+  assert_eq "$(removed "$POLLUTED" | grep -cx "$v" || true)" "0" "a legitimate $v is kept"
 done
 
-assert_eq "$(printf '%s\n' "$POLLUTED" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
-  "$FIXHOME/.claude-work" "resolved CLAUDE_CONFIG_DIR replaces the inherited one"
-
-# The allowlist must be closed: nothing outside it may appear. This is what
-# makes the check catch variables nobody has thought of yet.
-#
-# The leading sentinel line ("PI_HARNESS_SENTINEL=ran", from fake-claude's
-# own `echo`, not from `env`) has to be excluded here: it is fixture stdout,
-# not a child-process environment variable, and matches none of the
-# allowlist alternatives below -- left in, this assertion could never pass
-# regardless of implementation correctness.
-UNEXPECTED="$(printf '%s\n' "$POLLUTED" | grep -v '^PI_HARNESS_SENTINEL=ran$' | cut -d= -f1 | grep -vxE \
-  'HOME|PATH|TERM|TMPDIR|USER|SHELL|LANG|LC_.*|PWD|SHLVL|_|CLAUDE_.*|ANTHROPIC_.*|DISABLE_.*|MAX_MCP_.*|MCP_.*' || true)"
-assert_eq "$UNEXPECTED" "" "child env is a subset of the allowlist"
-
-# POSITIVE control: the carve-out above must stay a bounded, named
-# exception list, never a blanket block of its own prefixes. These two
-# legitimate CLAUDE_*/DISABLE_* variables are exactly what the extension
-# sets and the child needs -- if either of these goes missing, the
-# carve-out has grown too wide.
-assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_AGENT_SDK_CLIENT_APP=pi-harness-test$' || true)" "1" \
-  "a legitimate CLAUDE_* variable still reaches the child"
-assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^DISABLE_AUTO_COMPACT=1$' || true)" "1" \
-  "a legitimate DISABLE_* variable still reaches the child"
-# Review finding 7 widened the carve-out to credential FAMILIES. These two
-# names contain TOKEN but are output limits, not credentials, so they pin
-# the families to anchored suffixes instead of a loose *TOKEN* match.
-assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^MAX_MCP_OUTPUT_TOKENS=25000$' || true)" "1" \
-  "MAX_MCP_OUTPUT_TOKENS (an output limit, not a credential) still reaches the child"
-assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000$' || true)" "1" \
-  "CLAUDE_CODE_MAX_OUTPUT_TOKENS (an output limit, not a credential) still reaches the child"
-assert_eq "$(printf '%s\n' "$POLLUTED" | grep -c '^CLAUDE_CODE_USE_POWERSHELL_TOOL=1$' || true)" "1" \
-  "CLAUDE_CODE_USE_POWERSHELL_TOOL (a feature flag, not a provider switch) still reaches the child"
-
-# Review finding 4: the env walk must enumerate real variable NAMES, not
-# split the text of `env` on newlines. CARRIER (outside the allowlist)
-# holds a value whose second line looks like an allowed name that is not
-# set; MCP_A-B is an exported name that is not a valid identifier. Before
-# the fix, either one made `${!k}` abort the shim under set -u (measured
-# on bash 3.2: exit 127, "!k: unbound variable"), so pi's spawn failed.
+# Review finding 4: the env walk must enumerate real variable NAMES, not split
+# the text of `env` on newlines. CARRIER holds a value whose second line looks
+# like an allowed name that is not set. Before the fix, it made `${!k}` abort the
+# shim under set -u (measured on bash 3.2: exit 127, "!k: unbound variable").
 CARRIER_VAL="$(printf 'line1\nCLAUDE_PI_HARNESS_NOTSET=x')"
 ODD_RUN="$(cd "$FIXHOME/work" && env "CARRIER=$CARRIER_VAL" 'MCP_A-B=1' \
   "CLAUDE_PI_HARNESS_MULTI=$(printf 'top\nbottom')" bash "$ROOT/bin/claude-for-pi" 2>&1)"
 ODD_RC=$?
 assert_status 0 "$ODD_RC" "a multi-line value or an invalid exported name does not kill the shim"
-assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-  "the fake claude ran despite a multi-line value and an invalid name (gate)"
-assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^CLAUDE_PI_HARNESS_NOTSET=' || true)" "0" \
+assert_eq "$(printf '%s\n' "$ODD_RUN" | sed -n 1p)" "$FIXHOME/.claude-work" "...and it still decides (gate)"
+assert_eq "$(removed "$ODD_RUN" | grep -cx CARRIER || true)" "1" "a multi-line value outside the allowlist is listed"
+assert_eq "$(removed "$ODD_RUN" | grep -c 'CLAUDE_PI_HARNESS_NOTSET' || true)" "0" \
   "a line inside another variable's value never becomes a variable of its own"
-assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^CLAUDE_PI_HARNESS_MULTI=top$' || true)" "1" \
-  "a real multi-line CLAUDE_* value still reaches the child"
-# bash 3.2 reads ${!k} for MCP_A-B without error (measured), but later
-# bash versions reject it as an invalid name. Dropping it keeps one
-# behavior on every bash, and this assertion pins that choice.
-assert_eq "$(printf '%s\n' "$ODD_RUN" | grep -c '^MCP_A-B=' || true)" "0" \
-  "an exported name that is not a valid identifier is dropped"
+assert_eq "$(removed "$ODD_RUN" | grep -cx CLAUDE_PI_HARNESS_MULTI || true)" "0" "a multi-line CLAUDE_* value is kept"
 
-# Also check the stderr warning fires for the mismatched inherited
-# CLAUDE_CONFIG_DIR, naming the winning tier -- without changing the
-# decision (already proven above: the winner is .claude-work, not
-# /wrong/dir). This is cheap to check since we already made the call.
-WARN="$(cd "$FIXHOME/work" && CLAUDE_CONFIG_DIR=/wrong/dir bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
-assert_eq "$(printf '%s\n' "$WARN" | grep -c 'tier: pointer' || true)" "1" \
-  "stderr warns about the ignored inherited CLAUDE_CONFIG_DIR, naming the winning tier"
+# Reached through a symlink or a relative path, the shim still finds lib/ next to bin/.
+mkdir -p "$FIXHOME/linkbin"; ln -s "$ROOT/bin/claude-for-pi" "$FIXHOME/linkbin/decide"
+assert_eq "$(cd "$FIXHOME/work" && "$FIXHOME/linkbin/decide" | sed -n 1p)" "$FIXHOME/.claude-work" \
+  "invoked through a symlink, the shim finds its lib/ and decides"
+assert_eq "$(cd "$ROOT/bin" && ./claude-for-pi | sed -n 1p)" "$FIXHOME/.claude-work" \
+  "invoked through a relative path, the shim finds its lib/ and decides"
 
-# --- Additional coverage: PI_HARNESS_CLAUDE_BIN must win outright, even
-# with a decoy `claude` sitting earlier on PATH. Without this, "we always
-# use PI_HARNESS_CLAUDE_BIN when set" is only ever exercised with nothing
-# else on PATH to tempt the fallback logic. ---
-DECOYBIN="$FIXHOME/decoybin"; mkdir -p "$DECOYBIN"
-cat > "$DECOYBIN/claude" <<'DECOY_EOF'
-#!/usr/bin/env bash
-echo "DECOY=hit"
-DECOY_EOF
-chmod +x "$DECOYBIN/claude"
+# The shim starts nothing: an argument for claude is refused, not passed on.
+cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" -p hi >/dev/null 2>&1; ARG_RC=$?; cd - >/dev/null
+assert_status 2 "$ARG_RC" "an argument it does not know exits 2"
 
-DECOY_RUN="$(cd "$FIXHOME/work" && PATH="$DECOYBIN:$PATH" \
-  PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude" bash "$ROOT/bin/claude-for-pi")"
-assert_eq "$(printf '%s\n' "$DECOY_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-  "PI_HARNESS_CLAUDE_BIN wins even with a decoy claude earlier on PATH (gate)"
-assert_eq "$(printf '%s\n' "$DECOY_RUN" | grep -c '^DECOY=hit$' || true)" "0" \
-  "the decoy claude on PATH never runs when PI_HARNESS_CLAUDE_BIN is set"
-
-# --- Additional coverage: with PI_HARNESS_CLAUDE_BIN unset, the `type -ap
-# claude` fallback must find a DIFFERENT real claude on PATH and must never
-# select the shim itself -- even when the shim is reached through a
-# symlink (a PATH entry literally named `claude`) or a relative path. Each
-# scenario gets its own sentinel gate: a wrong self-selection here would
-# exec the shim recursively or exec fake-claude under the wrong identity,
-# and without the gate that failure mode could look like empty-but-passing
-# output, the exact trap this whole test exists to avoid. ---
-FALLBACK="$FIXHOME/fallback"
-mkdir -p "$FALLBACK/shimbin" "$FALLBACK/realbin"
-ln -s "$ROOT/bin/claude-for-pi" "$FALLBACK/shimbin/claude"
-ln -s "$ROOT/test/fixtures/fake-claude" "$FALLBACK/realbin/claude"
-FBPATH="$FALLBACK/shimbin:$FALLBACK/realbin:/usr/bin:/bin"
-
-# Both invocations below are wrapped in run_with_timeout: a self-exclusion
-# regression here execs the shim into itself and never returns, so an
-# unwrapped $(...) would hang the whole suite rather than fail it (see
-# Finding 3). A timeout is reported as its own FAIL naming what timed out;
-# the sentinel-gate check that would otherwise follow is reported as a
-# SKIP (never a silent pass) since there is no output to check.
-SYMLINK_RUN="$(run_with_timeout "$TIMEOUT_SECS" "cd '$FIXHOME/work' && unset PI_HARNESS_CLAUDE_BIN && PATH='$FBPATH' '$FALLBACK/shimbin/claude'")"
-SYMLINK_RC=$?
-assert_eq "$([ "$SYMLINK_RC" -eq 124 ] && echo TIMED_OUT || echo ok)" "ok" \
-  "type -ap fallback invoked via a symlink does not hang (self-exclusion regression would recurse forever; ${TIMEOUT_SECS}s budget)"
-if [ "$SYMLINK_RC" -eq 124 ]; then
-  assert_skip "type -ap fallback finds the real claude, not itself, invoked via a symlink (gate)" \
-    "prior invocation timed out after ${TIMEOUT_SECS}s -- no output to check"
-else
-  assert_eq "$(printf '%s\n' "$SYMLINK_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-    "type -ap fallback finds the real claude, not itself, invoked via a symlink (gate)"
-fi
-
-RELPATH_RUN="$(run_with_timeout "$TIMEOUT_SECS" "cd '$ROOT/bin' && unset PI_HARNESS_CLAUDE_BIN && PATH='$FBPATH' ./claude-for-pi")"
-RELPATH_RC=$?
-assert_eq "$([ "$RELPATH_RC" -eq 124 ] && echo TIMED_OUT || echo ok)" "ok" \
-  "type -ap fallback invoked via a relative path does not hang (self-exclusion regression would recurse forever; ${TIMEOUT_SECS}s budget)"
-if [ "$RELPATH_RC" -eq 124 ]; then
-  assert_skip "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)" \
-    "prior invocation timed out after ${TIMEOUT_SECS}s -- no output to check"
-else
-  assert_eq "$(printf '%s\n' "$RELPATH_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-    "type -ap fallback finds the real claude, not itself, invoked via a relative path (gate)"
-fi
-
-# --- Coverage gap this plan's review flagged: no test ran
-# bin/claude-for-pi end-to-end from inside a pinned lane -- resolve.test.sh
-# exercises resolve_account directly, and everything above here exercises
-# tier 2 only. That gap is exactly why Critical 1 (an ambiguous .lane-env
-# falling through to a parent pin) survived seven prior tasks. ---
+# --- the shim end-to-end from inside a pinned lane (tier 1) -------------------
 mkdir -p "$FIXHOME/.claude-personal" "$FIXHOME/pinned-lane/sub/deep"
 printf 'export LANE_ACCOUNT=personal\n' > "$FIXHOME/pinned-lane/.lane-env"
-
-# Tier 1 (a valid pinned lane) must beat tier 2's pointer, which is still
-# "work" here -- a DIFFERENT account -- so a wrong precedence would
-# resolve "work" instead and this assertion would catch it.
+# Tier 1 (a valid pinned lane) must beat tier 2's pointer, which is still "work".
 PINNED_RUN="$(cd "$FIXHOME/pinned-lane/sub/deep" && bash "$ROOT/bin/claude-for-pi")"
-assert_eq "$(printf '%s\n' "$PINNED_RUN" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "1" \
-  "shim run from a nested subdir of a valid pinned lane resolves and execs (gate)"
-assert_eq "$(printf '%s\n' "$PINNED_RUN" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
-  "$FIXHOME/.claude-personal" \
-  "shim run from a nested subdir of a valid pinned lane resolves THAT lane's account, beating tier 2's different pointer"
+assert_eq "$(printf '%s\n' "$PINNED_RUN" | sed -n 1p)" "$FIXHOME/.claude-personal" \
+  "run from a nested subdir of a valid pinned lane, the shim picks THAT lane's account over the pointer"
 
-# Tier 1 with an AMBIGUOUS nearest .lane-env must exit 78 and never exec
-# -- Critical 1's exact shape, now exercised through the real shim entry
-# point rather than resolve_account called directly.
+# Tier 1 with an AMBIGUOUS nearest .lane-env must exit 78 and print no folder.
 mkdir -p "$FIXHOME/amb-lane/sub"
 printf 'LANE_ACCOUNT=work\nLANE_ACCOUNT=personal\n' > "$FIXHOME/amb-lane/.lane-env"
-AMB_OUT="$(cd "$FIXHOME/amb-lane/sub" && bash "$ROOT/bin/claude-for-pi" 2>&1)"
-AMB_RC=$?
-assert_status 78 "$AMB_RC" "shim run from a lane whose nearest .lane-env is ambiguous exits 78"
-assert_eq "$(printf '%s\n' "$AMB_OUT" | grep -c '^PI_HARNESS_SENTINEL=ran$' || true)" "0" \
-  "shim run from an ambiguous lane never fires the sentinel (no exec happened)"
+AMB_STDOUT="$(cd "$FIXHOME/amb-lane/sub" && bash "$ROOT/bin/claude-for-pi" 2>"$FIXHOME/amb.err")"
+AMB_RC=$?; AMB_OUT="$(cat "$FIXHOME/amb.err")"
+assert_status 78 "$AMB_RC" "run from a lane whose nearest .lane-env is ambiguous, the shim exits 78"
+assert_eq "$AMB_STDOUT" "" "...and prints no folder"
 
-# EXIT-78 CAUSE (b): the reviewer's exact reproduction -- a readable, valid
-# pointer ("work") sitting in place, with an AMBIGUOUS nearest .lane-env.
-# Pre-fix, the heredoc printed "no .lane-env declaring LANE_ACCOUNT" (false:
-# one is right there) and "fix: pi-acct set <name>" (useless: tier 1 always
-# beats tier 2, so repointing the pointer can never un-stick this). Both
-# claims must be gone; the message must instead name the real file.
+# EXIT-78 CAUSE (b): a valid pointer ("work") in place, with an AMBIGUOUS
+# nearest .lane-env. The message must name the real file and never suggest
+# `pi-acct set`, which cannot fix it (tier 1 always beats tier 2).
 assert_eq "$([ "$AMB_RC" -eq 78 ] && \
              printf '%s' "$AMB_OUT" | grep -qF "$FIXHOME/amb-lane/.lane-env" && \
              printf '%s' "$AMB_OUT" | grep -qF 'declares LANE_ACCOUNT more than once' && \
              ! printf '%s' "$AMB_OUT" | grep -qF 'pi-acct set' && \
              echo ok || echo FAIL)" "ok" \
-  "cause (b) ambiguous pin: exit 78, message names the real .lane-env file, and never suggests pi-acct set (the reviewer's loop)"
+  "cause (b) ambiguous pin: exit 78, message names the real .lane-env file, and never suggests pi-acct set"
 
-# EXIT-78 CAUSE (c): a lane pin naming an account whose ~/.claude-<name>
-# directory does not exist. Pre-fix, the heredoc's hardcoded "tier 1: no
-# .lane-env..." was false here too (there IS one; it names a real but
-# nonexistent account), and "pi-acct set <name>" cannot fix it either,
-# since tier 1 always wins over tier 2's pointer.
+# EXIT-78 CAUSE (c): a lane pin naming an account whose ~/.claude-<name> folder does not exist.
 mkdir -p "$FIXHOME/ghost-dir-lane/sub"
 printf 'LANE_ACCOUNT=ghostacct\n' > "$FIXHOME/ghost-dir-lane/.lane-env"
 GHOSTLANE_ERR="$(cd "$FIXHOME/ghost-dir-lane/sub" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
@@ -259,20 +154,16 @@ rm -f "$PI_HARNESS_TEST_AGENT_DIR/account"
 NOPIN_WORKDIR="$(cd "$FIXHOME/work" && pwd -P)"
 NOPIN_ERR="$(cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
 NOPIN_RC=$?
-assert_status 78 "$NOPIN_RC" "unresolved account exits 78 without exec"
+assert_status 78 "$NOPIN_RC" "an unresolved account exits 78"
 
-# EXIT-78 CAUSE (a): genuinely no pin anywhere and no readable pointer. The
-# pre-fix heredoc's two "tier 1/tier 2" lines happened to already be true
-# here -- this pins that down so a future change can't quietly make it
-# false while leaving causes (b)/(c)/(d) looking fine.
+# EXIT-78 CAUSE (a): no pin anywhere and no readable pointer.
 assert_eq "$([ "$NOPIN_RC" -eq 78 ] && \
              printf '%s' "$NOPIN_ERR" | grep -qF "between $NOPIN_WORKDIR and the home directory" && \
              printf '%s' "$NOPIN_ERR" | grep -qF "no readable $PI_HARNESS_TEST_AGENT_DIR/account" && \
              echo ok || echo FAIL)" "ok" \
   "cause (a) no pin anywhere and no readable pointer: exit 78, message names the dir searched and the absent pointer path"
 
-# EXIT-78 CAUSE (d): a readable pointer naming an account whose
-# ~/.claude-<name> directory does not exist (no lane pin in the way).
+# EXIT-78 CAUSE (d): a readable pointer naming an account whose folder does not exist.
 printf 'ghostptr\n' > "$PI_HARNESS_TEST_AGENT_DIR/account"
 GHOSTPTR_ERR="$(cd "$FIXHOME/work" && bash "$ROOT/bin/claude-for-pi" 2>&1 >/dev/null)"
 GHOSTPTR_RC=$?

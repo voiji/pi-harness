@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A fixed account: the claude-acct provider starts the shim as claude-for-pi@<name>.
+# A fixed account: claude-acct/<name>/<model> runs the shim with --account <name>.
 # resolve_fixed_account checks the name against a lane pin (the pointer is not
 # used), and the shim asks limitswap only to record the account (--keep).
 set -uo pipefail
@@ -34,35 +34,34 @@ assert_eq "$(resolve_failure_fix "$(printf 'FIXED_PIN_CONFLICT\tpersonal\twork\t
 assert_eq "$(resolve_failure_fix "$(printf 'FIXED_ACCOUNT_MISSING_DIR\tghost\t/h/.claude-ghost')" | grep -c '"ghost"')" "1" \
   "the fix line for a missing account names it"
 
-# 2. The shim, started through a claude-for-pi@<name> link
+# 2. The shim with --account <name>
 cat > "$FIXHOME/bin/limitswap" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$@" > "$LIMITSWAP_ARGS"
 STUB
-chmod +x "$FIXHOME/bin/limitswap" "$ROOT/test/fixtures/fake-claude"
-ln -s "$ROOT/bin/claude-for-pi" "$FIXHOME/bin/claude-for-pi@work"
-shim() { # <cwd> <shim path> -> the fake claude's environment on stdout
-  (cd "$1" && PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude" LIMITSWAP_ARGS="$FIXHOME/args" \
-    PATH="$FIXHOME/bin:$PATH" bash "$2" 2>"$FIXHOME/stderr"; echo "rc=$?")
+chmod +x "$FIXHOME/bin/limitswap"
+shim() { # <cwd> [args...] -> the decision on stdout, then rc=<exit>
+  local cwd="$1"; shift
+  (cd "$cwd" && LIMITSWAP_ARGS="$FIXHOME/args" PATH="$FIXHOME/bin:$PATH" \
+    bash "$ROOT/bin/claude-for-pi" "$@" 2>"$FIXHOME/stderr"; echo "rc=$?")
 }
 rm -f "$FIXHOME/args"
-OUT="$(shim "$FIXHOME/free" "$FIXHOME/bin/claude-for-pi@work")"
-assert_eq "$(printf '%s\n' "$OUT" | grep -c "^CLAUDE_CONFIG_DIR=$FIXHOME/.claude-work\$")" "1" \
-  "claude-for-pi@work runs claude on ~/.claude-work (the pointer says personal)"
+OUT="$(shim "$FIXHOME/free" --account work)"
+assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p)" "$FIXHOME/.claude-work" \
+  "--account work decides ~/.claude-work (the pointer says personal)"
 assert_eq "$(grep -cx -- '--keep' "$FIXHOME/args" 2>/dev/null)" "1" "...and passes --keep to limitswap pick"
 assert_eq "$(grep -A1 -x -- '--config-dir' "$FIXHOME/args" 2>/dev/null | tail -1)" "$FIXHOME/.claude-work" \
   "...with the folder of the fixed account"
 
 rm -f "$FIXHOME/args"
-OUT="$(shim "$FIXHOME/free" "$ROOT/bin/claude-for-pi")"
+OUT="$(shim "$FIXHOME/free")"
 assert_eq "$(grep -cx -- '--keep' "$FIXHOME/args" 2>/dev/null)" "0" "plain claude-for-pi passes no --keep"
-assert_eq "$(printf '%s\n' "$OUT" | grep -c "^CLAUDE_CONFIG_DIR=$FIXHOME/.claude-personal\$")" "1" \
+assert_eq "$(printf '%s\n' "$OUT" | sed -n 1p)" "$FIXHOME/.claude-personal" \
   "...and still follows the pointer"
 
 rm -f "$FIXHOME/args"
-ln -s "$ROOT/bin/claude-for-pi" "$FIXHOME/bin/claude-for-pi@personal"
-OUT="$(shim "$FIXHOME/workpin/sub" "$FIXHOME/bin/claude-for-pi@personal")"
-assert_eq "$(printf '%s\n' "$OUT" | tail -1)" "rc=78" "claude-for-pi@personal in a folder pinned to work exits 78"
+OUT="$(shim "$FIXHOME/workpin/sub" --account personal)"
+assert_eq "$(printf '%s\n' "$OUT" | tail -1)" "rc=78" "--account personal in a folder pinned to work exits 78"
 assert_eq "$(grep -c 'claude-acct/work/' "$FIXHOME/stderr")" "1" \
   "...and its fix line names the model form for the pinned account"
 assert_eq "$([ -e "$FIXHOME/args" ] && echo called || echo not-called)" "not-called" "...without asking limitswap"

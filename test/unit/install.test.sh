@@ -152,16 +152,14 @@ GET_OUT="$(
 assert_eq "$(printf '%s\n' "$GET_OUT" | grep -c '^work ')" "1" \
   "PI_HARNESS_TEST_AGENT_DIR unset: pi-acct get resolves the pointer from PI_CODING_AGENT_DIR"
 
-chmod +x "$ROOT/test/fixtures/fake-claude"
 SHIM_OUT="$(
   unset PI_HARNESS_TEST_AGENT_DIR
-  export PI_CODING_AGENT_DIR="$CODING_DIR"
-  export PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude"
+  export PI_CODING_AGENT_DIR="$CODING_DIR" LIMITSWAP_DISABLE=1
   cd "$FIXHOME" && bash "$ROOT/bin/claude-for-pi"
 )"
-assert_eq "$(printf '%s\n' "$SHIM_OUT" | sed -n 's/^CLAUDE_CONFIG_DIR=//p')" \
+assert_eq "$(printf '%s\n' "$SHIM_OUT" | sed -n 1p)" \
   "$FIXHOME/.claude-work" \
-  "PI_HARNESS_TEST_AGENT_DIR unset: the shim also resolves CLAUDE_CONFIG_DIR via PI_CODING_AGENT_DIR"
+  "PI_HARNESS_TEST_AGENT_DIR unset: the shim also resolves the account folder via PI_CODING_AGENT_DIR"
 
 # The exit-78 diagnostic must name the directory it ACTUALLY consulted
 # (PI_CODING_AGENT_DIR here), or it lies to the next person debugging a

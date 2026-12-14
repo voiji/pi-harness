@@ -160,7 +160,7 @@ run_unit "     cc-hooks bridge"                      "$ROOT/test/unit/cc-hooks.t
 # limitswap pick --record-pid, or the limitswap rows in policy/cc-hooks.tsv
 # stop passing --harness pi with that same process ID.
 run_unit "     limitswap wiring"                     "$ROOT/test/unit/limitswap-wiring.test.sh" 1
-# Goes red when: claude-for-pi@<name> stops fixing the account, lets the pointer
+# Goes red when: claude-for-pi --account <name> stops fixing the account, lets the pointer
 # win over it, runs against a lane pin to another account, or stops passing --keep.
 run_unit "     fixed account (claude-acct)"          "$ROOT/test/unit/fixed-account.test.sh" 1
 # Goes red when: claude-for-pi --print-dir starts claude, prints another folder than

@@ -21,12 +21,11 @@ chmod +x "$FIX/bin/limitswap"
 
 # 1. The shim passes its parent's process ID (the Pi process) to pick.
 printf 'work\n' > "$FIX/home/.pi/agent/account"
-chmod +x "$ROOT/test/fixtures/fake-claude"
 # A small sh stands in for Pi: it writes its own $$, then starts the shim as a
 # child (the trailing `:` keeps sh from exec-ing it). bash 3.2 has no $BASHPID.
 (
   cd "$FIX/home/work" && HOME="$FIX/home" PI_HARNESS_TEST_AGENT_DIR="$FIX/home/.pi/agent" \
-    PI_HARNESS_CLAUDE_BIN="$ROOT/test/fixtures/fake-claude" LIMITSWAP_ARGS="$FIX/shim.args" \
+    LIMITSWAP_ARGS="$FIX/shim.args" \
     PATH="$FIX/bin:$PATH" sh -c 'echo $$ > "$1"; bash "$2" > /dev/null 2>&1; :' _ "$FIX/shim.parent" "$ROOT/bin/claude-for-pi"
 )
 RECORDED="$(grep -A1 -x -- '--record-pid' "$FIX/shim.args" 2>/dev/null | tail -1)"
