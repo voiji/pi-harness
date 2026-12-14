@@ -292,12 +292,15 @@ print(sum(1 for l in (r.get("notes") or "").splitlines() if l == "DISPATCH round
 assert_eq "$(beads_red_notes "$DI")" "0" "the route note is not counted as a RED"
 
 # The task string is a POINTER plus the two things a builder cannot derive:
-# which issue is its, and how to talk to the tracker. spawn has no env
-# argument, so both have to arrive as text.
+# which issue is its, and which kit commands reach the tracker. spawn has no
+# env argument, so both have to arrive as text. The actor rides on each kit
+# command (bin/record d, bin/verdict d), never on a hand-typed bd -C.
 assert_eq "$(printf '%s' "$OUT" | grep -c "$DI")" "1" \
   "the task names the builder's issue"
-assert_eq "$(printf '%s' "$OUT" | grep -c -- "--actor d")" "1" \
-  "the task carries the lane's own actor, so the builder is not the hub"
+assert_eq "$(printf '%s' "$OUT" | grep -c -- "/bin/record d remember")" "1" \
+  "the task carries the lane's own actor on bin/record, so the builder is not the hub"
+assert_eq "$(printf '%s' "$OUT" | grep -c -- "/bin/verdict d $DI")" "1" \
+  "...and on bin/verdict"
 assert_eq "$(printf '%s' "$OUT" | grep -c 'bin/verdict')" "1" \
   "the task tells the builder to end through bin/verdict"
 assert_eq "$(printf '%s' "$OUT" | grep -c 'status_write')" "0" \

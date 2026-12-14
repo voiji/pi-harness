@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -uo pipefail
+# The kit's record, for facts and rulings: `bd remember`, `recall`,
+# `memories` and `note`, aimed at THIS kit's database whatever the cwd. A
+# builder's cwd is a lane of the orchestrated repository, so a bare `bd`
+# there reaches that repository's own database, or none. This command finds
+# the kit's database itself, as bin/verdict does, so nobody types `bd -C`
+# and a bare `bd` always means the repository's database.
+#
+# Resolve this script's real location so it works when symlinked onto PATH
+# by install.sh. Without this, $HERE is BIN_DIR and $HERE/../lib does not
+# exist. Measured through a symlink before this fix: bin/lane and
+# bin/dispatch printed "No such file or directory" for every lib they
+# source, and bin/board was worse -- it lost status_dir and still printed
+# a confident "0 lanes: 0 green, 0 red, ..." summary, an empty board that
+# reads as a real one. This block is a copy of pi-acct's; it cannot move
+# to lib/ because it is what finds lib/. test/unit/pi-acct.test.sh asserts
+# every copy stays identical.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+. "$HERE/../lib/beads.sh"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: record <actor> remember [--key <k>] <text>
+       record <actor> recall <key>
+       record <actor> memories [<search>]
+       record <actor> note <issue> <text>
+  Writes and reads this kit's database, never the one in your cwd.
+USAGE
+  exit 2
+}
+[ $# -ge 2 ] || usage
+ACTOR="$1"; VERB="$2"; shift 2
+case "$VERB" in
+  remember|recall|memories|note) ;;
+  *) printf 'record: %q is not one of: remember recall memories note\n' "$VERB" >&2; exit 2 ;;
+esac
+beads_as "$ACTOR" "$VERB" "$@"

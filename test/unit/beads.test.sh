@@ -414,7 +414,9 @@ assert_eq "$(printf '%s' "$KIT_PARKED" | sed -n 's/^\([0-9]*\) parked.*/\1/p')" 
 # section itself names bin/parked twice (once in the reach-it list, once in
 # the deferral rule), so an "== 1" assertion would fail on correct text.
 APPEND="$ROOT/policy/APPEND_SYSTEM.md"
-for verb in "bd prime" "bd remember" "bin/parked"; do
+# `bin/record` replaced `bd remember` (ph-4d2w.9): a bare bd in a lane reaches
+# the repository's database, so facts go through the kit's own command.
+for verb in "bd prime" "bin/record" "bin/parked"; do
   VERB_COUNT="$(grep -cF "$verb" "$APPEND")"
   assert_eq "$([ "$VERB_COUNT" -ge 1 ] && echo named || echo "absent($VERB_COUNT)")" "named" \
     "APPEND_SYSTEM.md names '$verb' at least once"

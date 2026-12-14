@@ -56,8 +56,12 @@ both is refused. Use the cheapest row that fits:
 
 ## Issues and memory
 
-This project's record is a beads database at the repo root, not a markdown
-table. Reach it with `bd`. This section is delivered to every session,
+Two beads databases can be in play. This kit's own holds lane steps, gates,
+verdicts, leases, and the facts and rulings below. Reach it only through the
+kit's commands (`bin/verdict`, `bin/record`, `bin/lanes`, `bin/parked`), which
+find it themselves: never type `bd -C`. A bare `bd` always means the database
+of the repository you stand in, if it has one. As a builder, do not write it.
+This section is delivered to every session,
 orchestrator and builder alike, so which part applies depends on which one
 you are — determine that from how you were started, not from a flag:
 
@@ -87,15 +91,16 @@ lanes),** this is for you:
   description carries a `CONDITION:` line; `bin/parked` fails on one
   without.
 
-**Both roles:**
+**Both roles,** through `<kit>/bin/record <who you are> ...` (the builder's
+task names its absolute path; it runs `bd remember`, `recall`, `memories`
+and `note` against the kit's database, whatever your cwd):
 
-- `bd remember --key <k> <text>` / `bd recall <k>` — measured facts that
-  must survive a new session or an account rotation. A fact you measured
-  belongs here, not only in a reply.
-- `bd note <issue> <text>` — a ruling, with its reason. Rulings written on
-  the issue they rule on cannot be lost when a scratch directory is cleaned
-  up; 31 of them were, once.
+- `record <you> remember --key <k> <text>` / `record <you> recall <k>` —
+  measured facts that must survive a new session or an account rotation. A
+  fact you measured belongs here, not only in a reply.
+- `record <you> note <issue> <text>` — a ruling, with its reason. Rulings
+  written on the issue they rule on cannot be lost when a scratch directory
+  is cleaned up; 31 of them were, once.
 
-Every call needs `--actor <who you are>`: ownership of a claimed issue is by
-assignee, and a call without an actor silently inherits someone else's
-identity.
+The actor is required: ownership of a claimed issue is by assignee, and a
+call without an actor silently inherits someone else's identity.

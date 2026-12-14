@@ -69,10 +69,19 @@ path it needs has to arrive as text, in the brief or in the task string.
 And a builder's cwd is its lane worktree, a **sibling** of this repo, so a
 relative path means something different at each end.
 
-This is also why the task string carries `bd -C <absolute kit root>`:
-without it a builder-side `bd` would discover a database by walking up from
-its own cwd and could write this harness's state into the project it is
-building.
+Two `bd` databases are in play. This kit's holds lane steps, gates,
+verdicts, leases, and the facts and rulings both roles record. Where the
+orchestrated repo has a `.beads`, that repo's own database holds its board,
+and repo-gates forbids a lane to write it. A bare `bd` walks up from the
+cwd, so from a lane it reaches the repo's database, or none. The kit's
+database is therefore reached only through the kit's commands, which find
+it themselves: `bin/verdict`, `bin/record` (facts and rulings: `remember`,
+`recall`, `memories`, `note`), `bin/lanes`, `bin/parked`, `bin/dispatch`.
+The task string names `bin/verdict` and `bin/record` by absolute path and
+no `bd -C`. A bare `bd`, for you or a builder, means the repo's database.
+
+Two steps in Preparing below still type `bd -C <absolute kit root>` by hand
+(pour and stamp). They go away with `bin/prepare`.
 
 ## Preparing and dispatching: two jobs
 
@@ -102,9 +111,9 @@ half-done. It does not exist yet; until it does, do them by hand.
    account. **Keep the `dir` it prints**: that absolute path is the lane's
    cwd, and Dispatch step 1 needs it.
 2. Pour the lane and keep its ids. Your own cwd is the **orchestrated**
-   repo, not this kit -- every `bd` call you make, same as every one a
-   builder makes, needs `-C <absolute kit root>` or it walks up from where
-   you stand and pours the lane into the project's own database instead of
+   repo, not this kit. Until `bin/prepare` exists, these two hand-typed
+   calls need `-C <absolute kit root>`, or `bd` walks up from where you
+   stand and pours the lane into the project's own database instead of
    this kit's:
 
    ```

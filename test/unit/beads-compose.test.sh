@@ -139,10 +139,10 @@ assert_eq "$(L ready | awk -F'\t' -v i="$BUILD" '$1==i{print "listed"}')" "" \
 TASK="$(printf '%s' "$SPAWN" | cut -f5)"
 assert_eq "$(printf '%s' "$TASK" | grep -c "$FIX/auth.brief.md")" "1" \
   "3. the task names the brief by absolute path"
-assert_eq "$(printf '%s' "$TASK" | grep -c "bd -C $(kit_db_root "$ROOT") ")" "1" \
-  "3. the task aims bd at the kit, not at the lane's cwd"
-assert_eq "$(printf '%s' "$TASK" | grep -c -- "--actor auth")" "1" \
-  "3. the task carries the lane's own --actor"
+assert_eq "$(printf '%s' "$TASK" | grep -c "$ROOT/bin/record auth ")" "1" \
+  "3. the task names the kit's own record command, with the lane's own actor"
+assert_eq "$(printf '%s' "$TASK" | grep -c "bd -C")" "0" \
+  "3. the task asks the builder to type no bd -C (the kit's commands find the database)"
 assert_eq "$(printf '%s' "$TASK" | grep -c "$BUILD")" "1" "3. the task names the issue"
 assert_eq "$(printf '%s' "$TASK" | grep -c "bin/verdict")" "1" \
   "3. bin/verdict is the task's only sanctioned close path"
