@@ -55,10 +55,14 @@ export function parseDecision(text: string): Decision {
 	return { dir, remove: lines.slice(1).filter((l) => l.startsWith("-")).map((l) => l.slice(1)) };
 }
 
+// The bridge reads Claude Code's session files through pi's own values of these and
+// fails a request whose env names them; Claude Code needs HOME anyway.
+const KEEP = new Set(["HOME", "USERPROFILE"]);
+
 /** The request env: the caller's, the account's folder, and "" (remove) for each dropped variable. */
 export function requestEnv(d: Decision, base: Record<string, string> = {}): Record<string, string> {
 	const env: Record<string, string> = { ...base };
-	for (const name of d.remove) env[name] = "";
+	for (const name of d.remove) if (!KEEP.has(name.toUpperCase())) env[name] = "";
 	env.CLAUDE_CONFIG_DIR = d.dir;
 	return env;
 }

@@ -21,7 +21,7 @@ out.splitBare = String(splitModel("claude-opus-5-5"));
 out.models = accountModels(["work", "personal"], [{ id: "m1", name: "M1" }]).map((m) => m.id + "=" + m.name).join(",");
 out.parse = JSON.stringify(parseDecision("/h/.claude-work\n-ANTHROPIC_API_KEY\n-NODE_OPTIONS\n"));
 try { parseDecision("claude-for-pi: no account"); out.parseBad = "accepted"; } catch { out.parseBad = "refused"; }
-out.env = JSON.stringify(requestEnv({ dir: "/h/.claude-p", remove: ["ANTHROPIC_API_KEY"] }, { HTTPS_PROXY: "p", CLAUDE_CONFIG_DIR: "/x" }));
+out.env = JSON.stringify(requestEnv({ dir: "/h/.claude-p", remove: ["ANTHROPIC_API_KEY", "USERPROFILE", "HOME"] }, { HTTPS_PROXY: "p", CLAUDE_CONFIG_DIR: "/x" }));
 
 const decisions: any[] = []; const sent: any[] = [];
 (globalThis as any).__claudeAcctDecide = async (account: string | undefined) => {
@@ -71,7 +71,7 @@ assert_eq "$(got models)" "work/m1=M1 (work),personal/m1=M1 (personal)" "account
 assert_eq "$(got parse)" '{"dir":"/h/.claude-work","remove":["ANTHROPIC_API_KEY","NODE_OPTIONS"]}' "parseDecision reads the folder and the dropped variables"
 assert_eq "$(got parseBad)" "refused" "...and refuses output with no folder"
 assert_eq "$(got env)" '{"HTTPS_PROXY":"p","CLAUDE_CONFIG_DIR":"/h/.claude-p","ANTHROPIC_API_KEY":""}' \
-  "requestEnv keeps the caller's env, sets the folder over any inherited one, and blanks each dropped variable"
+  "requestEnv keeps the caller's env, sets the folder over any inherited one, blanks each dropped variable, never HOME or USERPROFILE (the bridge refuses them)"
 assert_eq "$(got regs)" "claude-acct" "the factory registers one provider, claude-acct"
 assert_eq "$(got ids)" "auto/m1,auto/m2,work/m1,work/m2,personal/m1,personal/m2,broken/m1,broken/m2" \
   "...with every bridge model under auto and under every account"
