@@ -41,6 +41,17 @@ required, and `brief_validate` refuses any field still holding a `<...>`
 placeholder -- so the template as shipped does not validate, on purpose.
 "Files in scope" bounds the lane; "Do not run" names the global gate.
 
+`Authorized:` says what the builder may do beyond editing the files in
+scope: `none`, or a comma list from `push`, `network`, `install`, `service`
+and `outside-scope` (the set is `BRIEF_AUTHORIZED` in `lib/brief.sh`).
+Write only what the owner decided, never what you would allow yourself.
+`brief_validate` refuses a missing field, a placeholder and a token outside
+the set, naming the token. Committing on the lane's branch needs no entry:
+every lane does it. The field is workflow control for a cooperating
+builder, not a security boundary: the kit checks the words in the brief,
+never what the builder does afterwards (the same limit as "The gate is not
+a security boundary" below).
+
 ## The one path rule
 
 **Every path that crosses the hub<->builder boundary is absolute, and you

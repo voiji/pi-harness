@@ -12,7 +12,44 @@ BRIEF_TIERS='mechanical feature deep tracer'
 # environment variable -- everything crossing the hub<->builder boundary has
 # to arrive as text the hub computed.
 brief_required_fields() {
-  printf '%s\n' Objective Tier 'Files in scope' Verify Report Issue Account 'Done means' 'Do not run'
+  printf '%s\n' Objective Tier 'Files in scope' Verify Report Issue Account Authorized 'Done means' 'Do not run'
+}
+
+# `Authorized` states what the builder may do beyond editing the files in
+# scope: `none`, or a comma list from this closed set. What it does not list
+# is not allowed. A permission counts only when the owner decided it, and the
+# hub records that decision here. Committing on the lane's own branch is not
+# in the set: every lane does it (seam-scan of lanes/*.brief.md, 2026-12-14).
+#   push           push or open a pull request
+#   network        reach a host other than the model provider (fetch, curl)
+#   install        add or upgrade a dependency, or install a tool
+#   service        start a long-running process (a dev server, a database)
+#   outside-scope  edit a file that "Files in scope" does not list
+# Workflow control for a cooperating builder, not a security boundary: the
+# kit checks the words, never what the builder then does.
+BRIEF_AUTHORIZED='push network install service outside-scope'
+
+brief_check_authorized() { # <value> -> 0 | 2, naming the first unknown token
+  local v="${1-}" tok w ok
+  [ "$v" = none ] && return 0
+  # Word splitting drops the empty field after a trailing comma, so the loop
+  # below would never see it.
+  case "${v%"${v##*[![:space:]]}"}" in *,)
+    printf 'brief_validate: field Authorized ends in an empty token: %s\n' "$v" >&2
+    return 2 ;; esac
+  local IFS=','
+  for tok in $v; do
+    tok="${tok#"${tok%%[![:space:]]*}"}"; tok="${tok%"${tok##*[![:space:]]}"}"
+    ok=0
+    IFS=' '
+    for w in $BRIEF_AUTHORIZED; do [ "$tok" = "$w" ] && ok=1; done
+    IFS=','
+    [ "$ok" = 1 ] || {
+      printf 'brief_validate: field Authorized names %q, which is not one of: none, %s\n' \
+        "$tok" "$BRIEF_AUTHORIZED" >&2
+      return 2; }
+  done
+  return 0
 }
 
 # `Report` is the only remaining path field. `Status` is gone: a lane's state
@@ -63,6 +100,7 @@ brief_validate() { # <file> -> 0 | 2, naming the first missing field on stderr
     brief_is_placeholder "$v" && {
       printf 'brief_validate: field %s still holds a placeholder: %s\n' "$name" "$v" >&2
       return 2; }
+    [ "$name" = Authorized ] && { brief_check_authorized "$v" || return 2; }
     local w
     for w in $BRIEF_ABSOLUTE_FIELDS; do
       [ "$name" = "$w" ] || continue

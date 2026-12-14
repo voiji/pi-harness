@@ -98,6 +98,7 @@ cat > "$brief" <<EOF
 - Report: $FIX/docs/lanes/2026-11-18-auth-report.md
 - Issue: auth-1
 - Account: work
+- Authorized: none
 - Done means: counts with denominators.
 - Do not run: the global gate
 EOF
@@ -264,6 +265,7 @@ cat > "$D_BRIEF" <<EOF
 - Report: $FIX/d-report.md
 - Issue: $DI
 - Account: work
+- Authorized: none
 - Done means: tests pass
 - Do not run: the global gate
 EOF
@@ -398,6 +400,19 @@ TRACER_RC=$?
 assert_status 2 "$TRACER_RC" "dispatch refuses a brief whose tier fails after brief_validate"
 assert_eq "$(beads_issue_status "$TI")" "open" \
   "a brief that fails after validate leaves NO phantom claim (the step is still open)"
+
+# ===== an Authorized: token outside the closed set: no spawn args, no claim =====
+# Goes red when: brief_validate stops checking Authorized, or bin/dispatch
+# claims before it validates.
+AI_="$(beads_hub q "authorized token refused")"
+AUTH_BRIEF="$FIX/auth-bad.brief.md"
+sed 's/^- Authorized: none$/- Authorized: push, deploy/' "$D_BRIEF" > "$AUTH_BRIEF"
+AUTH_OUT="$(PI_HARNESS_BEADS_DIR="$DRIG" PI_HARNESS_SKIP_HEARTBEAT=1 \
+  bash "$ROOT/bin/dispatch" "$AUTH_BRIEF" "$FIX" "$AI_" 2>/dev/null)"; AUTH_RC=$?
+assert_status 2 "$AUTH_RC" "dispatch refuses a brief whose Authorized names a token outside the set"
+assert_eq "$AUTH_OUT" "" "a refused Authorized prints no spawn args"
+assert_eq "$(beads_issue_status "$AI_")" "open" \
+  "a refused Authorized leaves NO claim (the step is still open)"
 
 # ===== the round-CAP boundary, through the REAL bin/dispatch =====
 # Off-by-one here breaks in opposite, equally bad directions: one side of

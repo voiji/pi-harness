@@ -18,6 +18,7 @@ cat > "$good" <<EOF
 - Report: $FIX/docs/lanes/2026-11-18-auth-report.md
 - Issue: drig-42
 - Account: work
+- Authorized: none
 - Done means: the Verify command's counts with denominators.
 - Do not run: bun run gates (the hub runs it)
 EOF
@@ -31,7 +32,7 @@ brief_validate "$good"; assert_status 0 $? "a complete brief validates"
 assert_eq "$(brief_tier "$good")" "feature" "brief_tier reads the tier"
 
 # every required field is actually required -- drop each in turn
-for f in Objective Tier 'Files in scope' Verify Report Issue Account 'Done means' 'Do not run'; do
+for f in Objective Tier 'Files in scope' Verify Report Issue Account Authorized 'Done means' 'Do not run'; do
   grep -v "^- $f:" "$good" > "$FIX/missing.md"
   brief_validate "$FIX/missing.md" >/dev/null 2>&1
   assert_status 2 $? "validate refuses a brief missing: $f"
@@ -70,7 +71,7 @@ assert_eq "$(printf '%s\n' "$TPL_ERR" | grep -c 'placeholder')" "1" \
 brief_validate "$good"; assert_status 0 $? "a filled-in brief still validates"
 
 # each required field, individually, is refused while it holds a placeholder
-for f in Objective Verify Report Issue; do
+for f in Objective Verify Report Issue Authorized; do
   sed -E "s|^- $f:.*|- $f: <still a placeholder>|" "$good" > "$FIX/ph.md"
   brief_validate "$FIX/ph.md" >/dev/null 2>&1
   assert_status 2 $? "validate refuses a placeholder in: $f"
@@ -124,5 +125,26 @@ assert_status 0 $? "a Verify using process substitution (diff <(a) <(b)) validat
 sed -E 's|^- Done means:.*|- Done means: bun test passes and Map<string, Foo> is gone.|' "$good" > "$FIX/generic-donemeans.md"
 brief_validate "$FIX/generic-donemeans.md" >/dev/null 2>&1
 assert_status 0 $? "a Done means containing Map<string, Foo> validates"
+
+# --- Authorized: none, or a comma list from a closed set ---
+# Goes red when: the value is not checked, the set is not closed, or the
+# refusal does not name the token.
+assert_eq "$(brief_field "$good" Authorized)" "none" "the fixture brief says Authorized: none"
+sed -E 's|^- Authorized:.*|- Authorized: push, network|' "$good" > "$FIX/auth-list.md"
+brief_validate "$FIX/auth-list.md"; assert_status 0 $? "a known list (push, network) validates"
+sed -E 's|^- Authorized:.*|- Authorized: push,network,install,service,outside-scope|' "$good" > "$FIX/auth-all.md"
+brief_validate "$FIX/auth-all.md"; assert_status 0 $? "every member of the set, with no spaces, validates"
+sed -E 's|^- Authorized:.*|- Authorized: push, deploy|' "$good" > "$FIX/auth-bad.md"
+brief_validate "$FIX/auth-bad.md" >/dev/null 2>&1
+assert_status 2 $? "a token outside the set is refused"
+AUTH_ERR="$(brief_validate "$FIX/auth-bad.md" 2>&1 >/dev/null)"
+assert_eq "$(printf '%s\n' "$AUTH_ERR" | grep -c 'names deploy,')" "1" \
+  "the refusal names the unknown token"
+sed -E 's|^- Authorized:.*|- Authorized: push,|' "$good" > "$FIX/auth-trail.md"
+brief_validate "$FIX/auth-trail.md" >/dev/null 2>&1
+assert_status 2 $? "an empty token (a trailing comma) is refused"
+sed -E 's|^- Authorized:.*|- Authorized: none, push|' "$good" > "$FIX/auth-none-push.md"
+brief_validate "$FIX/auth-none-push.md" >/dev/null 2>&1
+assert_status 2 $? "none mixed with a permission is refused"
 
 assert_summary

@@ -67,6 +67,9 @@ context; that is the whole point of a bounded lane.
 - Do **not** run `bd prime`.
 - Do **not** poll `bd ready` or `bin/lanes` for other work.
 - Do **not** `bd defer` anything.
+- Do beyond the files in scope only what the brief's `Authorized:` line lists
+  (`push`, `network`, `install`, `service`, `outside-scope`). `none` means none.
+  If the work needs more, stop and say so in your report; do not ask for it mid-lane.
 
 That is the orchestrator's job, and doing it yourself means reading
 context you were never scoped to carry.

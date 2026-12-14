@@ -23,6 +23,7 @@ tests a path that was never relative to it.
 - Report: <ABSOLUTE path, e.g. /abs/path/to/repo/docs/lanes/2026-11-18-auth-report.md>
 - Issue: <the beads issue id for this lane's step. The hub reads it from `bd mol pour --json`'s id_mapping.>
 - Account: <work|personal. Recorded for the trail; the lane's .lane-env decides.>
+- Authorized: <none, or a comma list from: push, network, install, service, outside-scope. Only what the owner decided. What it does not list, the builder does not do.>
 - Done means: <the Verify command's counts with denominators. Note: a separate auditor checks the lane after you close — see "The audit gate" in docs/HUB.md.>
 - Do not run: the global gate (the hub runs it)
 

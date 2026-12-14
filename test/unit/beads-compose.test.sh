@@ -119,6 +119,7 @@ cat > "$FIX/auth.brief.md" <<EOF
 - Report: $FIX/auth-report.md
 - Issue: $BUILD
 - Account: work
+- Authorized: none
 - Done means: tests pass
 - Do not run: the global gate
 EOF

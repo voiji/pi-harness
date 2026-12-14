@@ -134,6 +134,7 @@ fill 'Verify'         'true'
 fill 'Report'         "$REPORT_PATH"
 fill 'Issue'          "$CISSUE"
 fill 'Account'        'work'
+fill 'Authorized'     'none'
 fill 'Done means'     "the Verify command's counts with denominators."
 # Status is no longer a brief field at all (Task 6 retired it from the
 # contract; Task 9 retired the file and the board that read it). A lane's
