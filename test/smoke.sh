@@ -358,7 +358,7 @@ LIVE_CALL_OK=0
 # output format change. A command that silently produces no output
 # yields out="" here, which still fails this comparison, never passes.
 out="$(cd "$ROOT" && PI_ACCOUNT_UNUSED=1 pi -p --no-session --model "claude-sdk/$SENTINEL" \
-      "Reply with exactly SMOKEOK and nothing else." 2>&1 | tail -1)"
+      "Reply with exactly SMOKEOK and nothing else." </dev/null 2>&1 | tail -1)"  # pi -p waits for stdin EOF
 assert_eq "$out" "SMOKEOK" "8 live call returns the expected text"
 [ "$out" = "SMOKEOK" ] && LIVE_CALL_OK=1
 
