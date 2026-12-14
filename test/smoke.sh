@@ -149,6 +149,7 @@ run_unit "     install idempotence"                 "$ROOT/test/unit/install.tes
 run_unit "     brief contract"                       "$ROOT/test/unit/brief.test.sh" 2
 run_unit "     usage-limit matcher"                  "$ROOT/test/unit/limits.test.sh" 1
 run_unit "     kit record from another repo"        "$ROOT/test/unit/record.test.sh" 2
+run_unit "     prepare (worktree, pour, stamp, undo)" "$ROOT/test/unit/prepare.test.sh" 4
 run_unit "     lane create/pin/rm"                   "$ROOT/test/unit/lane.test.sh" 4
 run_unit "     dispatch guardrails"                  "$ROOT/test/unit/dispatch.test.sh" 80
 # Goes red when: the spawn guard lets through a spawn with no model, no

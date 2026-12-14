@@ -79,9 +79,7 @@ it themselves: `bin/verdict`, `bin/record` (facts and rulings: `remember`,
 `recall`, `memories`, `note`), `bin/lanes`, `bin/parked`, `bin/dispatch`.
 The task string names `bin/verdict` and `bin/record` by absolute path and
 no `bd -C`. A bare `bd`, for you or a builder, means the repo's database.
-
-Two steps in Preparing below still type `bd -C <absolute kit root>` by hand
-(pour and stamp). They go away with `bin/prepare`.
+Preparing a lane goes through `bin/prepare` for the same reason.
 
 ## Preparing and dispatching: two jobs
 
@@ -103,44 +101,49 @@ your turn is no longer what schedules the next step.
 
 ## Preparing
 
-These three steps are due to become one command, `bin/prepare <project>
-<lane> <account> <brief>`, so that the pour and the stamp cannot be left
-half-done. It does not exist yet; until it does, do them by hand.
+Write the brief first: `lanes/<name>.brief.md` from `policy/BRIEF-TEMPLATE.md`,
+every placeholder filled except `Issue:`. `Report:` is absolute. Then, from
+the orchestrated repo:
 
-1. `bin/lane new <name> <account>` -- creates the worktree and pins the
-   account. **Keep the `dir` it prints**: that absolute path is the lane's
-   cwd, and Dispatch step 1 needs it.
-2. Pour the lane and keep its ids. Your own cwd is the **orchestrated**
-   repo, not this kit. Until `bin/prepare` exists, these two hand-typed
-   calls need `-C <absolute kit root>`, or `bd` walks up from where you
-   stand and pours the lane into the project's own database instead of
-   this kit's:
+```
+bin/prepare <project-issue|-> <lane> <account> lanes/<name>.brief.md
+```
 
-   ```
-   bd -C <absolute kit root> --actor hub mol pour lane --var lane=<name> --json
-   ```
+It does the whole of Preparing as one step, or none of it:
 
-   The `id_mapping` gives you `lane.build`, `lane.verify`, `lane.audit` and
-   `lane.gate-audit`. Stamp the paths you computed onto the step you are
-   about to dispatch:
+1. It checks the brief before anything changes: the fields, the tier or
+   override route, and that its `Issue:` is still a placeholder. A brief
+   that names a step was prepared once, and a second run is refused, so
+   nothing is poured twice.
+2. It makes the worktree with `bin/lane new <lane> <account>`. If `<lane>`
+   is already a lane of this kit, pinned to the same account, it reuses it:
+   that is a fix round, a new molecule in the same worktree, with a brief of
+   its own (`<name>-fix.brief.md`). A worktree another tool made is never
+   reused.
+3. It pours the lane molecule, named for the brief's stem (the builder's
+   actor), into this kit's database.
+4. It stamps `report`, `brief` and `project_issue` on the build step.
+   Metadata is not `{{var}}`-substituted at pour time, which is why it is
+   stamped. Pass the project issue whenever the lane may have fix rounds:
+   `bin/lane rm` finds every round's files through it. `-` stamps none.
+5. It writes the build step's id into the brief's `Issue:` line, and
+   validates the brief again.
 
-   ```
-   bd -C <absolute kit root> --actor hub update <step> --set-metadata report=<abs> --set-metadata brief=<abs>
-   ```
+If any step after the first fails, it undoes the run: it burns the
+molecule, removes a worktree it made, and restores the brief, then says so.
+It prints `key<TAB>value` lines: `dir` (the lane's cwd, for Dispatch step
+1), `molecule`, `build`, `verify`, `audit`, `gate` and `brief`. Keep the
+`gate` id: `bd list` never shows a gate bead (see "The audit gate").
 
-   Metadata is **not** `{{var}}`-substituted at pour time, which is why you
-   stamp it rather than putting it in the formula.
-3. Write `lanes/<name>.brief.md`, filling in every placeholder. `Report:` is
-   absolute; `Issue:` is the step id from step 2.
-
-A step that is ready but has no brief, no worktree or no stamped paths is
-not dispatchable, by you or by a controller.
+A tester's brief for `verify` is not prepared this way: it reuses the
+lane's molecule. Write `lanes/<name>-verify.brief.md` with the `verify` id
+that `bin/prepare` printed.
 
 ## Dispatch
 
 With no controller running, this is yours.
 
-1. `bin/dispatch lanes/<name>.brief.md <the absolute dir from Preparing step 1> <the step id>`
+1. `bin/dispatch lanes/<name>.brief.md <the dir bin/prepare printed> <the step id>`
    -- **claims the step, stamps the round, takes the lease**, then prints
    the spawn arguments. If it refuses, do not spawn: a refusal means the
    step already has a builder.

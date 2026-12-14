@@ -90,8 +90,8 @@ BIN="$FIX/bin"; mkdir -p "$BIN"
 PI_HARNESS_BIN_DIR="$BIN" bash "$ROOT/install.sh" >/dev/null 2>&1
 export PATH="$BIN:$PATH"
 # board is retired (Task 9); the current command set is lane, dispatch,
-# lanes, parked, verdict, heartbeat.
-assert_eq "$(for c in lane dispatch lanes parked verdict heartbeat; do
+# lanes, parked, verdict, heartbeat, prepare, record.
+assert_eq "$(for c in lane dispatch lanes parked verdict heartbeat prepare record; do
   command -v "$c" >/dev/null 2>&1 || { echo missing; break; }; done; echo ok | tail -1)" \
   "ok" "0. every command docs/HUB.md names is on PATH after install.sh"
 
@@ -199,6 +199,19 @@ assert_eq "$(printf '%s' "$TASK_BRIEF" | cut -c1)" "/" \
 # THE seam assertion: readable from the lane, which is where the builder runs.
 assert_eq "$( (cd "$LANE_DIR" && [ -r "$TASK_BRIEF" ] && echo readable || echo unreadable) )" \
   "readable" "3. the brief is readable FROM THE LANE'S CWD (Critical 1a)"
+
+# ===== step 3b: HUB.md's Preparing, as one command, then Dispatch =====
+# The same template-filled brief, its Issue back to a placeholder, prepared by
+# the installed `prepare` from the orchestrated repo and dispatched as printed.
+# Goes red when: prepare's output no longer fits dispatch's arguments.
+mkdir -p "$CDRIG/.beads/formulas"; cp "$ROOT/.beads/formulas/lane.formula.toml" "$CDRIG/.beads/formulas/"
+sed -E 's|^- Issue:.*$|- Issue: <filled in by bin/prepare>|' "$BRIEF" > "$REPO/lanes/pp.brief.md"
+PREP="$(cd "$REPO" && prepare - pp work lanes/pp.brief.md 2>/dev/null)"
+assert_status 0 $? "3b. prepare exits 0 from the orchestrated repo"
+PP_DIR="$(awk -F'\t' '$1=="dir"{print $2}' <<<"$PREP")"; PP_BUILD="$(awk -F'\t' '$1=="build"{print $2}' <<<"$PREP")"
+PP_ARGS="$(cd "$REPO" && dispatch lanes/pp.brief.md "$PP_DIR" "$PP_BUILD" 2>&1)"
+assert_status 0 $? "3b. dispatch takes the dir and build id prepare printed"
+assert_eq "$(cut -f4 <<<"$PP_ARGS")" "$PP_DIR" "3b. the spawn cwd is the lane dir prepare printed"
 
 # ===== nothing above reached a real pi or claude =====
 assert_eq "$([ -e "$CANARY" ] && cat "$CANARY" || echo none)" "none" \
