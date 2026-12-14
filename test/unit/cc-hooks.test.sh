@@ -134,10 +134,49 @@ assert_eq "$(PI_HARNESS_CC_HOOKS=off PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" 
 assert_eq "$(PI_HARNESS_CC_HOOKS= PI_HARNESS_CC_HOOKS_TABLE="$FIX/table.tsv" node "$FIX/off.ts" 2>&1)" "8" "...and without it all eight handlers are registered"
 assert_eq "$(PI_HARNESS_CC_HOOKS_TABLE="$FIX/nope.tsv" node "$FIX/off.ts" 2>&1)" "0" "an unreadable table registers nothing"
 # The shipped table, and neither jcodemunch session hook (see the table's own comment).
-assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "12" "the shipped table has twelve rows (six hooks, the question block, two safety-net rows, three limitswap rows)"
+assert_eq "$(grep -vc '^#' "$ROOT/policy/cc-hooks.tsv")" "13" "the shipped table has thirteen rows (six hooks, the guard's env row, the question block, two safety-net rows, three limitswap rows)"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'docledger')" "0" "no row runs docledger, which has had no hook entry point since its strip"
-assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'block-owed-verification' )" "1" "the verification guard is shipped once..."
-assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep 'block-owed-verification' | cut -f3)" "all,closed" "...and fails closed"
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'OWED_VERIFY_HOOK' )" "2" "the verification guard is shipped once, through its env row..."
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep 'OWED_VERIFY_HOOK' | grep -v '^env' | cut -f3)" "all,closed" "...and fails closed"
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c '\.claude/hooks/block-owed')" "1" "...from the repository's own copy only"
+assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -c 'HOME/\.claude/hooks/block-owed')" "0" "...never from a global copy under ~/.claude/hooks"
+
+# ---- the owed-verification guard comes from the repository's own copy ----
+# Goes red when: the env row stops resolving from the session's repository, the
+# row runs the guard twice, or a repository without the file blocks bash.
+# The two shipped rows, verbatim, against a stub guard that logs every run.
+grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep 'OWED_VERIFY_HOOK' > "$FIX/owed.tsv"
+for r in withhook nohook; do
+  git init -q "$FIX/$r"
+done
+mkdir -p "$FIX/withhook/.claude/hooks"
+cat > "$FIX/withhook/.claude/hooks/block-owed-verification.sh" <<OWED
+#!/bin/sh
+in=\$(cat); echo ran >> "$FIX/owed.log"
+case "\$in" in *'git push'*) [ -f "$FIX/withhook/marker" ] && { echo "owed: verify first" >&2; exit 2; } ;; esac
+exit 0
+OWED
+chmod +x "$FIX/withhook/.claude/hooks/block-owed-verification.sh"
+touch "$FIX/withhook/marker"
+cat > "$FIX/owed.ts" <<PROBE
+import ext from "$ROOT/extensions/cc-hooks.ts";
+const h: any = {}; ext({ on: (n: string, f: any) => { h[n] = f; } });
+const ctx = { cwd: process.cwd() };
+const r1 = h.tool_call ? await h.tool_call({ toolName: "bash", input: { command: "git push origin main" }, toolCallId: "p1" }, ctx) : undefined;
+const r2 = h.tool_call ? await h.tool_call({ toolName: "bash", input: { command: "ls" }, toolCallId: "p2" }, ctx) : undefined;
+console.log("push=" + String(r1?.block ?? false));
+console.log("ls=" + String(r2?.block ?? false));
+PROBE
+owed() { ( cd "$FIX/$1" && env -u PI_SESSION_ID -u OWED_VERIFY_HOOK PI_HARNESS_CC_HOOKS_TABLE="$FIX/owed.tsv" node "$FIX/owed.ts" 2>&1 ); }
+rm -f "$FIX/owed.log"
+OUT="$(owed withhook)"
+assert_eq "$(got push)" "true" "in a repository with the guard, a push with an active marker is blocked"
+assert_eq "$(got ls)" "false" "...and another bash call runs"
+assert_eq "$(grep -c ran "$FIX/owed.log")" "2" "...and the guard ran exactly once per call (push once, ls once)"
+rm -f "$FIX/owed.log"
+OUT="$(owed nohook)"
+assert_eq "$(got push)" "false" "in a repository without the guard, bash calls run (the closed row is dropped, not blocking)"
+assert_eq "$([ -f "$FIX/owed.log" ] && echo ran || echo none)" "none" "...and no guard ran at all"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -cE $'^PreToolUse\tquestion\tchild\t')" "1" "children get a PreToolUse row that refuses the question tool"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep 'CC_SAFETY_NET_BIN' | grep -v '^env' | cut -f2,3)" $'bash\tall' "the safety net guards bash only and fails open"
 assert_eq "$(grep -v '^#' "$ROOT/policy/cc-hooks.tsv" | grep -cE '^(SessionStart|PreCompact)')" "0" "the shipped table carries no SessionStart or PreCompact row"
