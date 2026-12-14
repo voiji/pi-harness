@@ -19,8 +19,9 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
 
 ## What is in it
 
-- **Accounts** — account resolution and switching (`bin/pi-acct`), the `claude` shim
-  (`bin/claude-for-pi`), environment hygiene, jCodeMunch MCP and the graphify skill.
+- **Accounts** — account resolution and switching (`bin/pi-acct`), the account decision
+  (`bin/claude-for-pi`, which prints the account folder for each turn and starts
+  nothing), environment hygiene, jCodeMunch MCP and the graphify skill.
   `install.sh` sets it up and gives pi a Claude startup model
   (`PI_HARNESS_DEFAULT_MODEL`, default `claude-acct/auto/claude-opus-5-5`) where settings
   have none. The `claude-acct` provider (`extensions/claude-acct.ts`) offers the same
@@ -91,10 +92,12 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   closes each lane's audit gate; it is workflow control, not a security boundary (see
   "The gate is not a security boundary" in `docs/HUB.md`).
 - **Model routing** — one table, `policy/spawn-tiers.tsv`, maps a task's shape to a
-  model and a thinking level. `bin/dispatch` routes lanes by it unless the brief
-  overrides its row with a reason (`bin/lanes routes` scores the two against each
-  other), every session's policy restates it, and `extensions/spawn-guard.ts` refuses
-  a `spawn` that names neither.
+  model and a thinking level. `bin/dispatch` routes lanes by it, unless the brief
+  overrides its row with a reason. `bin/lanes routes` scores the two against each
+  other. Every session's policy restates the table. `extensions/spawn-guard.ts`
+  refuses a `spawn` that does not name both a model and a thinking level. It also
+  refuses a model that is not `claude-bridge/` or `claude-acct/`. A resumed child
+  passes.
 
 Not included: wiring headroom into pi. Revisit when a measured pi session shows tool
 results over 2000 tokens making up more than 25% of input tokens.

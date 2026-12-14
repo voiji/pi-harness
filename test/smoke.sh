@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks 1-5 are offline and gate every change. 6-11 need the real accounts.
+# The "offline checks" half gates every change. The "live checks" half needs
+# the real accounts.
 # A skip counts against the denominator; it is never a pass.
 #
 # Every row below carries a one-line "goes red when" comment immediately
@@ -9,7 +10,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/test/lib/assert.sh"
 . "$ROOT/test/lib/env.sh"   # pin python3 before anything redirects HOME
-# This file creates the wrapdir the 12 child suites then inherit and reuse,
+# This file creates the wrapdir the child suites then inherit and reuse,
 # so it is the OWNER and the only process that may remove it. The offline
 # path exits without ever reaching the live half's trap, so register the
 # cleanup here rather than only there -- otherwise `--offline` leaks exactly
