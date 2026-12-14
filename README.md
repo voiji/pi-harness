@@ -81,7 +81,9 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   `.pi/lane-setup.sh`) with the lane's brief/report/audit files before removing it; a
   failing hook removes nothing.
 - **The record** — a lane's state lives in `bd` (the beads CLI over dolt), read through
-  `bin/lanes`, `bin/verdict`, `bin/heartbeat` and `bin/parked`. A separate auditor
+  `bin/lanes`, `bin/verdict`, `bin/record`, `bin/heartbeat` and `bin/parked`, which
+  find the kit's database from any cwd. A bare `bd` means the orchestrated repo's own
+  database. A separate auditor
   closes each lane's audit gate; it is workflow control, not a security boundary (see
   "The gate is not a security boundary" in `docs/HUB.md`).
 - **Model routing** — one table, `policy/spawn-tiers.tsv`, maps a task's shape to a
@@ -115,7 +117,7 @@ The workspace controller that `docs/HUB.md` mentions is designed there but not b
 
 ## Verifying
 
-- `bash test/smoke.sh --offline`: 24 checks, no API calls, gates every change. One of
+- `bash test/smoke.sh --offline`: 26 checks, no API calls, gates every change. One of
   them, `test/unit/compose.test.sh`, walks `docs/HUB.md`'s whole Preparing and Dispatch procedure
   end to end against the real binaries with a stub in place of `pi`/`claude`; it is the
   check that fails if the pieces stop fitting together.
