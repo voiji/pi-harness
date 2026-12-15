@@ -82,6 +82,16 @@ acct_dir() { # <name> -> path, or exit 1 (bad name, no HOME, or no such director
   printf '%s\n' "$dir"
 }
 
+acct_name_of_dir() { # <folder> -> account name; rc 1 when it is not ~/.claude-<valid name>
+  # The inverse of acct_path. limitswap answers with a folder, and the
+  # model-access store (lib/model-access.sh) keys on the name.
+  local d="${1-}" n
+  [ -n "${HOME-}" ] && [ "${d%/*}" = "${HOME-}" ] || return 1
+  n="${d##*/.claude-}"
+  [ "$n" != "$d" ] && [[ "$n" =~ $ACCT_NAME_RE ]] && [ "$n" != "default" ] || return 1
+  printf '%s\n' "$n"
+}
+
 acct_list() { # valid names whose directory exists; directories only
   local d n
   for d in "${HOME-}"/.claude-*; do

@@ -4,11 +4,14 @@
 # folder to pi-claude-bridge as CLAUDE_CONFIG_DIR, so the account rules (lane
 # pin, pointer, no ~/.claude fallback, limitswap) stay in this one place.
 #
-#   claude-for-pi [--print-dir] [--account <name>] [--record-pid <pid>]
+#   claude-for-pi [--print-dir] [--account <name>] [--record-pid <pid>] [--model <id>]
 #
 # --print-dir is accepted and changes nothing (the only mode). It prints the
 # folder, then "-NAME" for each exported variable the allowlist in
 # lib/claude.sh would not pass to claude. Exit 78 when no account resolves.
+# With --model <id>, it also skips an account that refuses that model (the
+# learned store in lib/model-access.sh). Exit 79 when no account here can run
+# it; extensions/claude-acct.ts then falls back to another model.
 #
 # It does NOT run `claude auth status`: measured 265-411 ms on every request.
 # The login gate lives in `pi-acct set`.
@@ -31,15 +34,17 @@ done
 HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/accounts.sh"
 . "$HERE/../lib/resolve.sh"
+. "$HERE/../lib/model-access.sh"
 
 # --account <name> fixes the account (a claude-acct/<name>/<model> model): only a
 # lane pin can contradict it. --record-pid names the pi process for limitswap.
-RECORD_PID="$PPID"; FIXED=""
+RECORD_PID="$PPID"; FIXED=""; MODEL=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --print-dir) shift ;;
     --account) FIXED="${2:-}"; shift 2 ;;
     --record-pid) RECORD_PID="${2:-}"; shift 2 ;;
+    --model) MODEL="${2:-}"; shift 2 ;;
     *) printf 'claude-for-pi: unknown argument %s (it decides an account and starts nothing)\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -78,6 +83,41 @@ if [ "${LIMITSWAP_DISABLE:-0}" != 1 ] && command -v limitswap >/dev/null 2>&1; t
     printf 'claude-for-pi: %s is near its usage limit; limitswap moved this conversation to %s\n' \
       "$DIR" "$PICKED" >&2
     DIR="$PICKED"
+  fi
+fi
+# Model access: an account under its limit can still refuse a model (work and
+# Fable, lib/model-access.sh). If the account chosen so far refuses MODEL, take
+# the first other account that does not, in this order: the resolved account,
+# then the rest of acct_list. A hot account is fine here (it is the only one
+# that can run the model); a full one is not. A fixed account and a lane pin
+# never move: a work lane must never run on another account. Exit 79 with one
+# reason line when no account can run it.
+if [ -n "$MODEL" ] && CUR="$(acct_name_of_dir "$DIR")" && access_denied "$CUR" "$MODEL"; then
+  TIER="$(printf '%s' "$RESOLVED" | cut -f2)"
+  if [ -n "$FIXED" ] || [ "$TIER" = "lane" ]; then
+    printf 'claude-for-pi: %s refuses %s (it needs usage credits there), and this %s account does not move (exit 79)\n' \
+      "$CUR" "$MODEL" "$([ -n "$FIXED" ] && echo fixed || echo lane-pinned)" >&2
+    exit 79
+  fi
+  FULL=" $(limitswap_full_accounts | tr '\n' ' ')"
+  ALT=""
+  for cand in "$NAME" $(acct_list); do
+    [ "$cand" = "$CUR" ] && continue
+    access_denied "$cand" "$MODEL" && continue
+    case "$FULL" in *" $cand "*) continue ;; esac
+    acct_dir "$cand" >/dev/null || continue
+    ALT="$cand"; break
+  done
+  if [ -z "$ALT" ]; then
+    printf 'claude-for-pi: no account here can run %s (refused by: %s; full: %s) (exit 79)\n' \
+      "$MODEL" "$(for a in $(acct_list); do access_denied "$a" "$MODEL" && printf '%s ' "$a"; done)" "${FULL# }" >&2
+    exit 79
+  fi
+  DIR="$(acct_dir "$ALT")"
+  printf 'claude-for-pi: %s refuses %s; this request runs on %s\n' "$CUR" "$MODEL" "$ALT" >&2
+  # Record the account in use for this pi process, as the pick above does.
+  if [ "${LIMITSWAP_DISABLE:-0}" != 1 ] && command -v limitswap >/dev/null 2>&1; then
+    limitswap pick --config-dir "$DIR" --print-dir --record-pid "$RECORD_PID" --keep >/dev/null 2>&1 || true
   fi
 fi
 # Line 1: the folder. Then "-NAME" for each exported variable that

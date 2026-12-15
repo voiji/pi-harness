@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# T3 Code's Pi provider launches "<binary path> --mode rpc ...", so the binary
+# path cannot carry "run personal" itself. This wrapper supplies it: one pi session
+# on the personal account, with every argument T3 Code adds passed through to pi.
+# Follows symlinks so it also works when linked onto PATH.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TGT="$(readlink "$SELF")"
+  case "$TGT" in
+    /*) SELF="$TGT" ;;
+    *)  SELF="$(dirname "$SELF")/$TGT" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+exec "$HERE/pi-acct" run personal "$@"

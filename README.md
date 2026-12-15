@@ -33,6 +33,22 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   `claude-acct/auto/` sessions use. limitswap never switches a named-account session
   to another account. A folder pinned to a different account refuses the model
   (exit 78).
+  An account can be under its usage limit and still refuse a model. For example, a
+  plan without usage credits refuses Fable with "requires usage credits". When that
+  refusal comes before any output, `claude-acct` records the account and the model
+  in `<agent dir>/model-access` and runs the same request again on another account.
+  The record expires after one day (`PI_HARNESS_ACCESS_TTL`, in seconds).
+  `claude-for-pi --model <id>` reads the record and skips an account that refuses the
+  model. It takes an account that limitswap calls hot, but not one at 100%. A named
+  account and a folder pinned to an account never move to another account. If no
+  account can run the model, `claude-for-pi` exits 79, and `claude-acct` steps down
+  `policy/model-fallback.tsv`, for example from Fable to Opus. The events of that
+  request name the model that ran. To turn the fallback off, set
+  `PI_HARNESS_MODEL_FALLBACK=off`. The request then fails with the reason.
+  For T3 Code, `bin/pi-work` and `bin/pi-personal` run `pi-acct run work` and
+  `pi-acct run personal`. T3 Code puts `--mode rpc` before its launch arguments, so
+  the binary path of a T3 Code Pi instance must name one of these wrappers, not
+  `pi-acct`.
 - **Packages**: `policy/pi-packages.json` lists the pi packages that this kit uses,
   each at an exact version. `install.sh` merges the list into `settings.json`. A
   listed package replaces the same package there, and packages you added stay. If no
