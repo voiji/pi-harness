@@ -135,6 +135,9 @@ usage: lanes ready                      what is dispatchable now
        lanes progress <molecule>        where one lane stands
        lanes routes                     how each model route ended, per round:
                                         via model thinking green red other pending
+       lanes reap <issue>               after a lane reports: stop its heartbeat
+                                        sidecar; a step still in_progress gets
+                                        LOST "0 of 1" as its assignee first
        lanes audit-assign <gate> <auditor>
                                         hub claims the gate bead for the
                                         auditor, before audit is dispatched
@@ -155,6 +158,28 @@ case "${1-}" in
   progress)
     [ -n "${2-}" ] || usage
     beads_hub mol progress "$2" ;;
+  reap)
+    # Run AFTER the builder's report arrives: the builder's own bin/verdict
+    # has then already run, so a step still in_progress means the builder
+    # died (quota, crash) without closing. Before the report this would mark
+    # a finishing lane LOST.
+    [ $# -eq 2 ] || usage
+    ISSUE="$2"; [ -n "$ISSUE" ] || usage
+    ST="$(beads_issue_status "$ISSUE")" || { printf 'lanes reap: cannot read the status of %s; nothing changed\n' "$ISSUE" >&2; exit 2; }
+    rc=0
+    if [ "$ST" = "in_progress" ]; then
+      WHO="$(beads_issue_assignee "$ISSUE")"
+      if [ -z "$WHO" ]; then
+        printf 'lanes reap: %s is in_progress with no assignee; cannot write LOST\n' "$ISSUE" >&2; rc=2
+      else
+        "$HERE/verdict" "$WHO" "$ISSUE" LOST "0 of 1" || rc=$?
+      fi
+    fi
+    # Stop the sidecar even when the verdict failed: a lane being reaped
+    # must not keep refreshing a lease.
+    "$HERE/heartbeat" stop "$ISSUE"
+    exit "$rc"
+    ;;
   audit-assign)
     # Deliberately takes NO actor argument: this always runs through
     # beads_hub, which hardcodes the hub actor (PI_HARNESS_HUB_ACTOR,

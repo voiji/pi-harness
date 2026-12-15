@@ -10,6 +10,8 @@ FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 FIX="$(cd "$FIX" && pwd -P)"
 export HOME="$FIX/home"; mkdir -p "$HOME/.claude-work"
 export PI_HARNESS_SKIP_JCM=1 PI_HARNESS_SKIP_HEARTBEAT=1
+# Existing sections do not exercise the baseline run; its own section unsets this.
+export PREPARE_SKIP_BASELINE=1
 
 KIT="$FIX/kit"; mkdir -p "$KIT/.beads/formulas"
 ( cd "$KIT" && git init -q . && git config user.email k@k && git config user.name k \
@@ -22,13 +24,13 @@ REPO="$FIX/proj"; mkdir -p "$REPO/lanes" "$REPO/docs/lanes"
 git -C "$REPO" init -q; git -C "$REPO" config user.email t@t; git -C "$REPO" config user.name t
 echo one > "$REPO/f.txt"; git -C "$REPO" add f.txt; git -C "$REPO" commit -qm one
 
-mkbrief() { # <stem> [tier]
+mkbrief() { # <stem> [tier] [verify]
   cat > "$REPO/lanes/$1.brief.md" <<EOB
 # Lane: $1
 - Objective: make $1 true
 - Tier: ${2:-feature}
 - Files in scope: src/$1.ts
-- Verify: bun test
+- Verify: ${3:-bun test}
 - Report: $REPO/docs/lanes/$1.report.md
 - Issue: <filled in by bin/prepare>
 - Account: work
@@ -111,5 +113,23 @@ assert_eq "$([ -e "$FIX/proj-un" ] && echo left || echo removed)" "removed" "...
 assert_eq "$(git -C "$REPO" branch --list lane/un | wc -l | tr -d ' ')" "0" "...with its branch"
 assert_eq "$(brief_field "$REPO/lanes/un.brief.md" Issue)" "<filled in by bin/prepare>" "...and the brief still holds its placeholder"
 OUT="$(prep rg-3 un work "$REPO/lanes/un.brief.md" 2>/dev/null)"; assert_status 0 $? "...so the same command runs clean afterwards"
+
+# ===== the brief's Verify runs once on the base =====
+# Goes red when: prepare stops running Verify, hides its result, refuses
+# instead of warning, or ignores the opt-out.
+unset PREPARE_SKIP_BASELINE
+mkbrief bg feature 'echo "3 of 3 passed"'
+OUT="$(prep rg-4 bg work "$REPO/lanes/bg.brief.md" 2>&1)"; assert_status 0 $? "a green Verify on the base: prepare exits 0"
+assert_eq "$(printf '%s' "$OUT" | grep -c '^baseline: 3 of 3 passed (exit 0)$')" "1" "...and prints the baseline with the run's own summary"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'WARNING')" "0" "...with no warning"
+mkbrief bf feature 'echo "2 of 75 failed"; exit 1'
+OUT="$(prep rg-4 bf work "$REPO/lanes/bf.brief.md" 2>&1)"; assert_status 0 $? "a red Verify on the base does not refuse"
+assert_eq "$(printf '%s' "$OUT" | grep -c '^baseline: 2 of 75 failed (exit 1)$')" "1" "...it prints the baseline line"
+assert_eq "$(printf '%s' "$OUT" | grep -c 'WARNING: Verify is not green on the base')" "1" "...and warns to fix the brief before dispatch"
+assert_eq "$(builds bf)" "1" "...and the lane is still poured"
+mkbrief bs feature 'echo should-not-run > "$PWD/ran.txt"'
+OUT="$(PREPARE_SKIP_BASELINE=1 prep rg-4 bs work "$REPO/lanes/bs.brief.md" 2>&1)"; assert_status 0 $? "PREPARE_SKIP_BASELINE=1: prepare exits 0"
+assert_eq "$(printf '%s' "$OUT" | grep -c '^baseline: skipped')" "1" "...and says it skipped"
+assert_eq "$([ -e "$FIX/proj-bs/ran.txt" ] && echo ran || echo skipped)" "skipped" "...without running Verify"
 
 assert_summary

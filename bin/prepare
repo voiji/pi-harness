@@ -80,6 +80,24 @@ else
   MADE_DIR=1
 fi
 
+# ---- 2b. the brief's Verify on the base, once: a suite already red there
+# costs a whole builder round (lane-done round 1). Warns, never refuses.
+# stdout stays the key<TAB>value block, so this speaks on stderr.
+# PREPARE_SKIP_BASELINE=1 skips it; PREPARE_BASELINE_TIMEOUT (seconds, default 300) caps it.
+if [ "${PREPARE_SKIP_BASELINE:-}" = 1 ]; then
+  printf 'baseline: skipped (PREPARE_SKIP_BASELINE=1)\n' >&2
+else
+  VCMD="$(brief_field "$BRIEF" Verify)"
+  TMO="$(command -v timeout || command -v gtimeout)"
+  [ -n "$TMO" ] || printf 'baseline: no timeout or gtimeout on PATH; running Verify without a time cap\n' >&2
+  BOUT="$( cd "$DIR" && ${TMO:+"$TMO" "${PREPARE_BASELINE_TIMEOUT:-300}"} bash -c "$VCMD" 2>&1 )"; brc=$?
+  printf 'baseline: %s (exit %s)\n' "$(printf '%s\n' "$BOUT" | grep -v '^[[:space:]]*$' | tail -n 1)" "$brc" >&2
+  if [ "$brc" -ne 0 ]; then
+    printf 'prepare: WARNING: Verify is not green on the base (exit %s%s). Fix the brief'"'"'s Verify before dispatch, or the builder starts round 1 red\n' \
+      "$brc" "$([ "$brc" = 124 ] && echo ', timed out')" >&2
+  fi
+fi
+
 # From here a failure undoes what this run did.
 ROOTID="" BRIEF_BAK=""
 undo() {

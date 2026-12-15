@@ -129,6 +129,12 @@ It does the whole of Preparing as one step, or none of it:
 5. It writes the build step's id into the brief's `Issue:` line, and
    validates the brief again.
 
+`bin/prepare` then runs the brief's `Verify:` once in the new worktree, with a
+timeout (`PREPARE_BASELINE_TIMEOUT`, default 300 s), and prints `baseline:
+<the run's last output line> (exit N)` on stderr. A Verify that is not green
+on the base only warns: fix the brief before dispatch, or the builder starts
+round 1 red. `PREPARE_SKIP_BASELINE=1` skips the run for a slow suite.
+
 If any step after the first fails, it undoes the run: it burns the
 molecule, removes a worktree it made, and restores the brief, then says so.
 It prints `key<TAB>value` lines: `dir` (the lane's cwd, for Dispatch step
@@ -180,7 +186,11 @@ With no controller running, this is yours.
    text into a task, and never edit the task string -- the absolute paths in
    it are the only ones the builder gets.
 3. End your turn. Reports arrive on their own; `pi-actors` wakes you.
-4. When the lane reports, `bin/heartbeat stop <step>`.
+4. When the lane reports, `bin/lanes reap <step>`. A closed step only has its
+   heartbeat sidecar stopped; a step still `in_progress` first gets `LOST
+   0 of 1` as its assignee, then the sidecar stops. The report arriving means
+   the builder's own verdict already ran, so reap after the report, never
+   before. A builder that died on a quota limit is reaped as LOST.
 
 The builder's side of this contract is in `policy/BRIEF-TEMPLATE.md`: it
 ends by closing through
@@ -205,7 +215,7 @@ there; one whose spawn failed after the claim landed does.
 **You do not ask a builder to heartbeat.** `bin/dispatch` takes the lease
 and a sidecar holds it; the lease TTL is 300s and a model will not refresh
 it during a long test run. The hub calls `bin/dispatch` (which takes the
-lease automatically) and, once a report arrives, `bin/heartbeat stop <issue>`.
+lease automatically) and, once a report arrives, `bin/lanes reap <issue>`.
 The builder never calls `bin/heartbeat` itself.
 
 ### A tester for the verify step
@@ -474,21 +484,8 @@ four things: the situation in plain words, what each option means and
 leads to, what happens if the owner does not answer, and what that default
 costs if it is wrong.
 
-## `lib/limits.sh`'s input contract
+## A builder that hit a quota limit
 
-`limit_match` is phrase-based with no provider scoping: a reviewer found it
-hits 9 of 10 other SaaS providers' genuine rate-limit phrasing (Slack,
-Stripe, Heroku, Twilio, MongoDB Atlas, Sentry, Discord, Zendesk, Redis) as
-readily as it hits a real Claude usage limit. The input contract is the
-only guard against treating one of those as grounds to park a lane -- so
-feed it precisely, every time:
-
-`limit_match` takes **the Anthropic API's own error object** -- the
-HTTP-level error, or the `error.type` field returned by the messages call.
-Never the assistant's generated text content, and never text relayed from
-tool results, sub-processes, or other services, even when quoted inside the
-model's turn. Another provider's rate-limit message is not a Claude usage
-limit.
-
-If it matches, the verdict is `PARKED-LIMIT` and the lane is deferred.
-**You do not flip accounts.** Tell the owner; they choose.
+A builder that died on a quota limit never closes its step, so it is reaped
+as LOST (`bin/lanes reap`, Dispatch step 4). **You do not flip accounts.**
+Tell the owner; they choose.

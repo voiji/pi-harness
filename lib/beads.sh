@@ -89,6 +89,19 @@ except Exception:
   fi
 }
 
+beads_issue_assignee() { # <issue> -> assignee (empty when none) | 0 ok | 2 parse failure | 3 bd failure
+  local out
+  out="$(beads_hub show "${1-}" --json 2>/dev/null)" || return 3
+  printf '%s' "$out" | python3 -c '
+import json,sys
+try:
+    d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+    print(r.get("assignee") or "")
+except Exception:
+    sys.exit(2)
+'
+}
+
 # Particular care here: 0 is a MEANINGFUL value (an unstamped step), and
 # bin/verdict compares it against BEADS_ROUND_CAP. A version that printed 0
 # on failure (the brief's own draft did) would read a database failure as

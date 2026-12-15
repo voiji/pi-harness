@@ -585,6 +585,32 @@ assert_status 2 $? "LOST surfaces a failed unclaim as a nonzero exit, not a quie
 assert_eq "$(beads_issue_status "$L1")" "in_progress" \
   "...and the claim is still visibly held, not silently cleared"
 
+# --- bin/lanes reap: after the report, stop the sidecar; LOST a step left in_progress ---
+# Goes red when: reap on a closed step writes anything, reap on an in_progress
+# step skips the LOST 0 of 1, or either leaves the sidecar running.
+export PI_HARNESS_RUN_DIR="$FIX/run"; mkdir -p "$PI_HARNESS_RUN_DIR"
+REAP() { PI_HARNESS_BEADS_DIR="$RIG" bash "$ROOT/bin/lanes" reap "$@"; }
+fake_sidecar() { sleep 300 & echo $! > "$PI_HARNESS_RUN_DIR/$1.pid"; FAKE_PID=$!; }
+alive() { kill -0 "$1" 2>/dev/null && echo alive || echo dead; }
+RC1="$(beads_hub q "reap closed")"
+beads_hub update "$RC1" --status in_progress --assignee lane1 >/dev/null
+V_RUN lane1 "$RC1" GREEN "1 of 1" >/dev/null 2>&1
+fake_sidecar "$RC1"; P1=$FAKE_PID
+REAP "$RC1" >/dev/null 2>&1; assert_status 0 $? "reap on a closed step exits 0"
+assert_eq "$(alive $P1)" "dead" "...and stops the sidecar"
+assert_eq "$(beads_hub show "$RC1" --json 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin); r=d[0] if isinstance(d,list) else d
+print(r.get("close_reason",""))')" "GREEN 1 of 1" "...and leaves the builder's own verdict alone"
+RP1="$(beads_hub q "reap in progress")"
+beads_hub update "$RP1" --status in_progress --assignee lane2 >/dev/null
+fake_sidecar "$RP1"; P2=$FAKE_PID
+REAP "$RP1" >/dev/null 2>&1; assert_status 0 $? "reap on an in_progress step exits 0"
+assert_eq "$(beads_hub show "$RP1" 2>/dev/null | grep -c 'LOST 0 of 1')" "1" "...writes LOST 0 of 1 as the lane actor"
+assert_eq "$(beads_issue_status "$RP1")" "open" "...which releases the claim"
+assert_eq "$(alive $P2)" "dead" "...and stops the sidecar"
+kill $P1 $P2 2>/dev/null
+
 # --- the assignee check is beads', and verdict does not route around it ---
 # Goes red when: verdict starts passing --force or acting as the hub for a
 # builder's close. Fact 14: only the assignee may act on a claimed issue.
