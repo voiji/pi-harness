@@ -6,15 +6,8 @@ You are the orchestrator. You plan, dispatch, judge and merge. You do not build.
 
 A lane's audit gate **blocks its audit step**. `bd` refuses to close a
 blocked issue, so a builder cannot close the audit step while the gate is
-open -- the gate is mechanical, not advisory. That is a real improvement
-over the previous sub-project, where `docs/HUB.md` said in plain words
-"GREEN means the builder said so" and there was no gate at all.
-
-**But read "The gate is not a security boundary" below before you trust
-that mechanism more than it has earned.** The gate stops a cooperating
-builder from closing its own audit. It does not stop an actor with direct
-`bd` access from forging the whole thing in one command, untraceably. Know
-which threat you are actually defended against.
+open. Read "The gate is not a security boundary" below before you trust
+that more than it has earned: it holds against a cooperating builder only.
 
 ## One loop, and you own it
 
@@ -83,21 +76,14 @@ Preparing a lane goes through `bin/prepare` for the same reason.
 
 ## Preparing and dispatching: two jobs
 
-Getting a step to a builder is two jobs, and they are kept apart because
-they have different owners once the workspace controller exists
-(the workspace design, §4.4.1; see "Design history" in the README):
+Getting a step to a builder is two jobs, both yours:
 
 - **Preparing** is judgement: deciding a lane exists, writing its brief,
-  creating its worktree and pouring its steps. It is always yours.
-- **Dispatch** is mechanics: claim, round, lease, spawn, heartbeat. It is
-  yours **only while no controller is running** -- which, until the
-  controller is built, is always.
+  creating its worktree and pouring its steps.
+- **Dispatch** is mechanics: claim, round, lease, spawn, heartbeat.
 
-When a controller is running, you prepare and stop there. The controller
-dispatches every prepared step, `bin/dispatch` refuses a caller that is
-not the controller, and the same goes for "The audit gate" steps 3 and 4
-below. You are woken by an event when something needs a decision; ending
-your turn is no longer what schedules the next step.
+(A workspace controller that would take dispatch over is designed, not
+built; see the README.)
 
 ## Preparing
 
@@ -146,8 +132,6 @@ lane's molecule. Write `lanes/<name>-verify.brief.md` with the `verify` id
 that `bin/prepare` printed.
 
 ## Dispatch
-
-With no controller running, this is yours.
 
 1. `bin/dispatch lanes/<name>.brief.md <the dir bin/prepare printed> <the step id>`
    -- **claims the step, stamps the round, takes the lease**, then prints
@@ -213,10 +197,8 @@ instead: a step whose builder is still healthily working never appears
 there; one whose spawn failed after the claim landed does.
 
 **You do not ask a builder to heartbeat.** `bin/dispatch` takes the lease
-and a sidecar holds it; the lease TTL is 300s and a model will not refresh
-it during a long test run. The hub calls `bin/dispatch` (which takes the
-lease automatically) and, once a report arrives, `bin/lanes reap <issue>`.
-The builder never calls `bin/heartbeat` itself.
+and a sidecar holds it, because the 300 s lease TTL is shorter than a long
+test run (Dispatch step 4 stops it).
 
 ### A tester for the verify step
 
@@ -314,9 +296,7 @@ is refused like an empty one.
    a reason for each. The size never refuses a verdict. A lane made before
    `LANE_BASE` existed gets no note and a message saying so, never a guessed
    number.
-3. **Before dispatching the auditor, claim the gate for them** (this step
-   and the next are dispatch: yours with no controller running, the
-   controller's otherwise):
+3. **Before dispatching the auditor, claim the gate for them:**
 
    ```
    bin/lanes audit-assign <gate id> <auditor actor>
@@ -328,7 +308,10 @@ is refused like an empty one.
    claims the gate (`--status in_progress --assignee <auditor>`), and only
    once it carries a live claim does `bd` itself refuse a close by anyone
    else. Skip this step and the gate is open to anyone, including the lane's
-   own builder.
+   own builder. **Known limit:** nothing links this command to spawning the
+   auditor, so it is easy to forget, and nothing detects the omission (a
+   gate is invisible to `bin/lanes stale`, see below). Run it as part of
+   writing the audit task.
 
    Measured: a gate bead never appears in `bd list` output at all, claimed
    or not -- `bd list --status in_progress` and `bd list --all` both show
@@ -358,9 +341,21 @@ is refused like an empty one.
    as before. Builders and testers stay on `spawn` with the `cwd` from
    `bin/dispatch`, because `delegate_task` has no `cwd` argument.
 
+   **There is no template for an audit task: you write it by hand, and it
+   must contain:**
+
+   - absolute paths for every input (brief, report, diff, the lane
+     worktree);
+   - the brief's invariants, as a checklist to sweep, not one instance to
+     spot-check;
+   - the bypass classes the auditor must try against each invariant, as
+     applicable: symlink (the path itself and any ancestor), `..`, letter
+     case, dot-names and empty names, relative vs absolute, hardlink,
+     trailing slash;
+   - the verdict form: `APPROVED` or `REJECTED`, `"<n> of <m>"`.
+
    `bin/lanes audit` additionally refuses an auditor who is the lane's own
-   builder -- an advisory second layer, redundant with step 3's mechanical
-   one, in case a gate ever reaches `audit` unassigned.
+   builder (advisory; see "The gate is not a security boundary").
 5. **A lane surfaces in `bin/lanes gated` only if the gate's `close_reason`
    ends in a valid `N of M` verdict.** A gate closed by `bd`'s own
    gate-settling verb, or by a bare `close` with no reason, writes a
@@ -373,11 +368,32 @@ is refused like an empty one.
    a gate closed with `REJECTED "<n> of <m>"` surfaces in `bin/lanes gated`
    exactly as `APPROVED` does. The gate's *closure* with a conforming count
    is what means "the audit happened"; the word is informational only, by
-   decision, not an oversight.
+   decision, not an oversight. **Known limit:** `bin/lanes gated` prints the
+   `close_reason` (word included) as its fourth column. Read it before you
+   merge: a lane whose word is `REJECTED` is not approved.
 
 (The round cap belongs to `bin/dispatch`, not to this gate -- see
 Dispatch step 1 above. It is listed there because the hub stamps it at
 dispatch time, before any gate exists for the lane.)
+
+## Merging a lane
+
+You merge; the kit has no merge command. These are the steps past lanes
+followed (`git log --merges`, branches `lane/<name>`):
+
+1. `bin/lanes gated`: the lane is listed and its fourth column says
+   `APPROVED`. Do your whole-branch review ("One loop").
+2. From the orchestrated repo on `main`: `git merge --no-ff lane/<name>`.
+   The branch was cut from `HEAD` when `bin/lane new` ran, so `main` may
+   have moved; expect conflicts in files others touched. Name the audit
+   counts and the project issue in the merge message.
+3. A conflict in `.beads/export.jsonl` is never hand-merged: take either
+   side, then regenerate the file from the live database with `bd`.
+4. Run the global gate and the formatter on the merged tree (yours, never
+   the lane's).
+5. `bin/lane rm <name> [project-issue]` ("When a lane ends"). It deletes the
+   branch with `git branch -d`, which keeps an unmerged branch and says so;
+   merge first.
 
 ## The gate is not a security boundary
 
@@ -434,8 +450,7 @@ copy alone, growing linearly with no cliff (ph-mzz;
 number does not cover:
 
 - **The cap is per hub.** Two hubs do not see each other's builders, so
-  count the other session's lanes too until the workspace controller
-  exists.
+  count the other session's lanes too.
 - **The usage window.** More builders drain an account's 5-hour window
   faster; one account reached 97% with three or four running.
 - **A busy machine.** With other heavy work running, six copies took 76 s.

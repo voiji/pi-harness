@@ -24,8 +24,21 @@ tests a path that was never relative to it.
 - Issue: <the beads issue id for this lane's step. The hub reads it from `bd mol pour --json`'s id_mapping.>
 - Account: <work|personal. Recorded for the trail; the lane's .lane-env decides.>
 - Authorized: <none, or a comma list from: push, network, install, service, outside-scope. Only what the owner decided. What it does not list, the builder does not do.>
-- Done means: <the Verify command's counts with denominators. Note: a separate auditor checks the lane after you close — see "The audit gate" in docs/HUB.md.>
+- Done means: <the Verify command's counts with denominators.>
 - Do not run: the global gate (the hub runs it)
+
+A separate auditor checks the lane after you close; see "The audit gate" in
+docs/HUB.md. Your verdict is not the last word.
+
+## Invariants (must hold for every input form)
+
+The hub lists here each property the change must keep, stated as the
+property, not as a mechanism (name a mechanism only when it is the decision).
+Example: "`lane rm` never deletes a lane file itself", not "use `cd -P`".
+The property holds for every form its input can take, not only the one you
+test first. Delete this list if the lane has no such property.
+
+- <invariant>
 
 ## Report shape
 
@@ -38,6 +51,10 @@ Write the narrative to the **`Report:`** path above, in this order:
    state it.
 4. **Verdicts verbatim**, with denominators. Never an exit code, never a notification.
 5. **What you left undone**, and why.
+6. **Bypass classes you tried** against each invariant above, one line each
+   with the result: symlink (the path and any ancestor), `..`, letter case,
+   dot-names and empty names, relative vs absolute, hardlink, trailing
+   slash, as applicable. A class you did not try is listed as untried.
 
 ## How you finish — do exactly this
 
