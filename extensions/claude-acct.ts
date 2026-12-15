@@ -11,11 +11,18 @@
 // its record for this pi process, and the allowlist of variables claude may see (each
 // variable it drops is removed from the request env as well).
 //
+// Model access: an account can be under its limit and still refuse a model (work and
+// Fable: "requires usage credits"). When the bridge returns that refusal before any
+// output, the pair goes into the store in lib/model-access.sh and the same request runs
+// again; claude-for-pi --model then skips that account. When no account can run the
+// model (claude-for-pi exit 79), the request steps down policy/model-fallback.tsv, and
+// its events name the model that ran. PI_HARNESS_MODEL_FALLBACK=off turns that step off.
+//
 // The model name is the one value that reaches every pi-actors child, pane or background,
 // and that a spawn can set per child. The account list comes from lib/accounts.sh in one
 // bash call, so the ~/.claude-<name> rule stays in one place too.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -67,15 +74,50 @@ export function requestEnv(d: Decision, base: Record<string, string> = {}): Reco
 	return env;
 }
 
-/** Runs the shim's decision for one request. Exit 78 (no account) becomes an error with its reason. */
-function decide(kit: string, account: string | undefined): Promise<Decision> {
-	const args = [join(kit, "bin", "claude-for-pi"), "--print-dir", "--record-pid", String(process.pid)];
+/** claude-for-pi's exit code when no account here can run the model. */
+export const MODEL_UNAVAILABLE = 79;
+
+/** True for the bridge's error when the account refuses the model, not for a usage limit. */
+export function isAccessRefusal(message: unknown): boolean {
+	return typeof message === "string" && /requires usage credits/i.test(message);
+}
+
+/** policy/model-fallback.tsv: model<TAB>fallback per line; "#" lines are comments. */
+export function parseFallbacks(text: string): Map<string, string> {
+	const table = new Map<string, string>();
+	for (const line of text.split("\n")) {
+		if (!line.trim() || line.startsWith("#")) continue;
+		const [from, to] = line.split("\t").map((x) => x.trim());
+		if (from && to) table.set(from, to);
+	}
+	return table;
+}
+
+/** The next model down the chain that this request has not tried yet. */
+export function nextModel(model: string, table: Map<string, string>, tried: Set<string>): string | undefined {
+	const next = table.get(model);
+	return next && !tried.has(next) ? next : undefined;
+}
+
+/** Runs the shim's decision for one request. Exit 78 (no account) becomes an error with its
+ *  reason; exit 79 (no account can run the model) carries code 79. */
+function decide(kit: string, account: string | undefined, model: string): Promise<Decision> {
+	const args = [join(kit, "bin", "claude-for-pi"), "--print-dir", "--record-pid", String(process.pid), "--model", model];
 	if (account) args.push("--account", account);
 	return new Promise((resolve, reject) => {
 		execFile("bash", args, { cwd: process.cwd(), env: process.env, timeout: 15_000, encoding: "utf8" }, (err, stdout, stderr) => {
-			if (err) return reject(new Error(String(stderr || err.message).trim()));
+			if (err) return reject(Object.assign(new Error(String(stderr || err.message).trim()), { code: (err as any).code }));
 			try { resolve(parseDecision(stdout)); } catch (e) { reject(e); }
 		});
+	});
+}
+
+/** Records that the account in this folder refuses the model (lib/model-access.sh). */
+function deny(kit: string, dir: string, model: string): Promise<void> {
+	const script = `. "${kit}/lib/accounts.sh"; . "${kit}/lib/model-access.sh"; a="$(acct_name_of_dir "$1")" && access_deny "$a" "$2"`;
+	return new Promise((resolve, reject) => {
+		execFile("bash", ["-c", script, "deny", dir, model], { env: process.env, timeout: 5000 }, (err) =>
+			err ? reject(new Error(`could not record that ${dir} refuses ${model}`)) : resolve());
 	});
 }
 
@@ -126,12 +168,23 @@ export default async function (pi: any) {
 		console.error(`claude-acct: ${(e as Error).message}; provider not registered`);
 		return;
 	}
-	const decideFn: (account: string | undefined) => Promise<Decision> = (globalThis as any).__claudeAcctDecide ?? ((a) => decide(kit, a));
+	const decideFn: (account: string | undefined, model: string) => Promise<Decision> =
+		(globalThis as any).__claudeAcctDecide ?? ((a, m) => decide(kit, a, m));
+	const denyFn: (dir: string, model: string) => Promise<void> = (globalThis as any).__claudeAcctDeny ?? ((d, m) => deny(kit, d, m));
+	let fallbacks = new Map<string, string>();
+	try {
+		fallbacks = parseFallbacks(readFileSync(join(kit, "policy", "model-fallback.tsv"), "utf8"));
+	} catch (e) {
+		console.error(`claude-acct: no model fallback table (${(e as Error).message}); fallback is off`);
+	}
 	let registry: any;
 	// One decision per user turn and session. Within a turn the bridge hands tool
 	// results to the Claude Code process already running, whatever the env says, so
 	// a new decision could only make limitswap record an account that is not in use.
 	const turnDecision = new Map<string, Decision>();
+	// The model a request settled on, per user turn: tool-result requests in the same turn
+	// start there, not at the model that every account refused a moment ago.
+	const turnModel = new Map<string, string>();
 	pi.on("session_start", (_event: any, ctx: any) => {
 		registry = ctx?.modelRegistry ?? registry;
 	});
@@ -146,6 +199,28 @@ export default async function (pi: any) {
 		const fail = (message: string) => {
 			out.push({ type: "error", reason: "error", error: errorOutput(model, `claude-acct: ${message}`) });
 		};
+		// One attempt on one account and model. The bridge's "start" events are held until
+		// the first real output, so a refusal that comes before any output can be retried
+		// without the caller seeing a second start.
+		const attempt = async (physical: any, d: Decision, label: string, context: any, options: any): Promise<boolean> => {
+			const inner = registry.streamSimple(physical, context, { ...options, env: requestEnv(d, options?.env) });
+			const held: any[] = [];
+			let flowing = false;
+			for await (const e of inner) {
+				for (const k of ["partial", "message", "error"]) {
+					if (e?.[k] && typeof e[k] === "object") Object.assign(e[k], { model: label, provider: PROVIDER });
+				}
+				if (!flowing) {
+					if (e?.type === "error" && isAccessRefusal(e.error?.errorMessage)) return false;
+					if (e?.type === "start") { held.push(e); continue; }
+					flowing = true;
+					for (const h of held) out.push(h);
+				}
+				out.push(e);
+			}
+			if (!flowing) for (const h of held) out.push(h);
+			return true;
+		};
 		(async () => {
 			try {
 				const s = splitModel(model.id);
@@ -153,22 +228,44 @@ export default async function (pi: any) {
 					return fail(`model "${model.id}" names no known account (known: ${[AUTO, ...facts.accounts].join(", ")}); use claude-acct/<account>/<model>`);
 				}
 				if (!registry) return fail("no pi session yet (the model registry arrives with session_start)");
-				const physical = registry.find(BRIDGE, s.model);
-				if (!physical) return fail(`pi-claude-bridge has no model ${s.model}`);
-				const key = `${options?.sessionId ?? "-"}\u0000${s.account}`;
+				const sid = options?.sessionId ?? "-";
 				const last = context?.messages?.[context.messages.length - 1]?.role;
-				let d = last === "user" ? undefined : turnDecision.get(key);
-				if (!d) {
-					d = await decideFn(s.account === AUTO ? undefined : s.account);
-					turnDecision.set(key, d);
-				}
-				const inner = registry.streamSimple(physical, context, { ...options, env: requestEnv(d, options?.env) });
-				for await (const e of inner) {
-					for (const k of ["partial", "message", "error"]) {
-						if (e?.[k] && typeof e[k] === "object") Object.assign(e[k], { model: model.id, provider: PROVIDER });
+				const turnKey = `${sid}\u0000${model.id}`;
+				if (last === "user") turnModel.delete(turnKey);
+				const fallbackOn = process.env.PI_HARNESS_MODEL_FALLBACK !== "off";
+				let want = turnModel.get(turnKey) ?? s.model;
+				const tried = new Set<string>();
+				// Bounded: each pass either denies one more account or steps one model down.
+				for (let pass = 0; pass < 2 * (facts.accounts.length + fallbacks.size + 1); pass++) {
+					tried.add(want);
+					const physical = registry.find(BRIDGE, want);
+					if (!physical) return fail(`pi-claude-bridge has no model ${want}`);
+					const key = `${sid}\u0000${s.account}\u0000${want}`;
+					let d = last === "user" ? undefined : turnDecision.get(key);
+					if (!d) {
+						try {
+							d = await decideFn(s.account === AUTO ? undefined : s.account, want);
+						} catch (err) {
+							if ((err as any)?.code !== MODEL_UNAVAILABLE) throw err;
+							const reason = (err as Error).message;
+							const next = fallbackOn ? nextModel(want, fallbacks, tried) : undefined;
+							if (!next) return fail(`${reason}; ${fallbackOn ? `no fallback model below ${want}` : "model fallback is off (PI_HARNESS_MODEL_FALLBACK=off)"}`);
+							console.error(`claude-acct: ${reason}; falling back to ${next}`);
+							want = next;
+							continue;
+						}
+						turnDecision.set(key, d);
 					}
-					out.push(e);
+					if (await attempt(physical, d, `${s.account}/${want}`, context, options)) {
+						if (want !== s.model) turnModel.set(turnKey, want);
+						return;
+					}
+					// The account refused the model before any output: remember it, decide again.
+					turnDecision.delete(key);
+					await denyFn(d.dir, want);
+					console.error(`claude-acct: ${d.dir} refuses ${want}; trying another account`);
 				}
+				return fail(`gave up on ${model.id}: every account and fallback model refused it`);
 			} catch (err) {
 				fail((err as Error)?.message ?? String(err));
 			} finally {
