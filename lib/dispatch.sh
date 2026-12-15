@@ -130,3 +130,24 @@ dispatch_spawn_args() { # <brief> <lane-dir> <issue> -> name<TAB>model<TAB>think
     "$lane" "$model" "$thinking" "$dir" "$absbrief" "$issue" \
     "$DISPATCH_KIT_ROOT" "$lane" "$DISPATCH_KIT_ROOT" "$lane" "$issue" "$report"
 }
+
+# The auditor's delegate_task arguments under T3 Code, as one JSON object, so
+# the hub pastes them instead of transcribing. delegate_task has no cwd, so
+# the audit task must name the lane worktree by absolute path: the "(your cwd)"
+# label after it is rewritten, the path itself stays. Builders and testers
+# stay on spawn (they need the cwd).
+dispatch_audit_json() { # <audit-task-file> <lane-dir> -> JSON | 2
+  local file="${1-}" dir="${2-}" acct lane task
+  [ -f "$file" ] || { printf 'dispatch: no audit task file: %s\n' "$file" >&2; return 2; }
+  [ -d "$dir" ] || { printf 'dispatch: no lane dir: %s\n' "$dir" >&2; return 2; }
+  dir="$(cd "$dir" && pwd -P)"
+  . "$DISPATCH_KIT_ROOT/lib/resolve.sh"
+  acct="$(lane_pin_parse "$dir/.lane-env")" || { printf 'dispatch: %s/.lane-env has no usable LANE_ACCOUNT (%s)\n' "$dir" "$acct" >&2; return 2; }
+  grep -qF "$dir" "$file" || { printf 'dispatch: the audit task never names the lane worktree %s\n' "$dir" >&2; return 2; }
+  lane="$(basename "$file" .audit-task.md)"
+  task="$(sed "s# (your cwd)# (the lane worktree, by absolute path; your cwd is not it)#" "$file")"
+  jq -n --arg task "$task" --arg title "$lane" \
+    --arg model "$(dispatch_audit_model | sed "s#^claude-acct/[^/]*/#claude-acct/$acct/#")" '
+    {task: $task, title: $title, role: "review", mode: "async", isolation: "shared",
+     target: {model: $model, options: {thinking: "high"}}}'
+}

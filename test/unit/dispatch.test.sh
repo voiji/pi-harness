@@ -799,4 +799,20 @@ sect_close tester ) > "$SECT_DIR/tester.out" 2>&1 &
 
 sect_join claim gate closed tester
 
+# Under T3 the auditor goes through delegate_task: audit-json prints its arguments.
+AJ="$FIX/aj"; mkdir -p "$AJ/wt"; printf 'export LANE_ACCOUNT=acct2\n' > "$AJ/wt/.lane-env"
+AJW="$(cd "$AJ/wt" && pwd -P)"
+printf 'Audit.\n- The code as it stands: %s (your cwd)\n' "$AJW" > "$AJ/foo.audit-task.md"
+AJO="$(bash "$ROOT/bin/dispatch" audit-json "$AJ/foo.audit-task.md" "$AJ/wt" 2>&1)"
+assert_status 0 $? "audit-json: exits 0"
+assert_eq "$(jq -r '.target.model' <<<"$AJO")" "claude-acct/acct2/claude-sonnet-5-5" "audit-json: the lane's account, the audit model"
+assert_eq "$(jq -r '[.target.options.thinking,.isolation,.mode,.title,.role]|join(",")' <<<"$AJO")" "high,shared,async,foo,review" "audit-json: thinking, isolation, mode, title, role"
+assert_eq "$(jq -r '.task' <<<"$AJO" | grep -c 'your cwd)')" "0" "audit-json: no '(your cwd)' label survives"
+assert_eq "$(jq -r '.task' <<<"$AJO" | grep -cF "$AJW (the lane worktree")" "1" "audit-json: the worktree stays named by absolute path"
+bash "$ROOT/bin/dispatch" audit-json "$AJ/foo.audit-task.md" "$AJ" >/dev/null 2>&1
+assert_status 2 $? "audit-json: a lane dir with no .lane-env pin is refused"
+printf 'Audit with no path.\n' > "$AJ/bar.audit-task.md"
+bash "$ROOT/bin/dispatch" audit-json "$AJ/bar.audit-task.md" "$AJ/wt" >/dev/null 2>&1
+assert_status 2 $? "audit-json: a task that never names the worktree is refused"
+
 assert_summary

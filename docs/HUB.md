@@ -338,6 +338,16 @@ is refused like an empty one.
    bin/lanes audit <gate id> <auditor actor> APPROVED "<n> of <m>"
    ```
 
+   **Under T3 Code** (`T3_MCP_URL` set) a `spawn` with no `cwd` is refused,
+   and an auditor needs none, so it goes through `delegate_task`. The audit
+   task must name the lane worktree by absolute path (not "your cwd"); then
+   `bin/dispatch audit-json <lane>.audit-task.md <lane dir>` prints the
+   arguments (`isolation: "shared"`, the lane account's Sonnet at `high`),
+   and you pass them as printed. Record the handle:
+   `bin/record hub note <issue> "T3 <taskId> <link>"`. Outside T3, `spawn`
+   as before. Builders and testers stay on `spawn` with the `cwd` from
+   `bin/dispatch`, because `delegate_task` has no `cwd` argument.
+
    `bin/lanes audit` additionally refuses an auditor who is the lane's own
    builder -- an advisory second layer, redundant with step 3's mechanical
    one, in case a gate ever reaches `audit` unassigned.

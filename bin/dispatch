@@ -19,7 +19,10 @@ while [ -L "$SELF" ]; do
 done
 HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
 . "$HERE/../lib/brief.sh"; . "$HERE/../lib/dispatch.sh"; . "$HERE/../lib/beads.sh"
-[ $# -eq 3 ] || { echo "usage: dispatch <brief-file> <lane-dir> <issue>" >&2; exit 2; }
+# Under T3 Code the auditor goes through delegate_task; this prints its arguments.
+# Touches no database. Builders and testers use the 3-argument form below.
+if [ "${1-}" = audit-json ] && [ $# -eq 3 ]; then dispatch_audit_json "$2" "$3"; exit $?; fi
+[ $# -eq 3 ] || { echo "usage: dispatch <brief-file> <lane-dir> <issue> | dispatch audit-json <audit-task-file> <lane-dir>" >&2; exit 2; }
 BRIEF="$1"; DIR="$2"; ISSUE="$3"
 LANE="$(basename "$BRIEF" .brief.md)"
 
