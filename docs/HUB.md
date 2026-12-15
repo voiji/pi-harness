@@ -388,7 +388,8 @@ followed (`git log --merges`, branches `lane/<name>`):
    have moved; expect conflicts in files others touched. Name the audit
    counts and the project issue in the merge message.
 3. A conflict in `.beads/export.jsonl` is never hand-merged: take either
-   side, then regenerate the file from the live database with `bd`.
+   side: bd's pre-commit hook rewrites it from the live database when you
+   commit the merge (every lane commit carries that incidental change).
 4. Run the global gate and the formatter on the merged tree (yours, never
    the lane's).
 5. `bin/lane rm <name> [project-issue]` ("When a lane ends"). It deletes the
