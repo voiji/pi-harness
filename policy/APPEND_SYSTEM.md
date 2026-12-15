@@ -27,7 +27,11 @@ State what you did not do, and why, in the same breath as what you did.
 
 Every `spawn` names both `model` and `thinking`, chosen for the **child's**
 task — never left out, never copied from your own model. A spawn without
-both is refused. Use the cheapest row that fits:
+both is refused. Under T3 Code a top-level session uses
+`mcp__t3-code__delegate_task` instead, with the row's model and thinking as
+`target: { model, options: { thinking } }`: T3 shows that child in its side
+panel and cannot show a `spawn` child. A `spawn` there is refused unless it
+gives a `cwd` (a lane in its worktree). Use the cheapest row that fits:
 
 | The child's task | `model` | `thinking` |
 |---|---|---|

@@ -10,7 +10,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 FIX="$(mktemp -d)"; trap 'pi_harness_rm_wrapdir; rm -rf "$FIX"' EXIT
 
 cat > "$FIX/probe.ts" <<PROBE
-import guard, { checkSpawn, loadTiers } from "$ROOT/extensions/spawn-guard.ts";
+import guard, { checkSpawn, checkT3Spawn, delegateAsSpawn, loadTiers } from "$ROOT/extensions/spawn-guard.ts";
 const tiers = loadTiers();
 const verdict = (i: object) => (checkSpawn(i, tiers) === undefined ? "allowed" : "refused");
 const out: Record<string, string> = {
@@ -46,11 +46,29 @@ guard({ on: (name, h) => { if (name === "tool_call") handler = h; } });
 out.hookBlocks = String(handler?.({ toolName: "spawn", input: { task: "t" } })?.block === true);
 out.hookPasses = String(handler?.({ toolName: "spawn", input: { task: "t", model: "claude-acct/auto/claude-haiku-5-5", thinking: "low" } }) === undefined);
 out.hookBridgeTable = String((handler?.({ toolName: "spawn", input: { task: "t" } }, { model: { provider: "claude-bridge" } })?.reason ?? "").includes("claude-bridge/claude-opus-5-5"));
+// Under T3 Code: a top-level spawn is steered to delegate_task, a lane (cwd), a resume and a pi-actors child are not.
+const t3 = { T3_MCP_URL: "http://x" };
+const top = ["node", "pi"];
+out.t3Bare = String(checkT3Spawn({}, t3, top) !== undefined);
+out.t3NamesDelegate = String((checkT3Spawn({}, t3, top) ?? "").includes("mcp__t3-code__delegate_task"));
+out.t3Cwd = String(checkT3Spawn({ cwd: "/lane" }, t3, top) === undefined);
+out.t3Resume = String(checkT3Spawn({ resume: "abc" }, t3, top) === undefined);
+out.t3Child = String(checkT3Spawn({}, t3, ["node", "pi", "--actors-id", "c1"]) === undefined);
+out.noT3 = String(checkT3Spawn({}, {}, top) === undefined);
+const dv = (i: object) => { const s = delegateAsSpawn(i); return s === undefined ? "skipped" : verdict(s); };
+out.delGood = dv({ task: "t", target: { model: "claude-acct/auto/claude-haiku-5-5", options: { thinking: "low" } } });
+out.delArray = dv({ task: "t", target: { model: "claude-acct/auto/claude-haiku-5-5", options: [{ id: "thinking", value: "low" }] } });
+out.delBare = dv({ task: "t" });
+out.delNoThinking = dv({ task: "t", target: { model: "claude-acct/auto/claude-haiku-5-5" } });
+out.delPiInstance = dv({ task: "t", target: { providerInstanceId: "pi_pipersonal", model: "default" } });
+out.delOtherProvider = dv({ task: "t", target: { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5" } });
+for (const name of ["mcp__t3-code__delegate_task", "mcp__t3_code__delegate_task"])
+  out["hookDel_" + name] = String(handler?.({ toolName: name, input: { task: "t" } })?.reason?.startsWith("delegate_task refused") === true);
 out.hookIgnoresOthers = String(handler?.({ toolName: "bash", input: { command: "ls" } }) === undefined);
 for (const [k, v] of Object.entries(out)) console.log(k + "=" + v);
 PROBE
 
-OUT="$(PI_HARNESS_SPAWN_GUARD= node "$FIX/probe.ts" 2>&1)"; RC=$?
+OUT="$(PI_HARNESS_SPAWN_GUARD= T3_MCP_URL= node "$FIX/probe.ts" 2>&1)"; RC=$?
 assert_status 0 "$RC" "the guard module loads and the probe runs under node"
 got() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 
@@ -83,6 +101,20 @@ assert_eq "$(got reasonNamesTable)" "true" "the refusal carries the routing tabl
 assert_eq "$(got hookBlocks)" "true" "the tool_call handler blocks a bare spawn"
 assert_eq "$(got hookPasses)" "true" "the tool_call handler passes a well-formed spawn"
 assert_eq "$(got hookIgnoresOthers)" "true" "the tool_call handler leaves other tools alone"
+assert_eq "$(got t3Bare)" "true" "under T3 a top-level spawn without cwd is refused"
+assert_eq "$(got t3NamesDelegate)" "true" "...and the refusal names delegate_task"
+assert_eq "$(got t3Cwd)" "true" "under T3 a spawn with a cwd (a lane) is allowed"
+assert_eq "$(got t3Resume)" "true" "under T3 a resume is allowed"
+assert_eq "$(got t3Child)" "true" "under T3 a pi-actors child (--actors-id) may still spawn"
+assert_eq "$(got noT3)" "true" "outside T3 the cwd rule does not apply"
+assert_eq "$(got delGood)" "allowed" "delegate_task naming a claude-acct model and thinking is allowed"
+assert_eq "$(got delArray)" "allowed" "...also with options as [{id, value}]"
+assert_eq "$(got delBare)" "refused" "delegate_task with no target is refused (it would inherit pi's default)"
+assert_eq "$(got delNoThinking)" "refused" "delegate_task with no thinking option is refused"
+assert_eq "$(got delPiInstance)" "refused" "delegate_task to a pi instance on its default model is refused"
+assert_eq "$(got delOtherProvider)" "skipped" "delegate_task naming a non-pi provider is left to that provider"
+assert_eq "$(got hookDel_mcp__t3-code__delegate_task)" "true" "the hook guards mcp__t3-code__delegate_task"
+assert_eq "$(got hookDel_mcp__t3_code__delegate_task)" "true" "the hook guards its mcp__t3_code__ alias"
 
 # The off switch really registers nothing.
 cat > "$FIX/off.ts" <<PROBE

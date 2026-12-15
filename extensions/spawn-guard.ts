@@ -7,6 +7,12 @@
 // policy text does not stop that; this does. The table it prints is
 // policy/spawn-tiers.tsv, the same one lib/dispatch.sh routes lanes by.
 //
+// Under T3 Code it also steers a top-level session from `spawn` to T3's
+// `delegate_task`: a pi-actors child is a separate pi process T3 never sees,
+// while a delegate_task child is a T3 thread shown in its side panel. A spawn
+// with a `cwd` (a lane in its worktree) stays allowed: delegate_task has none.
+// delegate_task is held to the same model and thinking rule as spawn.
+//
 // PI_HARNESS_SPAWN_GUARD=off disables it.
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -61,7 +67,7 @@ export function tierModel(model: string, callerProvider?: string): string {
 }
 
 /** The refusal text for a spawn input, or undefined when it may run. */
-export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?: unknown }, tiers: Tier[], callerProvider?: string): string | undefined {
+export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?: unknown }, tiers: Tier[], callerProvider?: string, tool = "spawn"): string | undefined {
 	// A resumed child restarts with the model its session already recorded.
 	if (typeof input.resume === "string" && input.resume) return undefined;
 	const problems: string[] = [];
@@ -81,15 +87,41 @@ export function checkSpawn(input: { model?: unknown; thinking?: unknown; resume?
 	const table = tiers.length
 		? tiers.map((t) => `  ${tierModel(t.model, callerProvider)}  thinking=${t.thinking}  -- ${t.when}`).join("\n")
 		: "  (policy/spawn-tiers.tsv could not be read; see the Spawning section of your instructions)";
-	return `spawn refused: ${problems.join("; ")}. Pass both, chosen for the CHILD's task (not copied from your own model). Use the cheapest row that fits:\n${table}`;
+	const how = tool === "spawn" ? "Pass both" : "Pass both as target: { model, options: { thinking } }";
+	return `${tool} refused: ${problems.join("; ")}. ${how}, chosen for the CHILD's task (not copied from your own model). Use the cheapest row that fits:\n${table}`;
+}
+
+export const DELEGATE_TOOLS = ["mcp__t3-code__delegate_task", "mcp__t3_code__delegate_task"];
+
+/** T3's delegate_task input as the spawn fields; undefined when it names a non-pi provider on purpose. */
+export function delegateAsSpawn(input: any): { model?: unknown; thinking?: unknown } | undefined {
+	const target = input?.target ?? {};
+	const pid = typeof target.providerInstanceId === "string" ? target.providerInstanceId : "";
+	if (pid && !pid.startsWith("pi")) return undefined;
+	const opts = target.options;
+	const thinking = Array.isArray(opts) ? opts.find((o: any) => o?.id === "thinking")?.value : opts?.thinking;
+	return { model: target.model, thinking };
+}
+
+/** The refusal for a spawn under T3, or undefined. Children of pi-actors (--actors-id) have no delegate_task route of their own. */
+export function checkT3Spawn(input: { cwd?: unknown; resume?: unknown }, env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv): string | undefined {
+	if (!env.T3_MCP_URL || argv.includes("--actors-id")) return undefined;
+	if ((typeof input.resume === "string" && input.resume) || (typeof input.cwd === "string" && input.cwd)) return undefined;
+	return "spawn refused: this session runs under T3 Code, which cannot show a pi-actors child. Use mcp__t3-code__delegate_task instead, with the same task and target: { model, options: { thinking } } from the tier table. Keep spawn for a lane that needs its own cwd.";
 }
 
 export default function (pi: { on: (event: string, handler: (event: any, ctx?: any) => unknown) => void }) {
 	if (process.env.PI_HARNESS_SPAWN_GUARD === "off") return;
 	const tiers = loadTiers();
 	pi.on("tool_call", (event, ctx) => {
+		const provider = ctx?.model?.provider;
+		if (DELEGATE_TOOLS.includes(event.toolName)) {
+			const asSpawn = delegateAsSpawn(event.input);
+			const reason = asSpawn && checkSpawn(asSpawn, tiers, provider, "delegate_task");
+			return reason ? { block: true, reason } : undefined;
+		}
 		if (event.toolName !== "spawn") return undefined;
-		const reason = checkSpawn(event.input ?? {}, tiers, ctx?.model?.provider);
+		const reason = checkSpawn(event.input ?? {}, tiers, provider) ?? checkT3Spawn(event.input ?? {});
 		return reason ? { block: true, reason } : undefined;
 	});
 }

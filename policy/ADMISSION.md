@@ -39,7 +39,7 @@ The table matches the manifests on 2026-12-11.
 | `read`, `bash`, `grep`, `find`, `ls` tools | pi-pretty |
 | `edit`, `write`, compaction, codemode, MCP | pi core |
 | Edit guard, `/lens-*` commands | pi-lens |
-| Subagents (`spawn`, `send`, `stop` tools, `/actors`) | pi-actors, with `extensions/spawn-guard.ts` |
+| Subagents (`spawn`, `send`, `stop` tools, `/actors`) | pi-actors, with `extensions/spawn-guard.ts` (under T3 Code it steers top-level sessions to `delegate_task`) |
 | `/goal` and the goal and task tools | pi-goal-x |
 | System prompt | pi-claude-bridge. `extensions/claude-acct.ts` hands each request to it unchanged |
 | System prompt sections | `@cc-mem/pi` (memory index), ponytail (`ponytail` section) |

@@ -114,7 +114,9 @@ Code's login: if you have not logged in, run `claude auth login`. To take it bac
   other. Every session's policy restates the table. `extensions/spawn-guard.ts`
   refuses a `spawn` that does not name both a model and a thinking level. It also
   refuses a model that is not `claude-bridge/` or `claude-acct/`. A resumed child
-  passes.
+  passes. Under T3 Code, T3 cannot show a `spawn` child in its side panel, so the
+  guard refuses a top-level `spawn` that has no `cwd` and points the session at
+  T3's `delegate_task`. It holds `delegate_task` to the same model and thinking rule.
 
 Not included: wiring headroom into pi. If a measured pi session shows that tool
 results over 2000 tokens make up more than 25% of input tokens, revisit this.
