@@ -55,7 +55,7 @@ PROBE
 OUT="$(env LIMITSWAP_BIN="$FIX/bin/limitswap" LIMITSWAP_ARGS="$FIX/hook.args" node "$FIX/probe.ts" 2>&1)"
 got() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 assert_eq "$(got env)" "1" "the table has the LIMITSWAP_BIN env row"
-assert_eq "$(got rows)" "PreToolUse:spawn,PostToolUse:.*" "the table has the two limitswap hook rows"
+assert_eq "$(got rows)" "PreToolUse:spawn|mcp__t3-code__delegate_task|mcp__t3_code__delegate_task,PostToolUse:.*" "the table has the two limitswap hook rows"
 PID="$(got pid)"
 assert_eq "$(got args)" "pi:$PID,pi:$PID" "each row runs limitswap with --harness pi and the Pi process ID"
 
